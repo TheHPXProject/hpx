@@ -119,6 +119,9 @@ namespace hpx::threads::policies {
                 thread_queue_init.idle_backoff_steal_check_interval_ *
                 spin_rounds_per_us_))))
       , wait_count_data_(num_threads)
+#if defined(HPX_HAVE_NETWORKING)
+      , sentinel_timing_data_(num_threads)
+#endif
 #endif
       , suspend_mtxs_(num_threads)
       , suspend_conds_(num_threads)
@@ -128,6 +131,9 @@ namespace hpx::threads::policies {
       , thread_queue_init_(thread_queue_init)
       , parent_pool_(nullptr)
       , background_thread_count_(0)
+#if defined(HPX_HAVE_NETWORKING)
+      , background_work_(num_threads, 0)
+#endif
       , polling_states_(num_threads)
     {
         for (std::size_t i = 0; i != num_threads; ++i)

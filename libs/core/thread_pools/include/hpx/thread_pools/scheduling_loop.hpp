@@ -306,6 +306,15 @@ namespace hpx::threads::detail {
         auto publish_on_exit =
             hpx::experimental::scope_exit(publish_loop_counts);
 
+#if defined(HPX_HAVE_NETWORKING)
+        // A worker that exits the loop in any way gives up any idle sentinel
+        // role it still holds, so another worker can take over the sentinel.
+        auto release_idle_sentinel_on_exit =
+            hpx::experimental::scope_exit([&scheduler, num_thread] {
+                scheduler.release_idle_sentinel(num_thread);
+            });
+#endif
+
 #ifdef HPX_HAVE_THREAD_IDLE_RATES
         idle_collect_rate idle_rate(counters.tfunc_time_, counters.exec_time_);
         auto tfunc_time_collector = hpx::experimental::scope_exit(
@@ -365,6 +374,9 @@ namespace hpx::threads::detail {
         // do background work in parcel layer and in agas
         background_work background(
             scheduler, num_thread, params, counters, idle_loop_count);
+#if defined(HPX_HAVE_NETWORKING)
+        scheduler.set_has_background_work(num_thread, background.enabled());
+#endif
         background.start();
 
         // a worker that leaves its scheduling loop doesn't poll anymore
@@ -432,12 +444,23 @@ namespace hpx::threads::detail {
 
                 // a tuner may count where the idle period ended (before the
                 // backoff count is reset)
+#if defined(HPX_HAVE_NETWORKING)
+                bool const was_polling_sentinel =
+                    scheduler.is_polling_sentinel(num_thread);
+                scheduler.on_found_work(
+                    num_thread, idle_loop_count, was_polling_sentinel);
+#else
                 scheduler.on_found_work(num_thread, idle_loop_count);
+#endif
                 idle_loop_count = 0;
                 ++busy_loop_count;
 
                 // stop do_some_work from notifying this (now busy) worker
+#if defined(HPX_HAVE_NETWORKING)
+                scheduler.reset_idle_backoff(num_thread, was_polling_sentinel);
+#else
                 scheduler.reset_idle_backoff(num_thread);
+#endif
 
                 may_exit = false;
 
@@ -738,6 +761,12 @@ namespace hpx::threads::detail {
                     {
                         if (can_exit)
                         {
+#if defined(HPX_HAVE_NETWORKING)
+                            // A worker that suspends gives up any idle sentinel
+                            // role it kept while polling background work, so
+                            // an active worker can take over the sentinel.
+                            scheduler.release_idle_sentinel(num_thread);
+#endif
                             scheduler.SchedulingPolicy::suspend(num_thread);
                         }
                     }

@@ -17,6 +17,10 @@ set(tests
     thread_pool_startup
 )
 
+if(HPX_WITH_NETWORKING)
+  set(tests ${tests} idle_background_work)
+endif()
+
 if(HPX_WITH_THREAD_IDLE_RATES)
   set(tests ${tests} idle_rate_no_data)
 endif()

@@ -39,6 +39,9 @@
 #include <memory>
 #include <mutex>
 #include <numeric>
+#if defined(HPX_HAVE_NETWORKING)
+#include <optional>
+#endif
 #include <utility>
 #include <vector>
 #endif
@@ -375,6 +378,19 @@ namespace hpx::threads::policies {
             return fast_idle_round_cap(max);
         }
 
+#if defined(HPX_HAVE_NETWORKING)
+        /// Whether this worker holds the polling sentinel role.
+        [[nodiscard]] bool is_polling_sentinel(
+            std::size_t const num_thread) const noexcept
+        {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            return wait_count_data_[num_thread].data_.polling_sentinel;
+#else
+            return false;
+#endif
+        }
+#endif
+
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
         /// The backoff steps the given worker took since it last found work.
         [[nodiscard]] std::uint32_t idle_backoff_count(
@@ -383,6 +399,31 @@ namespace hpx::threads::policies {
             return wait_count_data_[num_thread].data_.wait_count.load(
                 std::memory_order_relaxed);
         }
+
+#if defined(HPX_HAVE_NETWORKING)
+        /// How long the given worker has been idle in microseconds, if it is
+        /// the sentinel and returns to its scheduling loop to poll its
+        /// background work; nothing otherwise. Only known if the scheduler
+        /// counts for a tuner. Called by the worker itself only.
+        [[nodiscard]] std::optional<double> polling_sentinel_idle_time(
+            std::size_t const num_thread) const noexcept
+        {
+            auto const& data = wait_count_data_[num_thread].data_;
+            if (!data.polling_sentinel)
+            {
+                return std::nullopt;
+            }
+            auto const& timing = sentinel_timing_data_[num_thread].data_;
+            if (!timing.sentinel_timed)
+            {
+                return std::nullopt;
+            }
+            return timing.sentinel_idle_before +
+                std::chrono::duration<double, std::micro>(
+                    std::chrono::steady_clock::now() - timing.sentinel_start)
+                    .count();
+        }
+#endif
 
         /// Whether fast idle mode was switched on for any worker (by
         /// set_scheduler_mode, add_scheduler_mode or
@@ -438,6 +479,12 @@ namespace hpx::threads::policies {
         /// is a template on the scheduler type, so a scheduler hides this
         /// with its own, and the default schedulers pay nothing.
         void on_found_work(std::size_t, std::int64_t) const noexcept {}
+#if defined(HPX_HAVE_NETWORKING)
+        void on_found_work(std::size_t, std::int64_t,
+            bool /*was_polling_sentinel*/) const noexcept
+        {
+        }
+#endif
 
         std::size_t global_to_local_thread_index(std::size_t n) const
         {
@@ -489,6 +536,28 @@ namespace hpx::threads::policies {
         }
 #endif
 
+#if defined(HPX_HAVE_NETWORKING)
+        /// Release the idle sentinel role if this worker owns it. A worker
+        /// keeps the role across ordinary idle rounds only when it has
+        /// background work (see idle_callback), and gives it up when it finds
+        /// work, before it suspends, or when its scheduling loop exits. Other
+        /// workers cannot own the role here, so they do not read the
+        /// sentinel's cache line.
+        void release_idle_sentinel(
+            [[maybe_unused]] std::size_t num_thread) noexcept
+        {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            auto& data = wait_count_data_[num_thread].data_;
+            if (data.polling_sentinel)
+            {
+                data.polling_sentinel = false;
+                sentinel_timing_data_[num_thread].data_.sentinel_timed = false;
+                sentinel_.data_.worker.store(0, std::memory_order_relaxed);
+            }
+#endif
+        }
+#endif
+
         /// Called by a worker thread that found work: clear its idle backoff
         /// count (if set), so that do_some_work does not keep notifying it
         /// while it is busy. Only the worker itself writes here unless the
@@ -496,7 +565,9 @@ namespace hpx::threads::policies {
         void reset_idle_backoff(
             [[maybe_unused]] std::size_t num_thread) noexcept
         {
-#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+#if defined(HPX_HAVE_NETWORKING)
+            reset_idle_backoff(num_thread, is_polling_sentinel(num_thread));
+#elif defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
             auto& count = wait_count_data_[num_thread].data_.wait_count;
             if (count.load(std::memory_order_relaxed) != 0)
             {
@@ -504,6 +575,50 @@ namespace hpx::threads::policies {
             }
 #endif
         }
+
+#if defined(HPX_HAVE_NETWORKING)
+        /// Same, with whether this worker held the polling sentinel role
+        /// already read by the scheduling loop, so a busy worker checks it
+        /// once per found work.
+        void reset_idle_backoff([[maybe_unused]] std::size_t num_thread,
+            [[maybe_unused]] bool const was_polling_sentinel) noexcept
+        {
+#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+            auto& count = wait_count_data_[num_thread].data_.wait_count;
+            if (count.load(std::memory_order_relaxed) != 0)
+            {
+                count.store(0, std::memory_order_relaxed);
+            }
+
+            if (was_polling_sentinel)
+            {
+                release_idle_sentinel(num_thread);
+            }
+#endif
+        }
+#endif
+
+#if defined(HPX_HAVE_NETWORKING)
+        /// Called by a worker before it enters its scheduling loop: whether
+        /// this worker has background work to run when it is idle (see
+        /// scheduling_callbacks::background_). A worker with background work
+        /// returns to its scheduling loop instead of spinning through a
+        /// backoff period as the sentinel, so that the background work (the
+        /// parcelports) runs during the idle period. The spin steps and the
+        /// tuner's accounting for them are unchanged.
+        void set_has_background_work(
+            std::size_t num_thread, bool enabled) noexcept
+        {
+            background_work_[num_thread] = enabled ? 1 : 0;
+        }
+
+        /// Whether the given worker has background work to run when idle.
+        [[nodiscard]] bool has_background_work(
+            std::size_t num_thread) const noexcept
+        {
+            return background_work_[num_thread] != 0;
+        }
+#endif
 
         /// This function gets called by the thread-manager whenever new work
         /// has been added, allowing the scheduler to reactivate one or more of
@@ -997,6 +1112,14 @@ namespace hpx::threads::policies {
             // once without the early minima (only the worker itself reads and
             // writes it)
             bool free_pass = false;
+#if defined(HPX_HAVE_NETWORKING)
+            // Set while this worker is the sentinel and returns to its
+            // scheduling loop to poll its background work (see
+            // idle_callback). Only the worker itself reads and writes it, so
+            // a busy worker doesn't have to look at sentinel_, which is
+            // written for every queued thread.
+            bool polling_sentinel = false;
+#endif
             // Fast idle mode: the empty rounds of the scheduling loop before
             // each step, by wait_count (the last one for all later steps), 0
             // until the worker has measured its rate (see idle_round_limit).
@@ -1016,7 +1139,6 @@ namespace hpx::threads::policies {
             // fast_idle_entries_ when the worker last asked (see
             // fast_idle_mode_entered)
             mutable std::uint32_t fast_idle_entries = 0;
-
             pu_mutex_type wait_mtx;
             std::condition_variable wait_cond;
         };
@@ -1029,6 +1151,20 @@ namespace hpx::threads::policies {
             double max_period, double cap) const noexcept;
         std::vector<util::aligned_line_data<idle_backoff_data>>
             wait_count_data_;
+#if defined(HPX_HAVE_NETWORKING)
+        // for a tuner: whether the time of the polling sentinel is running,
+        // when it started, and the time (us) of the backoff steps the worker
+        // took before that. Kept apart from idle_backoff_data so a busy
+        // worker does not touch it.
+        struct sentinel_timing_data
+        {
+            bool sentinel_timed = false;
+            std::chrono::steady_clock::time_point sentinel_start;
+            double sentinel_idle_before = 0.0;
+        };
+        std::vector<util::aligned_line_data<sentinel_timing_data>>
+            sentinel_timing_data_;
+#endif
 
         // Set by schedulers that wake up workers for new threads up to this
         // size themselves (rule 1 of scheduling_policy), see wakes_up_for;
@@ -1160,6 +1296,13 @@ namespace hpx::threads::policies {
         threads::thread_pool_base* parent_pool_;
 
         std::atomic<std::int64_t> background_thread_count_;
+
+#if defined(HPX_HAVE_NETWORKING)
+        // whether a worker runs background work when idle (see
+        // set_has_background_work), one entry per worker, written by the
+        // worker before it enters its scheduling loop
+        std::vector<unsigned char> background_work_;
+#endif
 
         // see leave_scheduling_loop and begin_outside_creation: the workers
         // in the scheduling loop in the low 32 bits, the creations from
