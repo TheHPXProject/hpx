@@ -14,6 +14,7 @@
 #include <hpx/modules/async_combinators.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/execution_base.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/util/detail/handle_local_exceptions.hpp>
 #include <hpx/parallel/util/detail/scoped_executor_parameters.hpp>
@@ -24,6 +25,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <exception>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <tuple>
@@ -425,5 +427,60 @@ namespace hpx::parallel::util {
             detail::task_static_partitioner_with_cleanup>::template apply<R,
             Result>
     {
+    };
+
+    ///////////////////////////////////////////////////////////////////////////
+    namespace detail {
+
+        // Calls f and drops its result. Constrained, as the partitioner detects
+        // which arguments f takes.
+        HPX_CXX_CORE_EXPORT template <typename F>
+        struct drop_result_function
+        {
+            F f;
+
+            template <typename... Ts>
+                requires(hpx::is_invocable_v<F&, Ts...>)
+            void operator()(Ts&&... ts)
+            {
+                HPX_INVOKE(f, HPX_FORWARD(Ts, ts)...);
+            }
+        };
+    }    // namespace detail
+
+    // Whether the elements that one part of a parallel algorithm has
+    // constructed in the sequence of Iter have to be destroyed if another part
+    // fails: not if constructing an element (reading its value included) can't
+    // throw, and not if destroying one does nothing.
+    HPX_CXX_CORE_EXPORT template <typename Iter, bool NothrowConstruct>
+    inline constexpr bool constructing_needs_cleanup_v = !NothrowConstruct &&
+        !std::is_trivially_destructible_v<std::iter_value_t<Iter>>;
+
+    // The partitioner for algorithms that construct elements. If NeedsCleanup
+    // is false (see constructing_needs_cleanup_v) nobody asks for what each
+    // part has constructed (Result): the algorithm then runs as any other that
+    // returns nothing from its parts, on one core or with the executor's
+    // synchronous bulk execution where possible.
+    HPX_CXX_CORE_EXPORT template <bool NeedsCleanup, typename ExPolicy,
+        typename R, typename Result>
+    struct construct_partitioner : partitioner_with_cleanup<ExPolicy, R, Result>
+    {
+    };
+
+    template <typename ExPolicy, typename R, typename Result>
+    struct construct_partitioner<false, ExPolicy, R, Result>
+    {
+        template <typename ExPolicy_, typename FwdIter, typename F1,
+            typename F2, typename Cleanup>
+        static decltype(auto) call(ExPolicy_&& policy, FwdIter first,
+            std::size_t count, F1&& f1, F2&& f2, Cleanup&&)
+        {
+            // (the size is read before f1 is moved)
+            return partitioner<ExPolicy, R, void>::call(
+                HPX_FORWARD(ExPolicy_, policy), first, count,
+                hpx::threads::detail::with_task_size_of(
+                    detail::drop_result_function<std::decay_t<F1>>{f1}, f1),
+                HPX_FORWARD(F2, f2));
+        }
     };
 }    // namespace hpx::parallel::util

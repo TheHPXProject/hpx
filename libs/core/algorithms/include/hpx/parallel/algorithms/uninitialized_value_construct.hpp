@@ -173,6 +173,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/fill.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/clear_container.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
@@ -245,38 +246,57 @@ namespace hpx::parallel {
                 }
             }
 
-            using partition_result_type = std::pair<FwdIter, FwdIter>;
+            using value_type =
+                typename std::iterator_traits<FwdIter>::value_type;
 
-            return util::partitioner_with_cleanup<ExPolicy, FwdIter,
-                partition_result_type>::
-                call(
-                    HPX_FORWARD(ExPolicy, policy), first, count,
-                    [policy](FwdIter it, std::size_t part_size) mutable
-                        -> partition_result_type {
-                        return std::make_pair(it,
-                            sequential_uninitialized_value_construct_n(
-                                HPX_FORWARD(ExPolicy, policy), it, part_size));
-                    },
-                    // finalize, called once if no error occurred
-                    [first, count](auto&&... data) mutable -> FwdIter {
-                        static_assert(sizeof...(data) < 2);
+            // Constructing such elements is the same as assigning to them.
+            if constexpr (std::is_trivially_default_constructible_v<
+                              value_type> &&
+                std::is_trivially_copyable_v<value_type> &&
+                std::is_copy_assignable_v<value_type>)
+            {
+                return parallel_fill_n(
+                    HPX_FORWARD(ExPolicy, policy), first, count, value_type());
+            }
+            else
+            {
+                using partition_result_type = std::pair<FwdIter, FwdIter>;
 
-                        // make sure iterators embedded in function object that
-                        // is attached to futures are invalidated
-                        util::detail::clear_container(data...);
+                constexpr bool needs_cleanup =
+                    util::constructing_needs_cleanup_v<FwdIter,
+                        std::is_nothrow_default_constructible_v<value_type>>;
 
-                        std::advance(first, count);
-                        return first;
-                    },
-                    // cleanup function, called for each partition which didn't
-                    // fail, but only if at least one failed
-                    [](partition_result_type&& r) -> void {
-                        while (r.first != r.second)
-                        {
-                            std::destroy_at(std::addressof(*r.first));
-                            ++r.first;
-                        }
-                    });
+                return util::construct_partitioner<needs_cleanup, ExPolicy,
+                    FwdIter, partition_result_type>::
+                    call(
+                        HPX_FORWARD(ExPolicy, policy), first, count,
+                        [policy](FwdIter it, std::size_t part_size) mutable
+                            -> partition_result_type {
+                            return std::make_pair(it,
+                                sequential_uninitialized_value_construct_n(
+                                    policy, it, part_size));
+                        },
+                        // finalize, called once if no error occurred
+                        [first, count](auto&&... data) mutable -> FwdIter {
+                            static_assert(sizeof...(data) < 2);
+
+                            // make sure iterators embedded in function object
+                            // that is attached to futures are invalidated
+                            util::detail::clear_container(data...);
+
+                            std::advance(first, count);
+                            return first;
+                        },
+                        // cleanup function, called for each partition which
+                        // didn't fail, but only if at least one failed
+                        [](partition_result_type&& r) -> void {
+                            while (r.first != r.second)
+                            {
+                                std::destroy_at(std::addressof(*r.first));
+                                ++r.first;
+                            }
+                        });
+            }
         }
 
         ///////////////////////////////////////////////////////////////////////
