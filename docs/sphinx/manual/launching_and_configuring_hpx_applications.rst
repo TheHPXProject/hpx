@@ -1421,6 +1421,46 @@ should set that locale only after |hpx| has started.
        cores). A value that is not such a table is ignored. Not set by
        default.
 
+The ``hpx.sensors`` configuration section
+............................................
+
+These settings are for the performance counter ``/sensors/power`` (see
+:ref:`its description <power_sensor_counter>`), which is available on Linux only.
+
+.. code-block:: ini
+
+    [hpx.sensors]
+    path = /sys/class/hwmon
+    max_power = 0
+
+.. _ini_hpx_sensors:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.sensors.path``
+     * The directory with a directory for each device that has sensors. The
+       default is ``/sys/class/hwmon``.
+   * * ``hpx.sensors.max_power``
+     * A device that has failed can show an impossibly high value, and reading
+       from it may be harmful. If this is a number of watts, a value above it is
+       invalid, and the process doesn't read the sensor again after the first
+       time that it doesn't get a valid value in time. Other processes, for
+       instance other localities on the same machine, can still read it, and so
+       can a new start of the application, or a counter created after the device
+       got another directory. The setting is used when a counter is created, so
+       it has no effect on counters that exist already. It is taken from the
+       configuration of the :term:`locality` that has the device.
+       ``/statistics`` counters go on with the values they have. The default is
+       ``0``, no limit.
+
+|hpx| doesn't know these settings before it has loaded the component that uses
+them. So on the command line they need ``!=`` instead of ``=``, as in
+``--hpx:ini=hpx.sensors.max_power!=300``. A misspelt name is not noticed then.
+The log of |hpx| tells the limit when a counter is created (level ``info``), and
+why a sensor isn't read any more (level ``warning``).
+
 The ``hpx.components`` configuration section
 ............................................
 

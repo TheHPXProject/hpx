@@ -121,6 +121,19 @@ for which the values have to be averaged. In this case, the ``parameters`` (the
 ``'500'``) specify the sampling interval for the averaging to take place (in
 milliseconds).
 
+The counter that is aggregated can have parameters of its own. They end at the
+``}`` that ends its name, for instance in
+``/statistics{/sensors{locality#0/total}/power@amdgpu}/average@500``.
+
+A counter can report that it has no valid value at the moment. The
+``/statistics`` counters leave such values out. They are invalid themselves only
+until there has been a valid value; after that they go on with the values they
+have. The counters ``/arithmetics/mean``, ``variance``, ``median``, ``min``,
+``max``, and ``count`` leave them out as well, and are invalid if none of the
+values queried is valid. The counters ``/arithmetics/add``, ``subtract``,
+``multiply``, and ``divide`` are invalid if one of the values is. The names in
+the parameter of an ``/arithmetics`` counter can't have commas themselves.
+
 .. _types:
 
 Performance counter types
@@ -3214,6 +3227,35 @@ system and application performance.
         :term:`locality` (in bytes). This counter is available on Linux and
         Windows systems only.
 
+.. _power_sensor_counter:
+
+.. list-table:: General performance counter ``/sensors/power``
+   :widths: 20 80
+
+   * * Counter type
+     * ``/sensors/power``
+   * * Counter instance formatting
+     * ``locality#*/total``
+
+       where:
+
+       ``*`` is the :term:`locality` id of the :term:`locality` the device
+       belongs to. The :term:`locality` id is a (zero based) number identifying
+       the :term:`locality`.
+   * * Parameters
+     * The name of the device, as in the file ``name`` of its directory in
+       ``/sys/class/hwmon``, for example ``amdgpu``. If several devices have
+       the same name, use the name of the directory, for example ``hwmon3``.
+   * * Description
+     * Returns the power the device uses (in microwatts), if its driver tells
+       it in ``power1_input`` or ``power1_average``. How often the value changes
+       and what it covers depend on the device.
+       Each query reads the sensor once. If the device doesn't answer within
+       100 ms, the value is reported as invalid. The settings in the
+       :ref:`hpx.sensors <ini_hpx_sensors>` section change where the sensors are
+       looked for, and when a counter gives up. This counter is available on
+       Linux only.
+
 .. list-table:: General performance counter ``/runtime/io/read_bytes_issued``
    :widths: 20 80
 
@@ -3490,6 +3532,30 @@ system and application performance.
        second value can be either ``0`` or ``1`` and specifies whether the
        underlying counter should be reset during evaluation ``1`` or not ``0``.
        The default value is ``0``.
+
+.. list-table:: Performance counter ``/statistics/percentile``
+   :widths: 20 80
+
+   * * Counter type
+     * ``/statistics/percentile``
+   * * Counter instance formatting
+     * Any full performance counter name. The referenced performance counter is
+       queried at fixed time intervals as specified by the first parameter.
+   * * Description
+     * Returns the value that the given percentage of the values queried from
+       the underlying counter (the one specified as the instance name) don't
+       exceed, to within 1 %. For instance, ``99`` tells where the largest
+       percent of the values begins, ``1`` where the smallest percent ends. All
+       values since the start or the last reset of the counter count.
+   * * Parameters
+     * Any parameter will be interpreted as a list of up to three comma
+       separated (integer) values, where the first is the time interval (in
+       milliseconds) at which the underlying counter should be queried. If no
+       value is specified, the counter will assume ``1000`` [ms] as the default.
+       The second value is the percentile, an integer from ``1`` to ``100``.
+       The default value for this is ``99``. The third value can be either ``0``
+       or ``1`` and specifies whether the underlying counter should be reset
+       during evaluation ``1`` or not ``0``. The default value is ``0``.
 
 .. list-table:: Performance counter ``/statistics/max``
    :widths: 20 80

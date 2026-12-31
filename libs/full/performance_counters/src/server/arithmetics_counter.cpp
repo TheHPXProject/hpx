@@ -18,6 +18,7 @@
 #include <hpx/performance_counters/performance_counter.hpp>
 #include <hpx/performance_counters/server/arithmetics_counter.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -114,6 +115,21 @@ namespace hpx::performance_counters::server {
     {
         std::vector<counter_value> base_values =
             counters_.get_counter_values(hpx::launch::sync);
+
+        // Without one of the values there is no result: leaving it out would
+        // give a wrong one. There is none at all if a wildcard matched nothing.
+        if (base_values.empty() ||
+            !std::all_of(base_values.begin(), base_values.end(),
+                [](counter_value const& base_value) {
+                    return status_is_valid(base_value.status_);
+                }))
+        {
+            counter_value invalid;
+            invalid.status_ = counter_status::invalid_data;
+            invalid.time_ = static_cast<std::int64_t>(hpx::get_system_uptime());
+            invalid.count_ = counters_.get_invocation_count();
+            return invalid;
+        }
 
         // apply arithmetic operation
         double value = detail::init_value<Operation>::call();
