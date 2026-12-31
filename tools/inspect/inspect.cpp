@@ -45,13 +45,6 @@ char const* hpx_no_inspect = "hpx-"
 #include <utility>
 #include <vector>
 
-#include <boost/version.hpp>
-#if BOOST_VERSION >= 108100
-#include <boost/unordered/unordered_flat_set.hpp>
-#else
-#include <unordered_set>
-#endif
-
 #include "boost/program_options.hpp"
 #include "function_hyper.hpp"
 
@@ -107,16 +100,10 @@ namespace fs = hpx::filesystem;
 using namespace boost::inspect;
 
 namespace {
-#if BOOST_VERSION >= 108100
-    using string_set = boost::unordered_flat_set<std::string>;
-#else
-    using string_set = std::unordered_set<std::string>;
-#endif
-
     fs::path search_root = fs::initial_path();
     fs::path search_root_git = search_root;
     fs::path search_root_git_canonical;
-    string_set search_root_git_ignored;
+    std::set<std::string> search_root_git_ignored;
     std::string search_root_commit;
     std::string search_root_blob_prefix;
 
@@ -203,6 +190,7 @@ namespace {
 
     std::string quote_for_shell(std::string const& value)
     {
+#if defined(_WIN32)
         std::string quoted = "\"";
         for (char c : value)
         {
@@ -214,6 +202,22 @@ namespace {
         }
         quoted += '"';
         return quoted;
+#else
+        std::string quoted = "'";
+        for (char c : value)
+        {
+            if (c == '\'')
+            {
+                quoted += "'\\''";
+            }
+            else
+            {
+                quoted += c;
+            }
+        }
+        quoted += '\'';
+        return quoted;
+#endif
     }
 
     std::string run_command_raw(std::string const& command)
@@ -384,20 +388,7 @@ namespace {
 
         std::string rel_s = rel.generic_string();
         rel_s.resize(strip_trailing_slashes(rel_s).size());
-        while (!rel_s.empty())
-        {
-            if (search_root_git_ignored.contains(rel_s))
-            {
-                return true;
-            }
-            auto const slash = rel_s.rfind('/');
-            if (slash == std::string::npos)
-            {
-                break;
-            }
-            rel_s.resize(slash);
-        }
-        return false;
+        return search_root_git_ignored.contains(rel_s);
     }
 
     void set_search_root_git_info(fs::path const& root)
@@ -1276,41 +1267,16 @@ int cpp_main(int argc_param, char* argv_param[])
         return 0;
     }
 
-    struct search_root_entry
-    {
-        fs::path raw;
-        fs::path canonical;
-    };
-
-    auto normalize_raw_root = [](fs::path p) {
-        if (p.is_relative())
-        {
-            p = fs::initial_path() / p;
-        }
-        p = p.lexically_normal();
-        while ((p.filename().empty() || p.filename() == ".") &&
-            p.has_parent_path() && p.parent_path() != p)
-        {
-            p = p.parent_path();
-        }
-        return p;
-    };
-
-    std::vector<search_root_entry> search_roots;
+    std::vector<fs::path> search_roots;
     if (vm.count("hpx:positional"))
     {
         for (auto const& s :
             vm["hpx:positional"].as<std::vector<std::string>>())
-        {
-            search_roots.push_back(search_root_entry{
-                normalize_raw_root(s), fs::canonical(s, fs::initial_path())});
-        }
+            search_roots.push_back(fs::canonical(s, fs::initial_path()));
     }
     else
     {
-        search_roots.push_back(
-            search_root_entry{normalize_raw_root(fs::initial_path()),
-                fs::canonical(fs::initial_path())});
+        search_roots.push_back(fs::canonical(fs::initial_path()));
     }
 
     if (vm.count("text"))
@@ -1418,25 +1384,12 @@ int cpp_main(int argc_param, char* argv_param[])
             inspector_element(new boost::inspect::module_std_include_check()));
 
     // perform the actual inspection, using the requested type of iteration
-    for (auto const& root : search_roots)
+    for (auto const& search_root : search_roots)
     {
-        fs::path const git_probe =
-            fs::is_symlink(root.raw) && root.raw.has_parent_path() ?
-            root.raw.parent_path() :
-            root.raw;
-        set_search_root_git_info(git_probe);
-        if (is_git_ignored(root.raw))
-        {
-            continue;
-        }
-
-        ::search_root = root.canonical;
-        if (root.canonical != git_probe)
-        {
-            set_search_root_git_info(root.canonical);
-        }
+        ::search_root = search_root;
+        set_search_root_git_info(search_root);
         visit_all<fs::directory_iterator>(
-            root.canonical.filename().string(), root.canonical, inspectors);
+            search_root.filename().string(), search_root, inspectors);
     }
 
     // close
