@@ -92,7 +92,7 @@ namespace {
     // A task that didn't end refers to local variables of hpx_main and keeps
     // the pool busy, so the runtime would never shut down: end the test here if
     // something it relies on went wrong.
-    void require(bool const ok, char const* what)
+    void enforce(bool const ok, char const* what)
     {
         HPX_TEST_MSG(ok, scheduler_name);
         if (!ok)
@@ -137,7 +137,7 @@ namespace {
                     hpx::this_thread::yield();
                 normal_ended.store(true, std::memory_order_release);
             });
-        require(is_set(normal_started), "the normal task didn't start");
+        enforce(is_set(normal_started), "the normal task didn't start");
 
         post_task(
             pool, hpx::threads::thread_priority::bound, bound_worker, [&] {
@@ -146,10 +146,10 @@ namespace {
                     hpx::this_thread::yield();
                 bound_ended.store(true, std::memory_order_release);
             });
-        require(is_set(bound_started), "the yielding bound task was not run");
-        require(is_set(normal_ended),
+        enforce(is_set(bound_started), "the yielding bound task was not run");
+        enforce(is_set(normal_ended),
             "the normal task didn't go on beside a yielding bound task");
-        require(is_set(bound_ended), "the yielding bound task didn't end");
+        enforce(is_set(bound_ended), "the yielding bound task didn't end");
     }
 }    // namespace
 
@@ -172,7 +172,7 @@ int hpx_main()
     for (std::size_t i = 0; i != own.size(); ++i)
     {
         post_bound(own[i], i);
-        require(has_started(own[i]), "a waiting task didn't start");
+        enforce(has_started(own[i]), "a waiting task didn't start");
         HPX_TEST_EQ(own[i].before.load(std::memory_order_acquire), i);
     }
 
@@ -181,7 +181,7 @@ int hpx_main()
         std::unique_lock<std::mutex> l(mtx);
         pool->stop(l, false);
     }
-    require(yield_until([pool] {
+    enforce(yield_until([pool] {
         return pool->get_state(num_workers - 1) == hpx::state::stopped;
     }),
         "the worker without a task didn't leave");
@@ -192,13 +192,13 @@ int hpx_main()
     // one of the workers that stay fetches this task
     waiting_task left;
     post_bound(left, num_workers - 1);
-    require(has_started(left), "the task left was not run");
+    enforce(has_started(left), "the task left was not run");
 
     // now this worker has no task of its own anymore
     std::size_t const worker = left.before.load(std::memory_order_acquire);
-    require(worker < own.size(), "a worker that has left ran the task");
+    enforce(worker < own.size(), "a worker that has left ran the task");
     own[worker].go_on.release();
-    require(has_ended(own[worker]), "the waiting task didn't go on");
+    enforce(has_ended(own[worker]), "the waiting task didn't go on");
 
     // give it the time to leave, which it must not do
     auto const until =
@@ -210,8 +210,8 @@ int hpx_main()
 
     // the other worker leaves, this one stays for the task it has fetched
     own[1 - worker].go_on.release();
-    require(has_ended(own[1 - worker]), "the other waiting task didn't go on");
-    require(yield_until([pool, worker] {
+    enforce(has_ended(own[1 - worker]), "the other waiting task didn't go on");
+    enforce(yield_until([pool, worker] {
         return pool->get_state(1 - worker) == hpx::state::stopped;
     }),
         "the other worker didn't leave");
@@ -221,7 +221,7 @@ int hpx_main()
     run_beside_yielding_bound_task(pool, worker, num_workers - 1);
 
     left.go_on.release();
-    require(has_ended(left), "the task left didn't go on");
+    enforce(has_ended(left), "the task left didn't go on");
     HPX_TEST_EQ(left.after.load(std::memory_order_acquire), worker);
 
     return hpx::local::finalize();
