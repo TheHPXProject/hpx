@@ -358,6 +358,40 @@ struct array_and_struct
 
 static_assert(hpx::traits::detail::arity<array_and_struct>().value == 2);
 
+// A member with an explicit default constructor can't be initialized from empty
+// braces.
+struct explicit_default
+{
+    int value = 0;
+
+    explicit explicit_default() = default;
+
+    template <typename Archive>
+    void serialize(Archive& ar, unsigned)
+    {
+        // clang-format off
+        ar & value;
+        // clang-format on
+    }
+};
+
+struct explicit_and_struct
+{
+    explicit_default first;
+    A second;
+};
+
+struct struct_and_explicit
+{
+    A first;
+    explicit_default second;
+};
+
+static_assert(hpx::traits::detail::arity<explicit_and_struct>().value == 2);
+static_assert(hpx::traits::detail::arity<struct_and_explicit>().value == 2);
+static_assert(
+    hpx::traits::has_struct_serialization<explicit_and_struct>::value);
+
 // The braced probe also stops at a member it cannot initialize from a single
 // braced wildcard, a reference to a non-copyable type for instance. Such a
 // member must not be mistaken for the end of the members, which would report
@@ -598,6 +632,13 @@ void test_optional_members()
     HPX_TEST_EQ(array_restored.values[1], array_value.values[1]);
     HPX_TEST_EQ(array_restored.values[2], array_value.values[2]);
     HPX_TEST_EQ(array_restored.tail, array_value.tail);
+
+    explicit_and_struct explicit_value;
+    explicit_value.first.value = 5;
+    explicit_value.second.str = "test_string";
+    auto explicit_restored = round_trip(explicit_value);
+    HPX_TEST_EQ(explicit_restored.first.value, explicit_value.first.value);
+    HPX_TEST_EQ(explicit_restored.second.str, explicit_value.second.str);
 
     with_public_members_and_constructor const constructed{7, 8};
     auto constructed_restored = round_trip(constructed);

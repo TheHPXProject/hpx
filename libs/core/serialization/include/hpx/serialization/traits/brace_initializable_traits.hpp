@@ -274,24 +274,29 @@ namespace hpx::traits {
             operator T() const = delete;
         };
 
-        // Whether an empty pair of braces can replace the initializer that
-        // follows the first sizeof...(I) ones.
+        // Whether an initializer with braces of its own can replace the one
+        // that follows the first sizeof...(I) ones. Empty braces don't
+        // initialize a member that has an explicit default constructor, braces
+        // with a wildcard do.
         template <typename T, std::size_t... I, std::size_t... J>
-        constexpr bool accepts_empty_braces(
+        constexpr bool accepts_braces(
             std::index_sequence<I...>, std::index_sequence<J...>) noexcept
         {
-            return requires { T{_wildcard<I>..., {}, _wildcard<J>...}; };
+            return requires { T{_wildcard<I>..., {}, _wildcard<J>...}; } ||
+                requires {
+                    T{_wildcard<I>..., {_wildcard<>}, _wildcard<J>...};
+                };
         }
 
         // Whether each of the sizeof...(I) initializers belongs to a member of
         // its own. Without braces, the elements of an array are initialized
-        // separately. Empty braces stand for the whole array, there are too
-        // many initializers then.
+        // separately. An initializer with braces stands for the whole array,
+        // there are too many initializers then.
         template <typename T, std::size_t... I>
         constexpr bool has_one_initializer_per_member(
             std::index_sequence<I...>) noexcept
         {
-            return (accepts_empty_braces<T>(std::make_index_sequence<I>{},
+            return (accepts_braces<T>(std::make_index_sequence<I>{},
                         std::make_index_sequence<sizeof...(I) - 1 - I>{}) &&
                 ...);
         }
