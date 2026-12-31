@@ -7,13 +7,18 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/parallel/algorithms/detail/configured_iteration_factors.hpp>
+#include <hpx/parallel/util/invoke_projected.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <functional>
+#include <iterator>
 #include <string_view>
 #include <type_traits>
 #endif
@@ -345,16 +350,86 @@ namespace hpx::parallel::detail {
 
     // Whether the loop that Tag runs for Args (see parts_iteration_cost) calls
     // the functions it was given with several elements at once, whatever the
-    // policy says. An exception thrown by such a call doesn't tell which of the
-    // elements caused it, it terminates the program as it does for the
-    // unsequenced policies. The implementations of a dispatch point that do so
-    // specialize this next to their overload, under the same condition.
+    // policy says. The implementations of a dispatch point that do so specialize
+    // this next to their overload, under the same condition.
     HPX_CXX_CORE_EXPORT template <typename Tag, typename... Args>
     struct parts_call_with_packs : std::false_type
     {
     };
 
+    // The type of the elements an argument of an algorithm refers to: what an
+    // iterator (the first one of a zip_iterator) points to, or the type itself.
+    HPX_CXX_CORE_EXPORT template <typename T>
+    struct argument_element
+    {
+        using type = T;
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename T, typename... Ts>
+    struct argument_element<hpx::tuple<T, Ts...>>
+    {
+        using type = std::remove_cvref_t<T>;
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename Iter>
+        requires requires { typename std::iter_value_t<Iter>; }
+    struct argument_element<Iter> : argument_element<std::iter_value_t<Iter>>
+    {
+    };
+
+    // The function object an argument of an algorithm calls.
+    HPX_CXX_CORE_EXPORT template <typename F>
+    struct argument_function
+    {
+        using type = F;
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename F>
+    struct argument_function<std::reference_wrapper<F>> : argument_function<F>
+    {
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename Pred, typename Proj>
+    struct argument_function<util::invoke_projected<Pred, Proj>>
+      : argument_function<std::decay_t<Pred>>
+    {
+    };
+
+    // Whether F may be called with packs of T (see hpx::simd_safe) and isn't an
+    // operation HPX knows: it applies those itself, they don't throw.
+    HPX_CXX_CORE_EXPORT template <typename F, typename T>
+    inline constexpr bool is_marked_function_v =
+        hpx::traits::is_simd_safe_v<F, T> &&
+        hpx::traits::binary_operation_of_v<F, T> ==
+            hpx::traits::binary_operation::none &&
+        hpx::traits::unary_operation_of_v<F, T> ==
+            hpx::traits::unary_operation::none &&
+        hpx::traits::comparison_of_v<F, T> ==
+            hpx::traits::comparison_kind::none &&
+        !hpx::traits::is_identity_projection_v<F>;
+
+    // Whether one of the Args is such a function for the elements of any of
+    // them.
+    HPX_CXX_CORE_EXPORT template <typename F, typename... Args>
+    inline constexpr bool is_marked_function_for_v =
+        (is_marked_function_v<typename argument_function<F>::type,
+             typename argument_element<Args>::type> ||
+            ...);
+
+    HPX_CXX_CORE_EXPORT template <typename... Args>
+    struct has_marked_function
+      : std::bool_constant<(is_marked_function_for_v<Args, Args...> || ...)>
+    {
+    };
+
+    // The algorithms ask with this: whether the parts call a function of the
+    // user with several elements at once. An exception thrown by such a call
+    // doesn't tell which of the elements caused it, it terminates the program as
+    // it does for the unsequenced policies. If all functions are operations HPX
+    // knows only something else can throw, the executor for instance: that is
+    // reported as always.
     HPX_CXX_CORE_EXPORT template <typename Tag, typename... Args>
     inline constexpr bool parts_call_with_packs_v =
-        parts_call_with_packs<Tag, std::decay_t<Args>...>::value;
+        std::conjunction_v<parts_call_with_packs<Tag, std::decay_t<Args>...>,
+            has_marked_function<std::decay_t<Args>...>>;
 }    // namespace hpx::parallel::detail

@@ -8,8 +8,20 @@
 // at a time (see exceptions_datapar_tests.hpp).
 
 #include <hpx/algorithm.hpp>
+#include <hpx/execution.hpp>
+#include <hpx/functional.hpp>
+#include <hpx/future.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/executors.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/numeric.hpp>
+
+#include <functional>
+#include <new>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 #include "exceptions_datapar_tests.hpp"
 
@@ -54,9 +66,123 @@ void test_policy(Policy const& policy)
         });
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// An executor that can't run anything.
+struct failing_executor
+{
+    using execution_category = hpx::execution::parallel_execution_tag;
+
+    friend bool operator==(
+        failing_executor const&, failing_executor const&) noexcept
+    {
+        return true;
+    }
+
+    friend bool operator!=(
+        failing_executor const&, failing_executor const&) noexcept
+    {
+        return false;
+    }
+
+    failing_executor const& context() const noexcept
+    {
+        return *this;
+    }
+
+    void fail() const
+    {
+        if (out_of_memory)
+        {
+            throw std::bad_alloc();
+        }
+        throw std::runtime_error("failing_executor");
+    }
+
+    template <typename F, typename... Ts>
+    auto async_execute(F&& f, Ts&&... ts) const
+    {
+        fail();
+        return hpx::async(std::forward<F>(f), std::forward<Ts>(ts)...);
+    }
+
+    template <typename F, typename Shape, typename... Ts>
+    auto bulk_async_execute(F&& f, Shape const& shape, Ts&&... ts) const
+    {
+        fail();
+        return hpx::parallel::execution::bulk_async_execute(
+            hpx::execution::parallel_executor(), std::forward<F>(f), shape,
+            std::forward<Ts>(ts)...);
+    }
+
+    bool out_of_memory = false;
+};
+
+template <>
+struct hpx::execution::experimental::is_two_way_executor<failing_executor>
+  : std::true_type
+{
+};
+
+template <>
+struct hpx::execution::experimental::is_bulk_two_way_executor<failing_executor>
+  : std::true_type
+{
+};
+
+// The operations HPX knows don't throw: with them the caller is told that the
+// executor failed, also where the algorithm uses packs.
+void test_failing_executor()
+{
+    std::vector<int> const values(1000000, 1);
+    auto const test = [&](char const* name, auto const& algorithm) {
+        HPX_TEST_MSG(outcome_of([&] {
+            algorithm(hpx::execution::par.on(failing_executor()));
+        }) == outcome::exception_list,
+            name);
+
+        bool caught = false;
+        has_terminated = false;
+        try
+        {
+            algorithm(hpx::execution::par.on(failing_executor{true}));
+        }
+        catch (std::bad_alloc const&)
+        {
+            caught = true;
+        }
+        catch (terminated const&)
+        {
+            HPX_TEST(has_terminated.load());
+        }
+        HPX_TEST_MSG(caught, name);
+    };
+
+    auto const first = values.begin();
+    auto const last = values.end();
+    std::vector<int> out(values.size());
+
+    test("count", [&](auto const& p) { hpx::count(p, first, last, 1); });
+    test("find_if", [&](auto const& p) {
+        hpx::find_if(p, first, last, hpx::bind_back(std::less<int>(), 0));
+    });
+    test("adjacent_find", [&](auto const& p) {
+        hpx::adjacent_find(p, first, last, std::not_equal_to<int>());
+    });
+    test("equal", [&](auto const& p) { hpx::equal(p, first, last, first); });
+    test("reduce",
+        [&](auto const& p) { hpx::reduce(p, first, last, 0, std::plus<>()); });
+    test("transform_reduce", [&](auto const& p) {
+        hpx::transform_reduce(p, first, last, first, 0);
+    });
+    test("transform", [&](auto const& p) {
+        hpx::transform(p, first, last, out.begin(), std::negate<>());
+    });
+}
+
 int hpx_main()
 {
     test_policies([](auto const& policy) { test_policy(policy); });
+    test_failing_executor();
 
     return hpx::local::finalize();
 }
