@@ -342,4 +342,19 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename Tag, typename... Args>
     inline constexpr iteration_factors::iteration_cost parts_iteration_cost_v =
         parts_iteration_cost<Tag, std::decay_t<Args>...>::value;
+
+    // Whether the loop that Tag runs for Args (see parts_iteration_cost) calls
+    // the functions it was given with several elements at once, whatever the
+    // policy says. An exception thrown by such a call doesn't tell which of the
+    // elements caused it, it terminates the program as it does for the
+    // unsequenced policies. The implementations of a dispatch point that do so
+    // specialize this next to their overload, under the same condition.
+    HPX_CXX_CORE_EXPORT template <typename Tag, typename... Args>
+    struct parts_call_with_packs : std::false_type
+    {
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename Tag, typename... Args>
+    inline constexpr bool parts_call_with_packs_v =
+        parts_call_with_packs<Tag, std::decay_t<Args>...>::value;
 }    // namespace hpx::parallel::detail

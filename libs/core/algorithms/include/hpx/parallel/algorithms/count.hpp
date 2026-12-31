@@ -365,6 +365,11 @@ namespace hpx::parallel {
         {
             using difference_type = Value;
 
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename Pred, typename Proj>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_count_t<policy_kind_t<ExPolicy>>, Iter, Pred, Proj>;
+
             constexpr count_if() noexcept
               : algorithm<count_if, Value>("count_if")
             {
@@ -404,9 +409,13 @@ namespace hpx::parallel {
                 auto f1 = count_iteration<ExPolicy, Pred, Proj>(
                     op, HPX_FORWARD(Proj, proj));
 
-                return util::partitioner<ExPolicy, difference_type>::call(
-                    HPX_FORWARD(ExPolicy, policy), first,
-                    detail::distance(first, last),
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, IterB, IterE, Pred, Proj>>;
+
+                return util::partitioner<ExPolicy, difference_type,
+                    difference_type, handler>::call(HPX_FORWARD(ExPolicy,
+                                                        policy),
+                    first, detail::distance(first, last),
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1),
                         task_size_of_iteration<ExPolicy,
                             task_size_argument_t<IterB, Proj>>(

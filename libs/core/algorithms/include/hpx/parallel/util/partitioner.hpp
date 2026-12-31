@@ -545,14 +545,14 @@ namespace hpx::parallel::util::detail {
     // The static partitioner simply spawns one chunk of iterations for
     // each available core.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename R,
-        typename Result>
+        typename Result,
+        typename Handler = detail::handle_local_exceptions<ExPolicy>>
     struct static_partitioner
     {
         using parameters_type = typename ExPolicy::executor_parameters_type;
         using executor_type = typename ExPolicy::executor_type;
 
-        using handle_local_exceptions =
-            detail::handle_local_exceptions<ExPolicy>;
+        using handle_local_exceptions = Handler;
 
         template <typename ExPolicy_, typename FwdIter, typename F1,
             typename F2>
@@ -801,7 +801,8 @@ namespace hpx::parallel::util::detail {
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename R,
-        typename Result>
+        typename Result,
+        typename Handler = detail::handle_local_exceptions<ExPolicy>>
     struct task_static_partitioner
     {
         using parameters_type = typename ExPolicy::executor_parameters_type;
@@ -810,8 +811,7 @@ namespace hpx::parallel::util::detail {
         using scoped_executor_parameters =
             detail::scoped_executor_parameters<parameters_type, executor_type>;
 
-        using handle_local_exceptions =
-            detail::handle_local_exceptions<ExPolicy>;
+        using handle_local_exceptions = Handler;
 
         template <typename ExPolicy_, typename FwdIter, typename F1,
             typename F2>
@@ -836,8 +836,17 @@ namespace hpx::parallel::util::detail {
             }
             catch (...)
             {
-                return hpx::make_exceptional_future<R>(
-                    std::current_exception());
+                if constexpr (std::is_base_of_v<
+                                  detail::terminate_on_local_exceptions,
+                                  Handler>)
+                {
+                    Handler::call(std::current_exception());
+                }
+                else
+                {
+                    return hpx::make_exceptional_future<R>(
+                        std::current_exception());
+                }
             }
         }
 
@@ -864,8 +873,17 @@ namespace hpx::parallel::util::detail {
             }
             catch (...)
             {
-                return hpx::make_exceptional_future<R>(
-                    std::current_exception());
+                if constexpr (std::is_base_of_v<
+                                  detail::terminate_on_local_exceptions,
+                                  Handler>)
+                {
+                    Handler::call(std::current_exception());
+                }
+                else
+                {
+                    return hpx::make_exceptional_future<R>(
+                        std::current_exception());
+                }
             }
         }
 
@@ -894,8 +912,17 @@ namespace hpx::parallel::util::detail {
             }
             catch (...)
             {
-                return hpx::make_exceptional_future<R>(
-                    std::current_exception());
+                if constexpr (std::is_base_of_v<
+                                  detail::terminate_on_local_exceptions,
+                                  Handler>)
+                {
+                    Handler::call(std::current_exception());
+                }
+                else
+                {
+                    return hpx::make_exceptional_future<R>(
+                        std::current_exception());
+                }
             }
         }
 
@@ -951,12 +978,15 @@ namespace hpx::parallel::util {
     // ExPolicy: execution policy
     // R:        overall result type
     // Result:   intermediate result type of first step
+    // Handler:  what happens to the exceptions thrown by the parts
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename R = void,
-        typename Result = R>
+        typename Result = R,
+        typename Handler =
+            detail::handle_local_exceptions<std::decay_t<ExPolicy>>>
     struct partitioner
       : detail::select_partitioner<std::decay_t<ExPolicy>,
             detail::static_partitioner,
-            detail::task_static_partitioner>::template apply<R, Result>
+            detail::task_static_partitioner>::template apply<R, Result, Handler>
     {
     };
 
