@@ -75,6 +75,21 @@ int main()
             .is_device_memory());
 
     two_chunks const out;
+
+    // a preprocessing archive only counts the bytes, so it accepts device
+    // memory even though it has no chunk list
+    {
+        detail::preprocess_container counted;
+        hpx::serialization::output_archive archive(
+            counted, 0U, nullptr, nullptr, threshold);
+        archive << out;
+
+        auto const& chunks =
+            archive.get_extra_data<detail::preprocess_zero_copy_chunks>();
+        HPX_TEST_EQ(chunks.count, std::size_t(2));
+        HPX_TEST_EQ(chunks.bytes, 2 * size);
+    }
+
     std::vector<char> buffer;
     std::vector<serialization_chunk> chunks;
     {

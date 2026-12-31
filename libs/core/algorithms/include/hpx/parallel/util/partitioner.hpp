@@ -286,6 +286,40 @@ namespace hpx::parallel::util::detail {
         }
     }
 
+    // Whether a loop's only chunk may run through the executor's sync_execute:
+    // that has to return the chunk's result, if there is one (some executors
+    // run only functions returning void that way), and the executor has to
+    // return the results of all chunks as a vector otherwise, as the loop's
+    // result can have one type only.
+    HPX_CXX_CORE_EXPORT template <typename Results, typename Result,
+        typename Executor, typename F, typename Chunk>
+    concept executes_one_chunk = std::is_void_v<Result> ||
+        (std::is_same_v<Results, std::vector<Result>> &&
+            execution::detail::sync_execute_customized<Executor, F, Chunk>);
+
+    // Runs the only chunk of a loop through the executor's sync_execute.
+    // Returns its result, if it has one, the way the executor returns the
+    // results of all chunks (see executes_one_chunk).
+    HPX_CXX_CORE_EXPORT template <typename Results, typename Executor,
+        typename F, typename Chunk>
+    Results execute_one_chunk(Executor&& exec, F&& f, Chunk&& chunk)
+    {
+        if constexpr (std::is_void_v<Results>)
+        {
+            execution::sync_execute(HPX_FORWARD(Executor, exec),
+                HPX_FORWARD(F, f), HPX_FORWARD(Chunk, chunk));
+        }
+        else
+        {
+            Results results;
+            results.reserve(1);
+            results.push_back(
+                execution::sync_execute(HPX_FORWARD(Executor, exec),
+                    HPX_FORWARD(F, f), HPX_FORWARD(Chunk, chunk)));
+            return results;
+        }
+    }
+
     // A synchronous loop that runs on one core, as one chunk, runs through
     // the executor's sync_execute on the policy it is given, which needs
     // neither a copy of it nor its executor rebound to the core (see
@@ -297,18 +331,30 @@ namespace hpx::parallel::util::detail {
         using policy_type = std::decay_t<ExPolicy>;
         using Result = partitioner_result_t<ChunkResult>;
 
-        if constexpr (Optimize && may_run_on_one_core_v<policy_type, Result>)
+        if constexpr (Optimize && may_run_on_one_core_v<policy_type, void>)
         {
-            if (auto shape =
-                    detail::get_one_core_shape(policy, f, it_or_r, count))
+            using results_type =
+                decltype(partition_shaped<ChunkResult, Optimize>(
+                    std::declval<policy_type>(), it_or_r, count,
+                    HPX_FORWARD(F, f)));
+            using chunk_type = decltype(*std::begin(
+                *detail::get_one_core_shape(policy, f, it_or_r, count)));
+            if constexpr (executes_one_chunk<results_type, Result,
+                              decltype(policy.executor()),
+                              partitioner_iteration<Result, F>, chunk_type>)
             {
-                std::size_t const iterations = detail::iterations_per_chunk(
-                    count, *shape,
-                    detail::elements_per_task_size<policy_type, IterOrR>(f));
-                return execution::sync_execute(policy.executor(),
-                    partitioner_iteration<Result, F>{
-                        HPX_FORWARD(F, f), iterations},
-                    *std::begin(HPX_MOVE(*shape)));
+                if (auto shape =
+                        detail::get_one_core_shape(policy, f, it_or_r, count))
+                {
+                    std::size_t const iterations = detail::iterations_per_chunk(
+                        count, *shape,
+                        detail::elements_per_task_size<policy_type, IterOrR>(
+                            f));
+                    return execute_one_chunk<results_type>(policy.executor(),
+                        partitioner_iteration<Result, F>{
+                            HPX_FORWARD(F, f), iterations},
+                        *std::begin(HPX_MOVE(*shape)));
+                }
             }
         }
 
@@ -325,18 +371,31 @@ namespace hpx::parallel::util::detail {
         using policy_type = std::decay_t<ExPolicy>;
         using Result = partitioner_result_t<ChunkResult>;
 
-        if constexpr (may_run_on_one_core_v<policy_type, Result>)
+        if constexpr (may_run_on_one_core_v<policy_type, void>)
         {
-            if (auto shape = detail::get_one_core_shape_idx(
-                    policy, f, first, count, stride))
+            using results_type =
+                decltype(partition_with_index_shaped<ChunkResult>(
+                    std::declval<policy_type>(), first, count, stride,
+                    HPX_FORWARD(F, f)));
+            using chunk_type =
+                decltype(*std::begin(*detail::get_one_core_shape_idx(
+                    policy, f, first, count, stride)));
+            if constexpr (executes_one_chunk<results_type, Result,
+                              decltype(policy.executor()),
+                              partitioner_iteration<Result, F>, chunk_type>)
             {
-                std::size_t const iterations = detail::iterations_per_chunk(
-                    count, *shape,
-                    detail::elements_per_task_size<policy_type, FwdIter>(f));
-                return execution::sync_execute(policy.executor(),
-                    partitioner_iteration<Result, F>{
-                        HPX_FORWARD(F, f), iterations},
-                    *std::begin(HPX_MOVE(*shape)));
+                if (auto shape = detail::get_one_core_shape_idx(
+                        policy, f, first, count, stride))
+                {
+                    std::size_t const iterations = detail::iterations_per_chunk(
+                        count, *shape,
+                        detail::elements_per_task_size<policy_type, FwdIter>(
+                            f));
+                    return execute_one_chunk<results_type>(policy.executor(),
+                        partitioner_iteration<Result, F>{
+                            HPX_FORWARD(F, f), iterations},
+                        *std::begin(HPX_MOVE(*shape)));
+                }
             }
         }
 

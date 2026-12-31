@@ -203,6 +203,12 @@ namespace hpx::util::detail {
         return is_started_;
     }
 
+    bool interval_timer::is_terminated() const
+    {
+        std::lock_guard<mutex_type> l(mtx_);
+        return is_terminated_;
+    }
+
     void interval_timer::change_interval(std::int64_t new_interval)
     {
         HPX_ASSERT(new_interval > 0);

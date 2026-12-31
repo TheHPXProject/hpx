@@ -174,6 +174,19 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Whether each round of background work is recorded (the default): its
+    /// zone and the messages that the background thread executes and yields. A
+    /// worker without other work does millions of rounds, which are most of a
+    /// recording then. Called at startup with the value of
+    /// hpx.tracing.background_work, and can be called at any time: a zone that
+    /// is open still gets its end.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void trace_background_work(
+        bool enable) noexcept;
+
+    /// The value last given to trace_background_work.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT bool
+    is_background_work_traced() noexcept;
+
     /// Scoped Tracy region for background work.
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT background_work_region
     {

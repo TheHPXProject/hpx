@@ -1902,10 +1902,6 @@ namespace hpx::threads {
 #endif
                 return false;
             }
-
-            // set all states of all schedulers to "running"
-            if (policies::scheduler_base* sched = pool_iter->get_scheduler())
-                sched->set_all_states(hpx::state::running);
         }
 
         LTM_(info).format("run: running");

@@ -10,11 +10,13 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/thread.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <deque>
 #include <list>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -567,6 +569,254 @@ void test_when_each_deferred_futures()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// A callback that throws: the returned future holds the first exception, the
+// callback is still called for all futures.
+template <typename MakeFuture>
+void test_when_each_throwing_callback(MakeFuture&& make_future)
+{
+    unsigned calls = 0;
+    auto callback = [&calls](hpx::future<unsigned> fut) {
+        ++calls;
+
+        unsigned const id = fut.get();
+        if (id != 0)
+        {
+            throw std::runtime_error("callback " + std::to_string(id));
+        }
+    };
+
+    auto expect_exception = [&calls](auto&& f) {
+        std::string what;
+        try
+        {
+            f();
+        }
+        catch (std::runtime_error const& e)
+        {
+            what = e.what();
+        }
+        HPX_TEST_EQ(what, std::string("callback 1"));
+        HPX_TEST_EQ(calls, 3u);
+        calls = 0;
+    };
+
+    auto make_futures = [&]() {
+        std::vector<hpx::future<unsigned>> futures;
+        for (unsigned i = 0; i != 3; ++i)
+        {
+            futures.push_back(make_future(i));
+        }
+        return futures;
+    };
+
+    // when_each itself must not throw, the exception is in the future
+    {
+        hpx::future<void> f = hpx::when_each(callback, make_futures());
+        expect_exception([&] { f.get(); });
+    }
+    {
+        auto futures = make_futures();
+        auto f = hpx::when_each(callback, futures.begin(), futures.end());
+        expect_exception([&] { f.get(); });
+    }
+    {
+        auto futures = make_futures();
+        auto f = hpx::when_each_n(callback, futures.begin(), futures.size());
+        expect_exception([&] { f.get(); });
+    }
+    {
+        hpx::future<void> f = hpx::when_each(
+            callback, make_future(0u), make_future(1u), make_future(2u));
+        expect_exception([&] { f.get(); });
+    }
+    expect_exception([&] { hpx::wait_each(callback, make_futures()); });
+}
+
+// The callback throws while a later future is still pending: the exception must
+// be kept until that future was handled.
+template <typename WhenEach>
+void test_when_each_throwing_callback_pending(WhenEach&& when_each)
+{
+    std::atomic<unsigned> calls(0);
+    auto callback = [&calls](hpx::future<unsigned> fut) {
+        ++calls;
+        if (fut.get() == 0)
+        {
+            throw std::runtime_error("callback 0");
+        }
+    };
+
+    hpx::promise<unsigned> p;
+    std::vector<hpx::future<unsigned>> futures;
+    futures.push_back(hpx::make_ready_future(0u));
+    futures.push_back(p.get_future());
+    hpx::future<void> f = when_each(callback, std::move(futures));
+
+    // the callback has thrown, but there is one more future to wait for
+    HPX_TEST_EQ(calls.load(), 1u);
+    HPX_TEST(!f.is_ready());
+
+    p.set_value(1);
+
+    std::string what;
+    try
+    {
+        f.get();
+    }
+    catch (std::runtime_error const& e)
+    {
+        what = e.what();
+    }
+    HPX_TEST_EQ(what, std::string("callback 0"));
+    HPX_TEST_EQ(calls.load(), 2u);
+}
+
+// The same for wait_each, which returns only after the later future was handled.
+template <typename WaitEach>
+void test_wait_each_throwing_callback_pending(
+    std::string const& expected, WaitEach&& wait_each)
+{
+    std::atomic<unsigned> calls(0);
+    auto callback = [&calls](hpx::future<unsigned> fut) {
+        ++calls;
+        if (fut.get() == 0)
+        {
+            throw std::runtime_error("callback 0");
+        }
+    };
+
+    hpx::promise<unsigned> p;
+    std::vector<hpx::future<unsigned>> futures;
+    futures.push_back(hpx::make_ready_future(0u));
+    futures.push_back(p.get_future());
+    hpx::future<void> f =
+        hpx::async([&] { wait_each(callback, std::move(futures)); });
+
+    while (calls == 0 && !f.is_ready())
+    {
+        hpx::this_thread::yield();
+    }
+    HPX_TEST_EQ(calls.load(), 1u);
+    // give a wait_each that doesn't wait the time to return
+    HPX_TEST(f.wait_for(std::chrono::milliseconds(50)) ==
+        hpx::future_status::timeout);
+
+    p.set_value(1);
+
+    std::string what;
+    try
+    {
+        f.get();
+    }
+    catch (std::runtime_error const& e)
+    {
+        what = e.what();
+    }
+    HPX_TEST_EQ(what, expected);
+    HPX_TEST_EQ(calls.load(), 2u);
+}
+
+// wait_each and wait_each_n rethrow the first exception, the nothrow versions
+// ignore it. All of them handle all futures.
+void test_wait_each_throwing_callback()
+{
+    unsigned calls = 0;
+    auto callback = [&calls](hpx::future<unsigned> fut) {
+        ++calls;
+        throw std::runtime_error("callback " + std::to_string(fut.get()));
+    };
+
+    auto make_futures = [] {
+        std::vector<hpx::future<unsigned>> futures;
+        for (unsigned i = 0; i != 3; ++i)
+        {
+            futures.push_back(hpx::make_ready_future(i));
+        }
+        return futures;
+    };
+
+    auto expect_result = [&calls](std::string const& expected, auto&& f) {
+        std::string what;
+        try
+        {
+            f();
+        }
+        catch (std::runtime_error const& e)
+        {
+            what = e.what();
+        }
+        HPX_TEST_EQ(what, expected);
+        HPX_TEST_EQ(calls, 3u);
+        calls = 0;
+    };
+
+    auto futures = make_futures();
+    expect_result("callback 0",
+        [&] { hpx::wait_each(callback, futures.begin(), futures.end()); });
+
+    futures = make_futures();
+    expect_result("callback 0",
+        [&] { hpx::wait_each_n(callback, futures.begin(), futures.size()); });
+
+    futures = make_futures();
+    expect_result("", [&] {
+        hpx::wait_each_nothrow(callback, futures.begin(), futures.end());
+    });
+
+    futures = make_futures();
+    expect_result("", [&] {
+        hpx::wait_each_n_nothrow(callback, futures.begin(), futures.size());
+    });
+}
+
+void test_when_each_throwing_callback()
+{
+    using futures_type = std::vector<hpx::future<unsigned>>;
+
+    test_when_each_throwing_callback_pending(
+        [](auto& callback, futures_type futures) {
+            return hpx::when_each(
+                callback, std::move(futures[0]), std::move(futures[1]));
+        });
+    test_when_each_throwing_callback_pending(
+        [](auto& callback, futures_type futures) {
+            return hpx::when_each(callback, std::move(futures));
+        });
+    test_when_each_throwing_callback_pending(
+        [](auto& callback, futures_type futures) {
+            return hpx::when_each(callback, futures.begin(), futures.end());
+        });
+    test_when_each_throwing_callback_pending(
+        [](auto& callback, futures_type futures) {
+            return hpx::when_each_n(callback, futures.begin(), futures.size());
+        });
+
+    test_wait_each_throwing_callback_pending(
+        "callback 0", [](auto& callback, futures_type futures) {
+            hpx::wait_each(callback, futures.begin(), futures.end());
+        });
+    test_wait_each_throwing_callback_pending(
+        "callback 0", [](auto& callback, futures_type futures) {
+            hpx::wait_each_n(callback, futures.begin(), futures.size());
+        });
+    test_wait_each_throwing_callback_pending(
+        "", [](auto& callback, futures_type futures) {
+            hpx::wait_each_nothrow(callback, futures.begin(), futures.end());
+        });
+    test_wait_each_throwing_callback_pending(
+        "", [](auto& callback, futures_type futures) {
+            hpx::wait_each_n_nothrow(callback, futures.begin(), futures.size());
+        });
+
+    test_wait_each_throwing_callback();
+
+    test_when_each_throwing_callback(
+        [](unsigned i) { return hpx::make_ready_future(i); });
+    test_when_each_throwing_callback([](unsigned i) {
+        return hpx::make_ready_future_after(std::chrono::milliseconds(50), i);
+    });
+}
+
 using hpx::program_options::options_description;
 using hpx::program_options::variables_map;
 
@@ -594,6 +844,8 @@ int hpx_main(variables_map&)
         test_when_each_late_future();
 
         test_when_each_deferred_futures();
+
+        test_when_each_throwing_callback();
     }
 
     hpx::local::finalize();

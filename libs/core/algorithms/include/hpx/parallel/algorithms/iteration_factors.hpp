@@ -218,6 +218,16 @@ namespace hpx::experimental::iteration_factors {
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost partition_copy{
         .bytes_factor = detail::factor_or("partition_copy", {2, 1})};
 
+    // 2: partition and stable_partition branch on the predicate for each
+    // element, which mispredicts on unordered data: the factor of the loops
+    // alone is about 15. Their parallel forms end with sequential steps (the
+    // blocks left over, the rotations), so with more than 2 they are spread
+    // over several cores too early.
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost partition{
+        .bytes_factor = detail::factor_or("partition", {2, 1})};
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost stable_partition{
+        .bytes_factor = detail::factor_or("stable_partition", {2, 1})};
+
     // 6, per output element: merge compares the heads of its two inputs
     // and writes the smaller one. The comparison decides which input is read
     // next, a branch that mispredicts on interleaved inputs, and the next

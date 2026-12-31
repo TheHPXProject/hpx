@@ -545,6 +545,7 @@ The ``hpx.tracing`` configuration section
 
    [hpx.tracing]
    sample_rate = ${HPX_TRACING_SAMPLE_RATE:1}
+   background_work = ${HPX_TRACING_BACKGROUND_WORK:1}
 
 .. _ini_hpx_tracing:
 
@@ -561,6 +562,15 @@ The ``hpx.tracing`` configuration section
        ``hpx::threads::set_tracing_sample_rate(int)``, in which case each
        worker abandons its current countdown and starts a fresh one on
        the next task creation. Only present on Tracy builds
+       (``HPX_WITH_TRACY=ON``).
+   * * ``hpx.tracing.background_work``
+     * Set this to ``0`` to leave the rounds in which a worker polls out of a
+       Tracy recording: the zones named ``hpx::background_work`` and the
+       messages that the task ``background_work`` executes and yields. A worker
+       without other work does millions of rounds. The parcels it receives or
+       sends then still have their zones. The default is ``1``.
+       ``hpx::tracing::trace_background_work(bool)`` changes it
+       while the program runs. Only present on Tracy builds
        (``HPX_WITH_TRACY=ON``).
 
 The ``hpx.cuda`` configuration section
@@ -2103,7 +2113,13 @@ The ``hpx.termination_detection`` configuration section
        a row without a timed-out send, the limit goes back to its starting
        value.
        The time the locality that started termination detection waits for its
-       token to come back is derived from the current limit as well. Valid
+       token to come back is derived from the current limit as well. If its
+       probes are unsuccessful for longer than the starting value, it also
+       looks for localities that connected late and are lost by now, and
+       removes those for which the parcelport reported this twice in a row
+       (only if |hpx| was configured with ``HPX_WITH_FORCE_DISCONNECT=ON``). A
+       locality that doesn't answer at all is not removed, and can still keep
+       the runtime from shutting down. Valid
        values are ``1`` to ``86400000``, other values are rejected. By
        default, the property is not set (empty), and the limit starts at the
        value of ``hpx.agas.rpc_timeout`` divided by ``16`` (``3750`` ms with

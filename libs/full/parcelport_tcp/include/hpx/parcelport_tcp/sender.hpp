@@ -294,12 +294,13 @@ namespace hpx::parcelset::policies::tcp {
         }
 
         /// handle completed write operation
-        void handle_write(
-            std::error_code const& write_error, std::size_t /* bytes */)
+        void handle_write(std::error_code const& write_error, std::size_t bytes)
         {
 #if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
             state_ = state_handle_write;
 #endif
+            // Record delivery of the archive before waiting for the ack.
+            buffer_.note_written(bytes);
             std::error_code const e = write_error && abort_error_ ?
                 abort_error_ :
                 report_lost_peer(write_error);

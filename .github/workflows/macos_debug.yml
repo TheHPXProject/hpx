@@ -42,6 +42,7 @@ jobs:
             -DHPX_WITH_CONTRACTS_MODE=ENFORCE \
             -DHPX_WITH_TESTS_COMMAND_LINE=--hpx:queuing=local-priority-fifo-double
       base-targets: hpx_core core components
+      extra-targets: tests.unit.build.static_module_linking tests.unit.build.static_object_module_linking
       # macOS runners are few, keep the number of parallel jobs low
       shards: 5
       exclude-regex-files: .github/workflows/macos.exclude.regex
