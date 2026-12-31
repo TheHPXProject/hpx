@@ -214,6 +214,8 @@ namespace hpx::actions {
         // supervision_manager
         supervision_manager_publish_event_in_background_action_id,
 
+        finish_calls_to_leaving_locality_action_id,
+
         // New ids go here, at the end (before last_action_id): inserting one
         // further up would renumber the ids after it.
 
