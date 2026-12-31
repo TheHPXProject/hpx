@@ -244,6 +244,35 @@ namespace hpx::threads::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // Get the next thread for a worker of a stopping pool. A scheduler looks
+    // for high priority and bound threads first, and those that wait by
+    // yielding are queued there again. That could keep the threads they wait
+    // for from running forever, as the workers of a stopping pool don't steal
+    // them. So every second call looks at one queue only, each in its turn. For
+    // all other calls this returns false: the scheduler looks for a thread as
+    // usual, as it may have more to do then (e.g. answer steal requests).
+    template <typename SchedulingPolicy>
+    bool get_next_thread_in_turn([[maybe_unused]] SchedulingPolicy& scheduler,
+        [[maybe_unused]] std::size_t const num_thread,
+        [[maybe_unused]] std::size_t& turn,
+        [[maybe_unused]] thread_id_ref_type& thrd)
+    {
+        if constexpr (requires {
+                          scheduler.get_next_thread_in_turn(
+                              num_thread, turn, thrd);
+                      })
+        {
+            ++turn;
+            return turn % 2 != 0 &&
+                scheduler.get_next_thread_in_turn(num_thread, turn / 2, thrd);
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
     // A worker that took over (see scheduling_loop) calls this whenever it
     // finds no thread to run, instead of idling and of the checks for exiting
     // that the other workers do. Returns true if the worker has to leave the
@@ -365,6 +394,12 @@ namespace hpx::threads::detail {
         // workers that have left the scheduling loop.
         bool fetched_work_left = false;
 
+        // Set once this worker has noticed that the whole pool is stopping: no
+        // other worker may be left that runs the threads waiting on its queues
+        // (see get_next_thread_in_turn).
+        bool run_in_turn = false;
+        std::size_t turn = 0;
+
         // A bound thread created on this worker runs only here: while one is
         // alive the worker must not leave, even if it is not queued yet (a
         // woken thread is marked pending before it is queued)
@@ -410,11 +445,15 @@ namespace hpx::threads::detail {
             if (this_state.load(std::memory_order_relaxed) !=
                     hpx::state::stopping ||
                 !scheduler.SchedulingPolicy::has_reached_state(
-                    hpx::state::stopping, std::memory_order_relaxed) ||
-                !fetch_work_left(scheduler, num_thread))
+                    hpx::state::stopping, std::memory_order_relaxed))
             {
                 return false;
             }
+
+            run_in_turn = true;
+            if (!fetch_work_left(scheduler, num_thread))
+                return false;
+
             fetched_work_left = true;
             return true;
         };
@@ -481,6 +520,9 @@ namespace hpx::threads::detail {
             }
 
             if (HPX_LIKELY(thrd ||
+                    (HPX_UNLIKELY(run_in_turn || take_over) &&
+                        get_next_thread_in_turn(
+                            scheduler, num_thread, turn, thrd)) ||
                     scheduler.get_next_thread(
                         num_thread, running, thrd, enable_stealing)))
             {

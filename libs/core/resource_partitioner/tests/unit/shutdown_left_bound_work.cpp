@@ -11,8 +11,13 @@
 // task and runs it until it waits. Then this worker's own task ends: the
 // worker must not leave nevertheless, or the other one would go on with the
 // fetched task.
+//
+// A worker of a stopping pool must also run all of its threads in turn: a bound
+// task that waits by yielding for a normal task of the same worker must not
+// keep that one from running.
 
 #include <hpx/execution.hpp>
+#include <hpx/functional.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/resource_partitioner.hpp>
 #include <hpx/modules/testing.hpp>
@@ -96,6 +101,56 @@ namespace {
             std::_Exit(hpx::util::report_errors());
         }
     }
+
+    void post_task(hpx::threads::thread_pool_base* pool,
+        hpx::threads::thread_priority const priority, std::size_t const worker,
+        hpx::function<void()> f)
+    {
+        hpx::execution::parallel_executor exec(pool, priority,
+            hpx::threads::thread_stacksize::default_,
+            hpx::threads::thread_schedule_hint(
+                static_cast<std::int16_t>(worker)));
+        hpx::post(exec, HPX_MOVE(f));
+    }
+
+    // A normal task yields until a bound task runs, which then yields until the
+    // normal task has ended. The normal task must get its turn, although a
+    // scheduler prefers bound tasks. None of the tasks gives up, the checks end
+    // the test if this takes too long.
+    void run_beside_yielding_bound_task(hpx::threads::thread_pool_base* pool,
+        std::size_t const normal_worker, std::size_t const bound_worker)
+    {
+        std::atomic<bool> normal_started{false};
+        std::atomic<bool> normal_ended{false};
+        std::atomic<bool> bound_started{false};
+        std::atomic<bool> bound_ended{false};
+
+        auto const is_set = [](std::atomic<bool> const& flag) {
+            return yield_until(
+                [&] { return flag.load(std::memory_order_acquire); });
+        };
+
+        post_task(
+            pool, hpx::threads::thread_priority::normal, normal_worker, [&] {
+                normal_started.store(true, std::memory_order_release);
+                while (!bound_started.load(std::memory_order_acquire))
+                    hpx::this_thread::yield();
+                normal_ended.store(true, std::memory_order_release);
+            });
+        require(is_set(normal_started), "the normal task didn't start");
+
+        post_task(
+            pool, hpx::threads::thread_priority::bound, bound_worker, [&] {
+                bound_started.store(true, std::memory_order_release);
+                while (!normal_ended.load(std::memory_order_acquire))
+                    hpx::this_thread::yield();
+                bound_ended.store(true, std::memory_order_release);
+            });
+        require(is_set(bound_started), "the yielding bound task was not run");
+        require(is_set(normal_ended),
+            "the normal task didn't go on beside a yielding bound task");
+        require(is_set(bound_ended), "the yielding bound task didn't end");
+    }
 }    // namespace
 
 int hpx_main()
@@ -108,12 +163,8 @@ int hpx_main()
     }
 
     auto const post_bound = [pool](waiting_task& t, std::size_t const worker) {
-        hpx::execution::parallel_executor exec(pool,
-            hpx::threads::thread_priority::bound,
-            hpx::threads::thread_stacksize::default_,
-            hpx::threads::thread_schedule_hint(
-                static_cast<std::int16_t>(worker)));
-        hpx::post(exec, [&t] { t(); });
+        post_task(
+            pool, hpx::threads::thread_priority::bound, worker, [&t] { t(); });
     };
 
     // the workers 0 and 1 have to stay, worker 2 leaves
@@ -135,6 +186,9 @@ int hpx_main()
     }),
         "the worker without a task didn't leave");
 
+    // a worker runs its threads in turn even if it has fetched nothing yet
+    run_beside_yielding_bound_task(pool, 0, 0);
+
     // one of the workers that stay fetches this task
     waiting_task left;
     post_bound(left, num_workers - 1);
@@ -154,12 +208,21 @@ int hpx_main()
     HPX_TEST_MSG(
         pool->get_state(worker) != hpx::state::stopped, scheduler_name);
 
+    // the other worker leaves, this one stays for the task it has fetched
+    own[1 - worker].go_on.release();
+    require(has_ended(own[1 - worker]), "the other waiting task didn't go on");
+    require(yield_until([pool, worker] {
+        return pool->get_state(1 - worker) == hpx::state::stopped;
+    }),
+        "the other worker didn't leave");
+
+    // The normal task runs on this worker already, the bound task is fetched
+    // and yields until the normal task has ended.
+    run_beside_yielding_bound_task(pool, worker, num_workers - 1);
+
     left.go_on.release();
     require(has_ended(left), "the task left didn't go on");
     HPX_TEST_EQ(left.after.load(std::memory_order_acquire), worker);
-
-    own[1 - worker].go_on.release();
-    require(has_ended(own[1 - worker]), "the other waiting task didn't go on");
 
     return hpx::local::finalize();
 }
@@ -207,6 +270,7 @@ int main(int argc, char* argv[])
     std::vector<std::pair<scheduling_policy, char const*>> const schedulers = {
         {scheduling_policy::local_priority_fifo, "local_priority_fifo"},
         {scheduling_policy::static_priority, "static_priority"},
+        {scheduling_policy::shared_priority, "shared_priority"},
 #if defined(HPX_HAVE_WORK_REQUESTING_SCHEDULERS)
         {scheduling_policy::local_workrequesting_fifo,
             "local_workrequesting_fifo"},

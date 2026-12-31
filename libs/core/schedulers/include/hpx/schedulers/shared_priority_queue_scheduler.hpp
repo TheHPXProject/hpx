@@ -668,6 +668,36 @@ namespace hpx::threads::policies {
             return added != 0;
         }
 
+        // Called by the scheduling loop for a worker of a stopping pool: get a
+        // thread of one priority only, a different one each turn. This way
+        // threads that wait by yielding can't keep the others from running.
+        // Normal threads may also come from the queues of other workers of the
+        // same NUMA domain, whether stealing is enabled or not: take_over_work
+        // leaves them there, and those workers may have left.
+        bool get_next_thread_in_turn(std::size_t num_thread,
+            std::size_t const turn, threads::thread_id_ref_type& thrd)
+        {
+            HPX_ASSERT(num_thread < num_workers_);
+
+            auto& holder = numa_holder_[d_lookup_[num_thread]];
+            std::size_t const q_index = q_lookup_[num_thread];
+            auto const* q = holder.thread_queue(q_index);
+            switch (turn % 4)
+            {
+            case 0:
+                return holder.get_next_thread(q_index, thrd, false, true);
+            case 1:
+                return q->bp_queue_ &&
+                    q->bp_queue_->get_next_thread(thrd, false, false);
+            case 2:
+                return q->hp_queue_ &&
+                    q->hp_queue_->get_next_thread(thrd, false, false);
+            default:
+                return q->lp_queue_ &&
+                    q->lp_queue_->get_next_thread(thrd, false, false);
+            }
+        }
+
         // Return the next thread to be executed, return false if none available
         //
         // Note: this scheduler ignores the running and enable_stealing

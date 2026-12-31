@@ -2517,6 +2517,28 @@ namespace hpx::threads::policies {
             return added != 0;
         }
 
+        // Called by the scheduling loop for a worker of a stopping pool: get a
+        // thread from one of the queues of this worker only, a different one
+        // each turn. This way threads that wait by yielding can't keep those on
+        // the other queues from running.
+        bool get_next_thread_in_turn(std::size_t num_thread,
+            std::size_t const turn, threads::thread_id_ref_type& thrd)
+        {
+            HPX_ASSERT(num_thread < num_queues_);
+
+            auto const& d = queues_[num_thread];
+            switch (turn % 3)
+            {
+            case 0:
+                return d.queue_->get_next_thread(thrd);
+            case 1:
+                return d.bound_queue_->get_next_thread(thrd);
+            default:
+                return num_thread < num_high_priority_queues_ &&
+                    d.high_priority_queue_->get_next_thread(thrd);
+            }
+        }
+
         ///////////////////////////////////////////////////////////////////////
         void on_start_thread(std::size_t num_thread) override
         {
