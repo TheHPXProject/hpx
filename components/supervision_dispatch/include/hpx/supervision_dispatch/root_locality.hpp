@@ -29,6 +29,7 @@
 #include <hpx/supervision_dispatch/export_definitions.hpp>
 
 #include <cstdint>
+#include <optional>
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -153,13 +154,20 @@ namespace hpx::supervision {
     namespace detail {
 
         /// \cond NOINTERNAL
-        // Called by failure detection once it fenced a peer, i.e. recorded
-        // event::failed at the given epoch for it on this locality. Does
-        // nothing unless the peer is the root locality and the conditions
-        // described for set_root_locality_failed_handler() hold; otherwise
-        // calls the handler (once per process), on an HPX thread of its own.
-        HPX_SUPERVISION_DISPATCH_EXPORT void on_peer_fenced(
-            hpx::id_type const& peer_locality, std::uint64_t epoch);
+        // Capture the supervision cycle when the probe finds a fence. The
+        // callable validates the fence again when its HPX thread runs.
+        struct root_failure_notification
+        {
+            std::uint64_t cycle;
+            std::uint64_t epoch;
+            std::optional<std::uint64_t> incarnation;
+
+            HPX_SUPERVISION_DISPATCH_EXPORT void operator()() const;
+        };
+
+        HPX_SUPERVISION_DISPATCH_EXPORT std::optional<root_failure_notification>
+        make_root_failure_notification(hpx::id_type const& peer_locality,
+            std::uint64_t epoch, std::optional<std::uint64_t> incarnation);
 
         // Called by hpx::supervision::finalize() to start leaving supervision:
         // runs start_finalize (which moves supervision out of its active

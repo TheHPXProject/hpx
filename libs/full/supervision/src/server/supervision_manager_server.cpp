@@ -716,7 +716,8 @@ namespace hpx::supervision::server {
 
     supervision_manager::apply_event_outcome supervision_manager::apply_event(
         hpx::id_type const& target, event const ev, std::uint64_t const epoch,
-        delivery_mode const mode)
+        delivery_mode const mode,
+        [[maybe_unused]] std::optional<std::uint64_t> incarnation)
     {
         sweep_expired_waiters();
 
@@ -735,6 +736,18 @@ namespace hpx::supervision::server {
         {
             std::unique_lock<hpx::spinlock> l(mtx_);
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            // Reopening a shadow updates its incarnation under this same lock.
+            if (incarnation &&
+                parcelset::detail::locality_epoch_incarnation(
+                    naming::get_locality_id_from_id(target)) != *incarnation)
+            {
+                return {.result = publish_result::stale_epoch,
+                    .notification = {},
+                    .first_event = {},
+                    .stale_incarnation = true};
+            }
+#endif
             auto const it = states_.find(target);
             bool const had_state_before = it != states_.end();
             std::uint64_t const current_epoch =
@@ -778,33 +791,6 @@ namespace hpx::supervision::server {
                     superseded = drain_waiters_locked(l, target, 0, epoch - 1);
                 }
                 states_.insert_or_assign(target, state);
-
-#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-                // A locality that failure detection has fenced is recorded as
-                // lost (see parcelset::detail::locality_lost), and only
-                // joining again in a new epoch salvages it. Every new epoch of
-                // a locality's lifecycle, started by a local join or mirrored
-                // from the locality itself, is opened here, so this is where
-                // the record goes. (The state of a fenced locality stays as a
-                // tombstone, also when failure detection evicts it from its
-                // registry: a join continues from its epoch, so the epochs of
-                // a locality only go up. It does nothing for a locality that
-                // isn't recorded as lost.)
-                //
-                // The record is dropped while mtx_ is held: a fence in the
-                // epoch opened here publishes event::failed through this lock
-                // before it records the locality as lost, so it can't be
-                // undone by this. A fence of an earlier epoch that records the
-                // loss only afterwards is ignored, as the epoch opened here is
-                // remembered with the record. The lock of the record is a leaf
-                // lock (locality_lost releases it before invoking its
-                // handlers).
-                if (naming::is_locality(target))
-                {
-                    parcelset::detail::locality_rejoined(
-                        naming::get_locality_id_from_id(target), epoch);
-                }
-#endif
             }
             else if (epoch == current_epoch)
             {
@@ -856,6 +842,18 @@ namespace hpx::supervision::server {
                     .previous_epoch = previous_epoch,
                     .first_event = {}};
             }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            // Open the transport epoch under the state lock. This includes
+            // the first started(0) when an observer already exists. A fence
+            // from the removed shadow must not affect its replacement.
+            if ((!had_state_before || epoch > current_epoch) &&
+                ev == event::started && naming::is_locality(target))
+            {
+                parcelset::detail::locality_rejoined(
+                    naming::get_locality_id_from_id(target), epoch);
+            }
+#endif
 
             if (is_terminal(ev))
             {
@@ -930,12 +928,14 @@ namespace hpx::supervision::server {
 
     supervision_manager::tracked_publication
     supervision_manager::publish_event_tracked(hpx::id_type const& target,
-        event const ev, std::uint64_t const epoch, bool const overtake)
+        event const ev, std::uint64_t const epoch, bool const overtake,
+        std::optional<std::uint64_t> incarnation)
     {
         // the agents can drop what was overtaken only for a terminal event
         HPX_ASSERT(!overtake || is_terminal(ev));
         return publish_and_notify(target, ev, epoch,
-            overtake ? delivery_mode::overtaking : delivery_mode::background);
+            overtake ? delivery_mode::overtaking : delivery_mode::background,
+            incarnation);
     }
 
     publish_result supervision_manager::publish_heartbeat(
@@ -967,7 +967,8 @@ namespace hpx::supervision::server {
 
     supervision_manager::tracked_publication
     supervision_manager::publish_and_notify(hpx::id_type const& target,
-        event const ev, std::uint64_t const epoch, delivery_mode mode)
+        event const ev, std::uint64_t const epoch, delivery_mode mode,
+        std::optional<std::uint64_t> incarnation)
     {
         // see ordered_publications_mtx_
         std::unique_lock<hpx::mutex> ordered(
@@ -977,11 +978,14 @@ namespace hpx::supervision::server {
             ordered.lock();
         }
 
-        auto [result, notification, previous_event, previous_epoch,
-            first_event] = apply_event(target, ev, epoch, mode);
+        auto [result, notification, previous_event, previous_epoch, first_event,
+            stale_incarnation] =
+            apply_event(target, ev, epoch, mode, incarnation);
         if (result != publish_result::applied)
         {
-            return {.result = result, .delivered = {}};
+            return {.result = result,
+                .delivered = {},
+                .stale_incarnation = stale_incarnation};
         }
 
         // Two kinds of event join the background deliveries, in order, although

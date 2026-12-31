@@ -153,6 +153,9 @@ namespace hpx::supervision::server {
             /// Ready once every observer got the event or its delivery
             /// failed. Not valid if the event wasn't applied.
             hpx::shared_future<void> delivered;
+
+            /// The probed transport incarnation was replaced before publication.
+            bool stale_incarnation = false;
         };
 
         /// \brief Does the same as publish_event_in_background(), and lets
@@ -165,8 +168,11 @@ namespace hpx::supervision::server {
         ///                 instead of after the events still being delivered
         ///                 in the background or as a heartbeat, whose callbacks
         ///                 may be stuck. Used to fence a target.
+        /// \param incarnation When supplied, apply this fence only if the
+        ///        peer still has the observed transport incarnation.
         tracked_publication publish_event_tracked(hpx::id_type const& target,
-            event ev, std::uint64_t epoch, bool overtake = false);
+            event ev, std::uint64_t epoch, bool overtake = false,
+            std::optional<std::uint64_t> incarnation = {});
         /// \endcond
 
         /// \cond NOINTERNAL
@@ -556,7 +562,8 @@ namespace hpx::supervision::server {
         // tracked_publication::delivered is valid only for
         // delivery_mode::background and delivery_mode::overtaking.
         tracked_publication publish_and_notify(hpx::id_type const& target,
-            event ev, std::uint64_t epoch, delivery_mode mode);
+            event ev, std::uint64_t epoch, delivery_mode mode,
+            std::optional<std::uint64_t> incarnation = {});
 
         // Whether an event of target published in the background is still
         // being delivered to some locality (see
@@ -782,6 +789,7 @@ namespace hpx::supervision::server {
             // the activity_transition::first_event notification, if the
             // event is the first of its target and the caller delivers it
             std::optional<activity_slot> first_event;
+            bool stale_incarnation = false;
         };
 
         // Applies the epoch/terminal-latch state-mutation rules and completes
@@ -790,7 +798,8 @@ namespace hpx::supervision::server {
         // to the caller. mode tells how the caller delivers the
         // notifications.
         apply_event_outcome apply_event(hpx::id_type const& target, event ev,
-            std::uint64_t epoch, delivery_mode mode);
+            std::uint64_t epoch, delivery_mode mode,
+            std::optional<std::uint64_t> incarnation = {});
 
         // Waiters by the (target, epoch) they were registered for: waiters_,
         // and those taken out of it, which are completed once mtx_ is

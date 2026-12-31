@@ -316,7 +316,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
     HPX_TEST(wait_until(
         [&] { return hpx::async<worker_watches_root_action>(target).get(); }));
 
-    if (scenario == "leave")
+    if (scenario == "stale_epoch")
+    {
+        hpx::post<request_leave_action>(target);
+        expect_exit_code(worker, handler_returned_exit_code);
+        HPX_TEST_EQ(hpx::force_disconnect(target), 0);
+    }
+    else if (scenario == "leave")
     {
         run_leave_scenario(worker, target);
     }

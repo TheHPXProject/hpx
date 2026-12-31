@@ -40,6 +40,7 @@
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
 #include <hpx/hpx_init.hpp>
+#include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/threading.hpp>
 #include <hpx/modules/threading_base.hpp>
@@ -50,10 +51,12 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <ios>
 #include <iostream>
+#include <optional>
 #include <string>
 
 namespace {
@@ -200,7 +203,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     {
         prepare_flush_check(vm["result-file"].as<std::string>());
     }
-    else if (scenario == "handler_returns")
+    else if (scenario == "handler_returns" || scenario == "stale_epoch")
     {
         hpx::supervision::set_root_locality_failed_handler(
             [](hpx::supervision::lifecycle_state const&) {
@@ -214,6 +217,39 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // release: publishes the scenario's setup (its handler, and
     // no_handler_before) to worker_watches_root()
     worker_scenario_ready.store(true, std::memory_order_release);
+
+    if (scenario == "stale_epoch")
+    {
+        // The parent must have discovered us before this process can exit.
+        auto const until = std::chrono::steady_clock::now() + deadline;
+        while (!leave_requested.load(std::memory_order_relaxed))
+        {
+            if (std::chrono::steady_clock::now() >= until)
+                std::_Exit(wrong_handler_exit_code);
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        auto const root = hpx::naming::get_id_from_locality_id(0);
+        auto const epoch = hpx::supervision::query_state(root).epoch;
+        auto stale = hpx::supervision::detail::make_root_failure_notification(
+            root, epoch + 1, std::nullopt);
+        auto matching =
+            hpx::supervision::detail::make_root_failure_notification(
+                root, epoch, std::nullopt);
+        // Deliver both tasks against the same failed shadow, stale first.
+        auto const result =
+            hpx::supervision::get_supervision_manager().publish_event_tracked(
+                root, hpx::supervision::event::failed, epoch);
+        if (!stale || !matching ||
+            result.result != hpx::supervision::publish_result::applied)
+            std::_Exit(wrong_handler_exit_code);
+        (*stale)();
+        if (handler_calls.load(std::memory_order_relaxed) != 0)
+            std::_Exit(wrong_handler_exit_code);
+        (*matching)();
+        std::_Exit(handler_calls.load(std::memory_order_relaxed) == 1 ?
+                handler_returned_exit_code :
+                wrong_handler_exit_code);
+    }
 
     if (scenario == "handler_returns")
     {
