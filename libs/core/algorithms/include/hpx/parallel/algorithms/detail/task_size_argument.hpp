@@ -13,12 +13,15 @@
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <iterator>
 #include <type_traits>
 #endif
@@ -51,13 +54,13 @@ namespace hpx::parallel::detail {
     // types Args, so that its timing can be looked up for them (see
     // traits::get_task_timing_for): not if an element is passed through a
     // projection, whose result has no type here, and not if the algorithm may
-    // call F with vector packs instead, as the vectorizing policies do for
-    // every function and the kernels of the other policies for one that is
+    // call F with several elements at once, as some policies do for every
+    // function (see element_wise_policy) and the others may do for one that is
     // simd_safe.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
         typename... Args>
     inline constexpr bool is_called_with_arguments_v =
-        !hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
+        is_element_wise_policy_v<ExPolicy> &&
         !(std::is_same_v<std::decay_t<Args>, unknown_task_size_argument> ||
             ...) &&
         (sizeof...(Args) == 0 ||
@@ -134,22 +137,39 @@ namespace hpx::parallel::detail {
         return size;
     }
 
-    // The size of an iteration that makes count() calls of the size call, in a
-    // loop with the cost cost: the time the cost gives if there is one. The
-    // calls don't change an unknown or large size; count, which may have to
-    // walk a range, is called only where its result matters.
+    // The size of an iteration that does count() times what call is the size of
+    // (see task_size_of_iteration), in a loop with the cost cost: the time the
+    // cost gives if there is one, else that of the calls if the function gives
+    // its own (see hpx::timed_task). The calls don't change an unknown or large
+    // size; count, which may have to walk a range, is called only where its
+    // result matters.
     HPX_CXX_CORE_EXPORT template <typename Count>
     [[nodiscard]] constexpr hpx::threads::task_size_and_time task_size_of_calls(
         iteration_factors::iteration_cost const& cost,
-        hpx::threads::task_size call, Count const& count)
+        hpx::threads::task_size_and_time const& call, Count const& count)
     {
-        if (cost.time.count() <= 0 &&
-            call != hpx::threads::task_size::unknown &&
-            call != hpx::threads::task_size::large)
+        if (cost.time.count() > 0)
         {
-            call = hpx::threads::bulk_task_size(call, count());
+            return call;
         }
-        return task_size_with_cost(cost, {call});
+
+        hpx::threads::task_size_and_time iteration{call.size};
+        iteration.core_cost = call.core_cost;
+        if (call.time.count() > 0 && call.bytes == 0)
+        {
+            // (at least one call: a time of zero has no size)
+            iteration.time = hpx::chrono::detail::saturating_product(call.time,
+                (std::max) (static_cast<std::uint64_t>(count()),
+                    std::uint64_t(1)));
+            iteration.size =
+                hpx::threads::task_size_of_duration(iteration.time);
+        }
+        else if (call.size != hpx::threads::task_size::unknown &&
+            call.size != hpx::threads::task_size::large)
+        {
+            iteration.size = hpx::threads::bulk_task_size(call.size, count());
+        }
+        return iteration;
     }
 
     // The size of an iteration that does nothing but call f with arguments of
@@ -257,13 +277,15 @@ namespace hpx::parallel::detail {
         }
     }
 
-    // Whether the iteration writes an element that it also reads.
+    // How many of the elements an iteration reads are the one that access
+    // writes.
     HPX_CXX_CORE_EXPORT template <typename Access, typename... Accesses>
-    [[nodiscard]] constexpr bool is_task_size_in_place(
+    [[nodiscard]] constexpr std::size_t task_size_reads_in_place(
         Access const& access, Accesses const&... accesses) noexcept
     {
-        return (Access::is_read && Access::is_written) ||
-            (is_task_size_access_in_place(access, accesses) || ...);
+        return std::size_t(Access::is_read && Access::is_written) +
+            (std::size_t(is_task_size_access_in_place(access, accesses)) + ... +
+                0);
     }
 
     // See task_size_of_iteration.
@@ -347,16 +369,19 @@ namespace hpx::parallel::detail {
             }
         }
 
-        // an element that is read and written back is moved twice and touched
-        // once (see task_size_and_time::footprint); a footprint the function
-        // gives itself is kept
+        // an element that is read and written back is moved for each read and
+        // for the write and touched once (see task_size_and_time::footprint); a
+        // footprint the function gives itself is kept
         constexpr std::size_t written_bytes =
             ((Accesses::is_written ? Accesses::element_bytes : 0) + ... + 0);
-        if (written_bytes != 0 && iteration.footprint == 0 &&
-            iteration.bytes > written_bytes &&
-            (is_task_size_in_place(accesses, accesses...) || ...))
+        if (written_bytes != 0 && iteration.footprint == 0)
         {
-            iteration.footprint = iteration.bytes - written_bytes;
+            std::size_t const moved_again = written_bytes *
+                (task_size_reads_in_place(accesses, accesses...) + ... + 0);
+            if (moved_again != 0 && iteration.bytes > moved_again)
+            {
+                iteration.footprint = iteration.bytes - moved_again;
+            }
         }
 
         iteration.core_cost = call.core_cost + cost.core_cost;

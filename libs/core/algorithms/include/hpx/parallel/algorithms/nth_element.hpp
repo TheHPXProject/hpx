@@ -201,9 +201,19 @@ namespace hpx::parallel {
             // Check  the special conditions
             if (nth == first)
             {
-                RandomIt it = detail::min_element<RandomIt>().call(
-                    hpx::execution::seq, first, end, HPX_FORWARD(Compare, comp),
-                    HPX_FORWARD(Proj, proj));
+                RandomIt it = first;
+                if constexpr (std::copyable<std::iter_value_t<RandomIt>>)
+                {
+                    it = detail::min_element<RandomIt>().call(
+                        hpx::execution::seq, first, end,
+                        HPX_FORWARD(Compare, comp), HPX_FORWARD(Proj, proj));
+                }
+                else
+                {
+                    // (detail::min_element copies the elements)
+                    it = std::min_element(
+                        first, end, wrapped_comp_type(comp, proj));
+                }
 
                 if (it != first)
                 {
@@ -248,6 +258,8 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct nth_element : algorithm<nth_element<Iter>, Iter>
         {
+            // (the elements are written by partition, which takes care of those
+            // that share memory, and by the calling thread)
             constexpr nth_element() noexcept
               : algorithm<nth_element, Iter>("nth_element")
             {
@@ -314,14 +326,12 @@ namespace hpx::parallel {
 
                                 RandomIt partition_iter =
                                     hpx::parallel::detail::partition<RandomIt>()
-                                        .sequential(
-                                            hpx::execution::seq, begin + 1,
-                                            last_iter,
-                                            [val = *begin, &comp](
-                                                auto const& elem) {
-                                                return HPX_INVOKE(
-                                                    comp, elem, val);
-                                            },
+                                        .sequential(hpx::execution::seq,
+                                            begin + 1, last_iter,
+                                            before_pivot<RandomIt,
+                                                wrapped_comp_type>{
+                                                pivot_element<RandomIt>(begin),
+                                                comp},
                                             hpx::identity_v);
 
                                 --partition_iter;
@@ -383,13 +393,12 @@ namespace hpx::parallel {
 
                             partition_iter =
                                 hpx::parallel::detail::partition<RandomIt>()
-                                    .call(
-                                        policy(hpx::execution::non_task),
+                                    .call(policy(hpx::execution::non_task),
                                         first + 1, last_iter,
-                                        [val = *first, &comp](
-                                            auto const& elem) {
-                                            return HPX_INVOKE(comp, elem, val);
-                                        },
+                                        before_pivot<RandomIt,
+                                            wrapped_comp_type>{
+                                            pivot_element<RandomIt>(first),
+                                            comp},
                                         hpx::identity_v);
 
                             --partition_iter;

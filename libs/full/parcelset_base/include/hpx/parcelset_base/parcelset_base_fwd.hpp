@@ -45,13 +45,24 @@ namespace hpx::parcelset {
         /// perform receive operations
         receive = 0x04,
         /// perform all operations
-        all = 0x07
+        all = 0x07,
+        /// added to the above: the worker may not poll the network now
+        /// (hpx.polling_workers): a parcelport flushes its buffers but
+        /// doesn't drive its network library's progress
+        no_poll = 0x08
     };
 
     HPX_CXX_EXPORT inline bool operator&(
         parcelport_background_mode lhs, parcelport_background_mode rhs)
     {
         return static_cast<std::uint8_t>(lhs) & static_cast<std::uint8_t>(rhs);
+    }
+
+    HPX_CXX_EXPORT constexpr parcelport_background_mode operator|(
+        parcelport_background_mode lhs, parcelport_background_mode rhs) noexcept
+    {
+        return static_cast<parcelport_background_mode>(
+            static_cast<std::uint8_t>(lhs) | static_cast<std::uint8_t>(rhs));
     }
 
 #define HPX_PARCELPORT_BACKGROUND_MODE_ENUM_DEPRECATION_MSG                    \

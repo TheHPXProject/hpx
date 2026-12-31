@@ -8,7 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
-#include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/threading_base.hpp>
 
 #include <hpx/components/iostreams/server/data_buffer.hpp>
 

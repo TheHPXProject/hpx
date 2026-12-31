@@ -15,6 +15,7 @@ set(tests
     scheduler_tuning_settings_pools
     stack_counters
     statistics_parameters
+    statistics_reset
 )
 
 # a pool with the tuned scheduler and one with another scheduler

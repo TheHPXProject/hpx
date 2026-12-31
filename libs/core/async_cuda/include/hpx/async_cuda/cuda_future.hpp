@@ -1,7 +1,7 @@
 //  Copyright (c) 2023 Gregor Daiss
 //  Copyright (c) 2020 John Biddiscombe
 //  Copyright (c) 2016 Thomas Heller
-//  Copyright (c) 2016-2024 Hartmut Kaiser
+//  Copyright (c) 2016-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -264,8 +264,11 @@ namespace hpx::cuda::experimental {
             }
 
             // whether the calling thread runs stream_callback
-            static bool& in_stream_callback() noexcept
+            // Not inlined, and with a fence: a task that was suspended can
+            // continue on another worker, and has to use that one's (see #6540)
+            HPX_NOINLINE static bool& in_stream_callback() noexcept
             {
+                HPX_COMPILER_FENCE;
                 thread_local bool in_callback = false;
                 return in_callback;
             }

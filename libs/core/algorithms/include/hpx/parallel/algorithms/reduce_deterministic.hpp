@@ -361,22 +361,25 @@ namespace hpx {
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/pack_traversal.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/parallel/algorithms/detail/accumulate.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/reduce.hpp>
 #include <hpx/parallel/algorithms/detail/reduce_deterministic.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
 #include <cstddef>
-#include <cstring>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
-#include <algorithm>
+#include <functional>
 #include <iterator>
+#include <numeric>
 #include <type_traits>
 #include <utility>
 #endif
@@ -388,6 +391,7 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+
         HPX_CXX_CORE_EXPORT template <typename T>
         struct reduce_deterministic
           : public algorithm<reduce_deterministic<T>, T>
@@ -399,24 +403,22 @@ namespace hpx::parallel {
 
             template <typename ExPolicy, typename InIterB, typename InIterE,
                 typename T_, typename Reduce>
-            static constexpr T sequential(ExPolicy&& policy, InIterB first,
-                InIterE last, T_&& init, Reduce&& r)
+            static constexpr T sequential(
+                ExPolicy&&, InIterB first, InIterE last, T_&& init, Reduce&&)
             {
-                // TODO: abstract initializing memory
-                hpx::parallel::detail::rfa::RFA_bins<T_> bins;
-                bins.initialize_bins();
-                std::memcpy(hpx::parallel::detail::rfa::hpx_rfa_bin_host_buffer,
-                    &bins, sizeof(bins));
-                return hpx::parallel::detail::sequential_reduce_deterministic<
-                    ExPolicy>(HPX_FORWARD(ExPolicy, policy), first, last,
-                    HPX_FORWARD(T_, init), HPX_FORWARD(Reduce, r));
+                /// TODO: Put constraint on Reduce to be a binary plus operator
+                // (the operation isn't called: the elements are always added
+                // up)
+                return detail::sequential_reduce_deterministic<ExPolicy>(
+                    first, last, T(HPX_FORWARD(T_, init)))
+                    .conv();
             }
 
             template <typename ExPolicy, typename FwdIterB, typename FwdIterE,
                 typename T_, typename Reduce>
             static util::detail::algorithm_result_t<ExPolicy, T> parallel(
                 ExPolicy&& policy, FwdIterB first, FwdIterE last, T_&& init,
-                [[maybe_unused]] Reduce&& r)
+                Reduce&&)
             {
                 if (first == last)
                 {
@@ -424,43 +426,34 @@ namespace hpx::parallel {
                         HPX_FORWARD(T_, init));
                 }
 
-                // TODO: abstract initializing memory
-                hpx::parallel::detail::rfa::RFA_bins<T_> bins;
-                bins.initialize_bins();
-                std::memcpy(hpx::parallel::detail::rfa::hpx_rfa_bin_host_buffer,
-                    &bins, sizeof(bins));
+                using accumulator = rfa::reproducible_floating_accumulator<T>;
 
-                auto f1 = [policy](FwdIterB part_begin, std::size_t part_size)
-                    -> hpx::parallel::detail::rfa::
-                        reproducible_floating_accumulator<T_> {
-                            T_ val = *part_begin;
-                            // Assumed that hpx_rfa_bin_host_buffer is initialized
-                            return hpx::parallel::detail::
-                                sequential_reduce_deterministic_rfa<ExPolicy>(
-                                    HPX_FORWARD(ExPolicy, policy), ++part_begin,
-                                    --part_size, HPX_MOVE(val),
-                                    std::true_type{});
-                        };
+                // the elements are added up whatever the operation is
+                auto f1 = hpx::threads::detail::with_task_size(
+                    reduce_deterministic_iteration<ExPolicy, T>{},
+                    task_size_of_iteration<ExPolicy, T const&,
+                        std::iter_reference_t<FwdIterB>>(
+                        parts_iteration_cost_v<
+                            sequential_reduce_deterministic_t<
+                                policy_kind_t<ExPolicy>>,
+                            FwdIterB, T>,
+                        std::plus<>{}, first));
 
-                return util::partitioner<ExPolicy, T_,
-                    hpx::parallel::detail::rfa::
-                        reproducible_floating_accumulator<T_>>::
-                    call(HPX_FORWARD(ExPolicy, policy), first,
-                        detail::distance(first, last), HPX_MOVE(f1),
-                        hpx::unwrapping([policy, init](auto&& results) -> T_ {
-                            // Assumed that hpx_rfa_bin_host_buffer is initialized
-                            hpx::parallel::detail::rfa::
-                                reproducible_floating_accumulator<T_>
-                                    rfa;
-                            rfa.zero();
-                            rfa += init;
-                            return hpx::parallel::detail::
-                                sequential_reduce_deterministic_rfa<ExPolicy>(
-                                    HPX_FORWARD(ExPolicy, policy),
-                                    hpx::util::begin(results),
-                                    hpx::util::size(results), HPX_MOVE(rfa),
-                                    std::false_type{})
-                                    .conv();
+                return util::partitioner<ExPolicy, T, accumulator>::call(
+                    HPX_FORWARD(ExPolicy, policy), first,
+                    detail::distance(first, last), HPX_MOVE(f1),
+                    hpx::unwrapping(
+                        [init = T(HPX_FORWARD(T_, init))](auto&& results) -> T {
+                            accumulator sum;
+                            sum.zero();
+                            sum += init;
+                            return std::accumulate(hpx::util::begin(results),
+                                hpx::util::end(results), sum,
+                                [](accumulator lhs, accumulator const& rhs) {
+                                    lhs += rhs;
+                                    return lhs;
+                                })
+                                .conv();
                         }));
             }
         };

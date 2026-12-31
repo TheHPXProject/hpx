@@ -8,10 +8,13 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/timing.hpp>
+#include <hpx/parallel/algorithms/detail/configured_iteration_factors.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <string_view>
 #include <type_traits>
 #endif
 
@@ -57,6 +60,20 @@ namespace hpx::experimental::iteration_factors {
         }
     };
 
+    namespace detail {
+
+        // The factor given for the constant of this name when HPX was
+        // configured (HPX_WITH_ITERATION_FACTORS_FILE), else the default.
+        HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr ratio factor_or(
+            std::string_view const name, ratio const default_factor) noexcept
+        {
+            auto const it = std::ranges::find(
+                configured_factors, name, &configured_factor::name);
+            return it != configured_factors.end() ? ratio{it->num, it->den} :
+                                                    default_factor;
+        }
+    }    // namespace detail
+
     // What an iteration of a loop costs (see task_size_of_iteration). For a
     // builtin operation on builtin elements it takes the longer of two times:
     // that of its bytes, times bytes_factor, and that of its operations. An
@@ -89,16 +106,23 @@ namespace hpx::experimental::iteration_factors {
         hpx::chrono::picoseconds time{0};
     };
 
+    // The factors below multiply the time of the bytes at HPX's copy rate (see
+    // hpx.task_size_chunk_size.copy_bytes_per_ns), which is about that of data
+    // that isn't in the caches. Cached data is copied faster, so measured
+    // against a copy in the caches a loop's factor is larger than here. These
+    // are the factors with which the algorithms ran fastest on several
+    // machines, with the data in the caches of the cores that read it and in
+    // those of other cores (see task_size_single_loop_test --rates).
+
     // An iteration that takes the time of its bytes: copy, transform,
     // for_each, fill and the others without a factor of their own.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost memory_bound{};
 
-    // 5/2: count and count_if compare each element with the value (or call
+    // 5/4: count and count_if compare each element with the value (or call
     // the predicate) and add to a counter. The comparison and the add depend
-    // on the element, but nothing waits for them except the next add: the
-    // loop takes two and a half times as long as its bytes.
+    // on the element, but nothing waits for them except the next add.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost count{
-        .bytes_factor = {5, 2}};
+        .bytes_factor = detail::factor_or("count", {5, 4})};
 
     // 9/2: find compares each element with the value and stops at the first
     // match. The branch is not taken until the match, so it predicts well, but
@@ -106,20 +130,20 @@ namespace hpx::experimental::iteration_factors {
     // elements as copy does: it takes four and a half times as long as its
     // bytes.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost find{
-        .bytes_factor = {9, 2}};
+        .bytes_factor = detail::factor_or("find", {9, 2})};
 
     // 7/2: find_last compares each element with the value as find does, from
     // the last one on: its loop takes three and a half times as long as its
     // bytes.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost find_last{
-        .bytes_factor = {7, 2}};
+        .bytes_factor = detail::factor_or("find_last", {7, 2})};
 
     // 11/2: adjacent_find compares each element with the next one and stops at
     // the first pair that matches. As for find, the branch is not taken until
     // the match and predicts well, and each element is loaded for two
     // comparisons: the loop takes five and a half times as long as its bytes.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost adjacent_find{
-        .bytes_factor = {11, 2}};
+        .bytes_factor = detail::factor_or("adjacent_find", {11, 2})};
 
     // 11/2: is_partitioned calls the predicate for each element and stops at
     // the first element it holds for after one it doesn't hold for. As for
@@ -127,7 +151,7 @@ namespace hpx::experimental::iteration_factors {
     // well, and each result is compared with the part the loop is in: the
     // loop takes five and a half times as long as its bytes.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost is_partitioned{
-        .bytes_factor = {11, 2}};
+        .bytes_factor = detail::factor_or("is_partitioned", {11, 2})};
 
     // 13/2: is_heap (is_heap_until) compares each element with its parent. The
     // parent is at half the element's position, so the loop reads two
@@ -135,41 +159,56 @@ namespace hpx::experimental::iteration_factors {
     // each element waits for the load of its parent: the loop takes six and a
     // half times as long as its bytes.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost is_heap{
-        .bytes_factor = {13, 2}};
+        .bytes_factor = detail::factor_or("is_heap", {13, 2})};
 
     // 2: replace (replace_if, replace_copy, replace_copy_if) compares each
     // element with the old value and writes the new one where it matches. The
     // write does not wait on a branch: the loop takes twice as long as its
     // bytes.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost replace{
-        .bytes_factor = {2, 1}};
+        .bytes_factor = detail::factor_or("replace", {2, 1})};
 
-    // 9: a reduction step (reduce, or transform_reduce with one range, where
+    // 9/2: a reduction step (reduce, or transform_reduce with one range, where
     // the conversion runs while the loop waits) combines each element with the
     // running value. For floating point values each step waits for the one
     // before it through that value, for the latency of the operation: the loop
-    // takes nine times as long as its bytes. Values of other types have the
-    // factor 1: the compiler may combine integers in any order, which it does
-    // with vector instructions, so that no step waits for the one before.
+    // takes four and a half times as long as its bytes. Values of other types
+    // have the factor 1: the compiler may combine integers in any order, which
+    // it does with vector instructions, so that no step waits for the one
+    // before.
     HPX_CXX_CORE_EXPORT template <typename T>
-    inline constexpr iteration_cost reduce =
-        std::is_floating_point_v<T> ? iteration_cost{.bytes_factor = {9, 1}} :
-                                      memory_bound;
+    inline constexpr iteration_cost reduce = std::is_floating_point_v<T> ?
+        iteration_cost{.bytes_factor = detail::factor_or("reduce", {9, 2})} :
+        memory_bound;
 
-    // 9/2: transform_reduce with two ranges takes the same steps as reduce, but
+    // reduce_deterministic adds each element to the three parts of an
+    // accumulator, a dozen dependent operations. That takes 0.9 to 3.3 ns on
+    // x86-64 and Arm machines, for float and double: two nano calls.
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost reduce_deterministic{
+        .calls = {1, 1},
+        .float_time = {2, 1}};
+
+    // 9/4: transform_reduce with two ranges takes the same steps as reduce, but
     // reads two elements in each.
     HPX_CXX_CORE_EXPORT template <typename T>
     inline constexpr iteration_cost transform_reduce_binary =
-        std::is_floating_point_v<T> ? iteration_cost{.bytes_factor = {9, 2}} :
-                                      memory_bound;
+        std::is_floating_point_v<T> ?
+        iteration_cost{.bytes_factor = detail::factor_or(
+                           "transform_reduce_binary", {9, 4})} :
+        memory_bound;
 
-    // 11: remove (remove_if) compares each element and moves it only if it
+    // 3: copy_if calls the predicate for each element, notes the result, and
+    // counts. (Its last step, which copies the elements, isn't part of it.)
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost copy_if{
+        .bytes_factor = detail::factor_or("copy_if", {3, 1})};
+
+    // 4: remove (remove_if) compares each element and moves it only if it
     // is kept. The branch on the comparison mispredicts on unordered data,
-    // and the position of the next write depends on it: the loop takes eleven
-    // times as long as its bytes. (It takes about three times as long if
-    // nothing is removed. The datapar kernel has its own factor.)
+    // and the position of the next write depends on it: 4 is between the
+    // factors for such data (5 to 8) and for data none of which is removed (1
+    // to 2). (Other implementations have their own factors.)
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost remove{
-        .bytes_factor = {11, 1}};
+        .bytes_factor = detail::factor_or("remove", {4, 1})};
 
     // 19/2: unique (unique_copy) compares each element with the last one
     // kept and keeps it if they differ. As for remove, the branch on the
@@ -177,31 +216,46 @@ namespace hpx::experimental::iteration_factors {
     // it, and the element kept last is read again for each comparison: the
     // loop takes nine and a half times as long as its bytes.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost unique{
-        .bytes_factor = {19, 2}};
+        .bytes_factor = detail::factor_or("unique", {19, 2})};
 
     // 2: partition_copy writes each element to two buffers without a branch
     // and copies these to the outputs. The factor of the loop alone is 6 (5 for
     // the kernel); its parts first only count the elements the predicate holds
     // for, and with more than 2 they are spread over several cores too early.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost partition_copy{
-        .bytes_factor = {2, 1}};
+        .bytes_factor = detail::factor_or("partition_copy", {2, 1})};
 
-    // 21, per output element: merge compares the heads of its two inputs
+    // 2: partition and stable_partition branch on the predicate for each
+    // element, which mispredicts on unordered data: the factor of the loops
+    // alone is about 15. Their parallel forms end with sequential steps (the
+    // blocks left over, the rotations), so with more than 2 they are spread
+    // over several cores too early.
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost partition{
+        .bytes_factor = detail::factor_or("partition", {2, 1})};
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost stable_partition{
+        .bytes_factor = detail::factor_or("stable_partition", {2, 1})};
+
+    // 6, per output element: merge compares the heads of its two inputs
     // and writes the smaller one. The comparison decides which input is read
     // next, a branch that mispredicts on interleaved inputs, and the next
-    // load waits for it, so neither input is streamed: an output element
-    // takes twenty-one times as long as its bytes.
+    // load waits for it, so neither input is streamed.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost merge{
-        .bytes_factor = {21, 1}};
+        .bytes_factor = detail::factor_or("merge", {6, 1})};
 
-    // 22, per element read: minmax_element compares two elements with each
+    // 9, per element of the inputs: the set operations compare the heads of
+    // their two inputs as merge does, mostly twice, to find out whether they
+    // are equal. The comparisons decide which input is read next and which
+    // elements are kept, branches that mispredict on interleaved inputs.
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost set_operation{
+        .bytes_factor = detail::factor_or("set_operation", {9, 1})};
+
+    // 6, per element read: minmax_element compares two elements with each
     // other and then the smaller with the minimum and the larger with the
     // maximum. Three comparisons for two elements, the first a branch that
     // mispredicts on unordered data and decides the other two, each of which
-    // may update a running position: an element read takes twenty-two times
-    // as long as its bytes.
+    // may update a running position.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost minmax_element{
-        .bytes_factor = {22, 1}};
+        .bytes_factor = detail::factor_or("minmax_element", {6, 1})};
 
     // 16, per element and pass: a radix pass (IPS^2Ra; a counting sort's
     // count and scatter) reads an element to classify it by its digit, writes
@@ -211,7 +265,7 @@ namespace hpx::experimental::iteration_factors {
     // places as there are buckets: a pass over an element takes sixteen
     // times as long as its bytes.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost radix_sort_pass{
-        .bytes_factor = {16, 1}};
+        .bytes_factor = detail::factor_or("radix_sort_pass", {16, 1})};
 
     // 4, per element and step: a step of the sample sort (IPS^4o) with a
     // builtin comparison of builtin keys classifies an element by walking
@@ -219,7 +273,7 @@ namespace hpx::experimental::iteration_factors {
     // partitions a leaf. The element is read and written more than once per
     // step: a step takes four times as long as the element's bytes.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost sort_comparison_step{
-        .bytes_factor = {4, 1}};
+        .bytes_factor = detail::factor_or("sort_comparison_step", {4, 1})};
 
     // A loop that the compiler doesn't vectorize, each element combined with
     // the result for the one before it (the scans' sequential loop): one
@@ -272,7 +326,7 @@ namespace hpx::parallel::detail {
     // types, specializes this for them with its own cost, next to its overload
     // of the dispatch point and under the same condition, so that the cost
     // describes the loop that runs. A backend names its kind of policy in Tag
-    // (policy_kind<Vectorpack, Unsequenced, Lanes, its backend>) and the Args
+    // (policy_kind with its Backend) and the Args
     // one by one: such a specialization is preferred over ours. One that only
     // has a condition on the kind is ambiguous with one of our kernels'
     // wherever both apply.

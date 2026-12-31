@@ -326,6 +326,39 @@ void test_processing_mask()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// Hierarchical spawning gives each core a part of the elements, in order. Bound
+// tasks can't be stolen, so each element runs on the core of its part.
+void test_bulk_sync_hierarchical_cores()
+{
+    auto const exec = hpx::execution::to_hierarchical_spawning(
+        hpx::experimental::prefer(hpx::execution::experimental::with_priority,
+            hpx::execution::parallel_executor(),
+            hpx::threads::thread_priority::bound));
+
+    std::size_t const cores = hpx::get_num_worker_threads();
+
+    // one element for each core, and so many that each core launches its own
+    for (std::size_t const elements : {std::size_t(1), std::size_t(20)})
+    {
+        for (int i = 0; i != 20; ++i)
+        {
+            std::vector<std::size_t> ran_on(cores * elements);
+            hpx::parallel::execution::bulk_sync_execute(
+                exec,
+                [&](std::size_t const element) {
+                    ran_on[element] = hpx::get_worker_thread_num();
+                },
+                ran_on.size());
+
+            for (std::size_t element = 0; element != ran_on.size(); ++element)
+            {
+                HPX_TEST_EQ(ran_on[element], element / elements);
+            }
+        }
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 // A thread that is interrupted while it waits for a synchronous operation
 // reports that only after all elements have run: they use objects on its stack.
 void test_bulk_sync_interrupted()
@@ -407,6 +440,7 @@ int hpx_main()
 
     test_bulk_sync();
     test_bulk_sync_inline();
+    test_bulk_sync_hierarchical_cores();
     test_bulk_sync_interrupted();
     test_bulk_async();
     test_bulk_then();

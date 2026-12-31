@@ -274,7 +274,7 @@ namespace hpx {
 
 // A call of the loop body of move moves one element in the time of its size,
 // with any policy, for the elements whose move has no run time of its own
-// (see get_transfer_task_size): move_n has no datapar loop.
+// (see get_transfer_task_size): move_n has one loop for all policies.
 template <typename ExPolicy, typename InIter, typename OutIter>
 struct hpx::parallel::util::detail::elements_per_call<ExPolicy,
     hpx::util::zip_iterator<InIter, OutIter>,

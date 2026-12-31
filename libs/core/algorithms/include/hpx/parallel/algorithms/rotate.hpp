@@ -198,17 +198,24 @@ namespace hpx {
 #include <hpx/parallel/algorithms/copy.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/rotate.hpp>
+#include <hpx/parallel/algorithms/detail/shift.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/for_each.hpp>
 #include <hpx/parallel/algorithms/reverse.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
+#include <hpx/parallel/util/detail/chunk_size.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
+#include <hpx/parallel/util/detail/transfer_task_size.hpp>
+#include <hpx/parallel/util/foreach_partitioner.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 #include <hpx/parallel/util/transfer.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <exception>
 #include <iterator>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #endif
@@ -348,9 +355,199 @@ namespace hpx::parallel {
             }
         }
 
+        // Rotates [first, last) by moving the shorter part, of d elements, into
+        // a buffer, shifting the longer part by d elements and copying the
+        // buffer to the other end. The shift runs in chunks of at least d
+        // elements. Each overwrites d elements of the chunk next to it, so all
+        // chunks first save those of their own elements.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename RandIter>
+        void parallel_rotate_through_buffer(ExPolicy const& policy,
+            RandIter first, RandIter new_first, RandIter last,
+            std::size_t const chunks)
+        {
+            using value_type = std::iter_value_t<RandIter>;
+            using difference_type = std::iter_difference_t<RandIter>;
+
+            auto const left = new_first - first;
+            auto const right = last - new_first;
+            bool const to_front = left < right;
+            difference_type const d = to_front ? left : right;
+            auto const longer =
+                static_cast<std::size_t>(to_front ? right : left);
+            RandIter const longer_first = to_front ? new_first : first;
+
+            auto const chunk_first = [=](std::size_t const i) {
+                return longer_first +
+                    static_cast<difference_type>(longer * i / chunks);
+            };
+
+            // the elements each chunk saves, and the shorter part, which is
+            // what the chunk at the end would overwrite
+            std::unique_ptr<value_type[]> const buffer(
+                new value_type[static_cast<std::size_t>(d) * chunks]);
+            auto const saved = [d, p = buffer.get()](std::size_t const i) {
+                return p + static_cast<difference_type>(i) * d;
+            };
+
+            auto const for_each_chunk = [&](auto&& f) {
+                using index_iterator =
+                    hpx::util::counting_iterator<std::size_t>;
+                detail::for_each_n<index_iterator>().call(policy,
+                    index_iterator(0), chunks,
+                    hpx::threads::detail::with_task_size(
+                        HPX_FORWARD(decltype(f), f),
+                        hpx::threads::task_size::large),
+                    hpx::identity_v);
+            };
+
+            if (to_front)
+            {
+                // chunk i takes the first d elements of the one after it
+                save_chunks(for_each_chunk, chunks,
+                    static_cast<std::size_t>(d) * sizeof(value_type),
+                    longer / chunks * sizeof(value_type),
+                    [=](std::size_t const i) {
+                        RandIter const from =
+                            i + 1 == chunks ? first : chunk_first(i + 1);
+                        std::copy(from, from + d, saved(i));
+                    });
+                for_each_chunk([=](std::size_t const i) {
+                    RandIter const begin = chunk_first(i);
+                    RandIter const end = chunk_first(i + 1);
+                    // (the first d elements go to the chunk before it)
+                    RandIter const dest =
+                        i == 0 ? std::copy(begin, begin + d, first) : begin;
+                    std::copy(saved(i), saved(i) + d,
+                        std::copy(begin + d, end, dest));
+                });
+            }
+            else
+            {
+                // chunk i takes the last d elements of the one before it
+                save_chunks(for_each_chunk, chunks,
+                    static_cast<std::size_t>(d) * sizeof(value_type),
+                    longer / chunks * sizeof(value_type),
+                    [=](std::size_t const i) {
+                        RandIter const end = i == 0 ? last : chunk_first(i);
+                        std::copy(end - d, end, saved(i));
+                    });
+                for_each_chunk([=](std::size_t const i) {
+                    RandIter const begin = chunk_first(i);
+                    RandIter const end = chunk_first(i + 1);
+                    // (the last d elements go to the chunk after it)
+                    RandIter const dest = i + 1 == chunks ?
+                        std::copy_backward(end - d, end, last) :
+                        end;
+                    std::copy_backward(saved(i), saved(i) + d,
+                        std::copy_backward(begin, end - d, dest));
+                });
+            }
+        }
+
+        // The parallel rotation for policies that run synchronously. The longer
+        // part consists of a number of parts as long as the shorter one, and a
+        // rest: one parallel loop moves each of them by one part, which leaves
+        // the shorter part and the rest to be rotated. That moves each element
+        // once if there is no rest, and at most about twice in all steps
+        // together, as the reversals do. A shorter part with too few elements
+        // to share between the cores goes through a buffer.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename RandIter>
+        void parallel_rotate(ExPolicy const& policy, RandIter first,
+            RandIter new_first, RandIter last)
+        {
+            using value_type = std::iter_value_t<RandIter>;
+            using difference_type = std::iter_difference_t<RandIter>;
+
+            // (all positions follow from first, as for the reversals)
+            new_first = first + (new_first - first);
+
+            // the least number of elements of the shorter part for a core
+            constexpr std::size_t min_elements =
+                (std::max) (static_cast<std::size_t>(1),
+                    static_cast<std::size_t>(1024 / sizeof(value_type)));
+            // the elements in the buffer are at most this part of the longer
+            // one
+            constexpr std::size_t buffer_fraction = 8;
+
+            while (first != new_first && new_first != last)
+            {
+                auto const left = static_cast<std::size_t>(new_first - first);
+                auto const right = static_cast<std::size_t>(last - new_first);
+                std::size_t const shorter = (std::min) (left, right);
+                std::size_t const longer = (std::max) (left, right);
+
+                std::size_t const cores =
+                    cores_for_moves<RandIter>(policy, left + right);
+                std::size_t const cores_parts =
+                    (std::min) (cores, shorter / min_elements);
+                std::size_t const cores_buffer =
+                    rotates_through_buffer_v<value_type> ?
+                    (std::min) (cores, longer / (buffer_fraction * shorter)) :
+                    0;
+
+                if ((std::max) (cores_parts, cores_buffer) <= 1)
+                {
+                    run_on_one_core(policy, [=] {
+                        sequential_rotate_helper(first, new_first, last);
+                    });
+                    return;
+                }
+
+                if constexpr (rotates_through_buffer_v<value_type>)
+                {
+                    if (cores_buffer > cores_parts)
+                    {
+                        parallel_rotate_through_buffer(
+                            policy, first, new_first, last, cores_buffer);
+                        return;
+                    }
+                }
+
+                auto const size = static_cast<difference_type>(shorter);
+                auto const moves =
+                    static_cast<difference_type>(longer / shorter);
+                bool const to_front = left <= right;
+
+                // all elements of an iteration, each read and written
+                hpx::threads::task_size_and_time iteration_size{
+                    hpx::threads::task_size::unknown,
+                    hpx::chrono::picoseconds(0)};
+                if constexpr (hpx::traits::detail::builtin_operand<value_type>)
+                {
+                    std::size_t const footprint =
+                        (longer / shorter + 1) * sizeof(value_type);
+                    iteration_size = util::detail::memory_task_size(
+                        2 * footprint, footprint);
+                }
+                util::foreach_partitioner<ExPolicy>::call(policy,
+                    to_front ? first :
+                               first + static_cast<difference_type>(longer),
+                    shorter,
+                    hpx::threads::detail::with_task_size(
+                        rotate_parts_iteration<RandIter>{
+                            to_front ? size : -size, moves},
+                        iteration_size),
+                    [](auto&& it) { return it; });
+
+                if (to_front)
+                {
+                    first += moves * size;
+                    new_first = first + size;
+                }
+                else
+                {
+                    last -= moves * size;
+                    new_first = last - size;
+                }
+            }
+        }
+
         HPX_CXX_CORE_EXPORT template <typename IterPair>
         struct rotate : algorithm<rotate<IterPair>, IterPair>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr rotate() noexcept
               : algorithm<rotate, IterPair>("rotate")
             {
@@ -367,9 +564,36 @@ namespace hpx::parallel {
             static decltype(auto) parallel(
                 ExPolicy&& policy, FwdIter first, FwdIter new_first, Sent last)
             {
-                return util::detail::algorithm_result<ExPolicy, IterPair>::get(
-                    rotate_helper(
-                        HPX_FORWARD(ExPolicy, policy), first, new_first, last));
+                // (policies that give a future or a sender keep the two
+                // concurrent reversals and the third)
+                if constexpr (rotates_by_moves<FwdIter> &&
+                    !hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>> &&
+                    !hpx::execution_policy_has_scheduler_executor_v<ExPolicy>)
+                {
+                    using result_type =
+                        util::detail::algorithm_result<ExPolicy, IterPair>;
+                    try
+                    {
+                        FwdIter const end = std::ranges::next(new_first, last);
+                        parallel_rotate<std::decay_t<ExPolicy>>(
+                            policy, first, new_first, end);
+                        return result_type::get(
+                            IterPair{first + (end - new_first), last});
+                    }
+                    catch (...)
+                    {
+                        return result_type::get(
+                            detail::handle_exception<ExPolicy, IterPair>::call(
+                                std::current_exception()));
+                    }
+                }
+                else
+                {
+                    return util::detail::algorithm_result<ExPolicy,
+                        IterPair>::get(rotate_helper(HPX_FORWARD(ExPolicy,
+                                                         policy),
+                        first, new_first, last));
+                }
             }
         };
         /// \endcond

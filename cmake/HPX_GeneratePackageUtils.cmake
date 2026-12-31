@@ -311,7 +311,8 @@ function(
   cflag_list
 )
 
-  if(pic_option)
+  # Clang targeting the MSVC ABI rejects -fPIC.
+  if(pic_option AND NOT (WIN32 AND NOT MINGW))
     set(_cflag_list "${_cflag_list} -fPIC")
   endif()
   set(_cflag_list
@@ -426,12 +427,29 @@ function(hpx_generate_pkgconfig_from_target target template is_build)
   # Whole-archive options are emitted before ordinary libraries by CMake.
   # Preserve that order in pkg-config, and use the installed archive path rather
   # than a build-tree target file for the installed .pc file.
-  string(
-    CONCAT whole_archive_pattern
-           "^\\$<HOST_LINK:SHELL:-Wl\\$<COMMA>--whole-archive "
-           "\"\\$<TARGET_FILE:\\$<TARGET_NAME:([^>]+)>>\" "
-           "-Wl\\$<COMMA>--no-whole-archive>$"
-  )
+  if(APPLE)
+    string(CONCAT whole_archive_pattern
+                  "^\\$<HOST_LINK:LINKER:SHELL:-force_load "
+                  "\"\\$<TARGET_FILE:\\$<TARGET_NAME:([^>]+)>>\">$"
+    )
+  elseif(MSVC)
+    string(CONCAT whole_archive_pattern
+                  "^\\$<HOST_LINK:LINKER:SHELL:\"/WHOLEARCHIVE:"
+                  "\\$<TARGET_FILE:\\$<TARGET_NAME:([^>]+)>>\">$"
+    )
+  elseif(WIN32 AND NOT MINGW)
+    string(CONCAT whole_archive_pattern
+                  "^\\$<HOST_LINK:SHELL:\"--for-linker=/WHOLEARCHIVE:"
+                  "\\$<TARGET_FILE:\\$<TARGET_NAME:([^>]+)>>\">$"
+    )
+  else()
+    string(
+      CONCAT whole_archive_pattern
+             "^\\$<HOST_LINK:SHELL:-Wl\\$<COMMA>--whole-archive "
+             "\"\\$<TARGET_FILE:\\$<TARGET_NAME:([^>]+)>>\" "
+             "-Wl\\$<COMMA>--no-whole-archive>$"
+    )
+  endif()
   set(whole_archive_modules)
   foreach(option IN LISTS hpx_link_options)
     if(option MATCHES "${whole_archive_pattern}")
@@ -449,12 +467,66 @@ function(hpx_generate_pkgconfig_from_target target template is_build)
     # Remove ordinary occurrences collected from private link dependencies.
     # pkgconf can remove earlier occurrences of duplicate linker arguments.
     list(REMOVE_ITEM hpx_link_libraries "${module_archive}")
-    list(APPEND whole_archive_libraries "${module_archive}")
+    if(APPLE)
+      # Resolve the archive path directly; the install libdir may be absolute.
+      if(is_build)
+        set(module_archive "$<TARGET_FILE:${module}>")
+      else()
+        set(module_archive
+            "${CMAKE_INSTALL_FULL_LIBDIR}/$<TARGET_FILE_NAME:${module}>"
+        )
+      endif()
+      list(APPEND whole_archive_libraries
+           "-Xlinker -force_load -Xlinker \"${module_archive}\""
+      )
+    elseif(WIN32 AND NOT MINGW)
+      if(MSVC)
+        list(APPEND whole_archive_libraries "-WHOLEARCHIVE:${module_archive}")
+      else()
+        list(APPEND whole_archive_libraries
+             "--for-linker='/WHOLEARCHIVE:${module_archive}'"
+        )
+      endif()
+    else()
+      list(APPEND whole_archive_libraries "${module_archive}")
+    endif()
   endforeach()
   if(whole_archive_libraries)
-    list(PREPEND hpx_link_libraries "-Wl,--whole-archive"
-         ${whole_archive_libraries} "-Wl,--no-whole-archive"
-    )
+    if(APPLE)
+      # Keep each -force_load and its path together in a response file. pkgconf
+      # can otherwise remove repeated linker arguments.
+      string(JOIN "\n" whole_archive_flags ${whole_archive_libraries})
+      set(response_file "${template}_$<LOWER_CASE:$<CONFIG>>_whole_archive.rsp")
+      file(
+        GENERATE
+        OUTPUT "${OUTPUT_DIR}/${response_file}"
+        CONTENT "${whole_archive_flags}\n"
+      )
+      if(NOT is_build)
+        set(response_files "${OUTPUT_DIR}/${response_file}")
+        if(CMAKE_CONFIGURATION_TYPES)
+          set(response_files)
+          foreach(config_type IN LISTS CMAKE_CONFIGURATION_TYPES)
+            string(TOLOWER "${config_type}" config_lower)
+            list(APPEND response_files
+                 "${OUTPUT_DIR}/${template}_${config_lower}_whole_archive.rsp"
+            )
+          endforeach()
+        endif()
+        install(
+          FILES ${response_files}
+          DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
+          COMPONENT pkgconfig
+        )
+      endif()
+      list(PREPEND hpx_link_libraries "'@\${pcfiledir}/${response_file}'")
+    elseif(WIN32 AND NOT MINGW)
+      list(PREPEND hpx_link_libraries ${whole_archive_libraries})
+    else()
+      list(PREPEND hpx_link_libraries "-Wl,--whole-archive"
+           ${whole_archive_libraries} "-Wl,--no-whole-archive"
+      )
+    endif()
   endif()
 
   # Filter between install and build interface

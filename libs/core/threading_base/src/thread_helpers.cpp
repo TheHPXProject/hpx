@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -9,8 +9,10 @@
 #include <hpx/modules/coroutines.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/tracing.hpp>
+#include <hpx/threading_base/create_work.hpp>
 #include <hpx/threading_base/scheduler_base.hpp>
 #include <hpx/threading_base/scheduler_state.hpp>
 #include <hpx/threading_base/set_thread_state.hpp>
@@ -101,6 +103,51 @@ namespace hpx::threads {
                     static_cast<std::ptrdiff_t>(thread_stacksize::unknown);
     }
 
+    namespace {
+
+        // Wake a thread that was asked to interrupt itself, if it is suspended.
+        // Only a suspension that was seen while the request was pending is
+        // ended: the thread notices the request before it does anything else.
+        // Otherwise the thread could have noticed it already, and a later
+        // suspension, which has nothing to do with it, would be aborted.
+        //
+        // Returns false if this has to be tried again: the thread runs and may
+        // be about to suspend itself, having looked for requests before this
+        // one was made.
+        bool wake_interrupted_thread(thread_id_type const& id)
+        {
+            auto const* thrd_data = get_thread_id_data(id);
+
+            // the state has to be read first
+            thread_state const current = thrd_data->get_state();
+            if (!thrd_data->interruption_requested() ||
+                !thrd_data->interruption_enabled())
+            {
+                return true;
+            }
+
+            if (current.state() == thread_schedule_state::suspended)
+            {
+                return detail::set_suspended_thread_state(id, current.tag(),
+                    thread_schedule_state::pending, thread_restart_state::abort,
+                    thread_priority::normal);
+            }
+
+            // any other thread looks for requests once it runs, if ever
+            return current.state() != thread_schedule_state::active;
+        }
+
+        // The same as a thread of its own, for a thread that is running.
+        thread_result_type wake_interrupted_thread_later(
+            thread_id_ref_type const& id)
+        {
+            hpx::util::yield_while(
+                [&] { return !wake_interrupted_thread(id.noref()); },
+                "hpx::threads::interrupt_thread");
+            return {thread_schedule_state::terminated, invalid_thread_id};
+        }
+    }    // namespace
+
     void interrupt_thread(thread_id_type const& id, bool flag, error_code& ec)
     {
         // Copy id as the original `id` may get reset by the caller
@@ -118,10 +165,18 @@ namespace hpx::threads {
 
         get_thread_id_data(id)->interrupt(flag);    // notify thread
 
-        // Set thread state to pending. If the thread is currently active we do
-        // not retry. The thread will either exit or hit an interruption_point.
-        set_thread_state(keep_alive, thread_schedule_state::pending,
-            thread_restart_state::abort, thread_priority::normal, false, ec);
+        // a thread that interrupts itself runs, and so does not need a wakeup
+        // (the caller may hold locks, so another thread waits if necessary)
+        if (keep_alive == get_self_id() || wake_interrupted_thread(keep_alive))
+        {
+            return;
+        }
+
+        thread_init_data data(hpx::bind(&wake_interrupted_thread_later,
+                                  thread_id_ref_type(keep_alive)),
+            "interrupt active thread", thread_priority::normal);
+        detail::create_work(
+            get_thread_id_data(keep_alive)->get_scheduler_base(), data, ec);
     }
 
     void interruption_point(thread_id_type const& id, error_code& ec)
@@ -304,8 +359,15 @@ namespace hpx::threads {
     ////////////////////////////////////////////////////////////////////////////
     namespace {
 
-        thread_local std::size_t continuation_recursion_count(0);
-    }
+        // Not inlined, and with a fence: a task that was suspended can
+        // continue on another worker, and has to use that one's (see #6540)
+        HPX_NOINLINE std::size_t& continuation_recursion_count() noexcept
+        {
+            HPX_COMPILER_FENCE;
+            thread_local std::size_t count(0);
+            return count;
+        }
+    }    // namespace
 
     std::size_t& get_continuation_recursion_count() noexcept
     {
@@ -313,12 +375,12 @@ namespace hpx::threads {
         {
             return self_ptr->get_continuation_recursion_count();
         }
-        return continuation_recursion_count;
+        return continuation_recursion_count();
     }
 
     void reset_continuation_recursion_count() noexcept
     {
-        continuation_recursion_count = 0;
+        continuation_recursion_count() = 0;
     }
 
     ///////////////////////////////////////////////////////////////////////////

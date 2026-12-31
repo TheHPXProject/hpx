@@ -21,6 +21,7 @@
 #include <array>
 #include <chrono>
 #include <span>
+#include <string_view>
 #include <vector>
 #endif
 
@@ -28,10 +29,11 @@
 
 namespace hpx::threads::policies {
 
-    /// A tuner that sets the spin time of each worker
-    /// (hpx.min_idle_backoff_time) from how long its idle periods were.
-    /// Registered as "adaptive-spin" (see hpx.scheduler_tuner.wake_cost and
-    /// hpx.scheduler_tuner.spin_weight).
+    /// A tuner part (see scheduler_tuner_part) that sets the spin time of each
+    /// worker (hpx.min_idle_backoff_time) from how long its idle periods were.
+    /// Registered as "adaptive-spin" (see
+    /// hpx.scheduler_tuner.adaptive-spin.wake_cost and
+    /// hpx.scheduler_tuner.adaptive-spin.spin_weight).
     ///
     /// An idle worker backs off in steps of 1, 2, 4, ... microseconds; it spins
     /// through the steps shorter than the spin time and sleeps through the
@@ -49,20 +51,21 @@ namespace hpx::threads::policies {
     /// shift, so that counts of 1 drop out), and spins for the number of steps
     /// whose expected cost is the lowest (see timeline_cost): a period that
     /// ends within the spin costs its length, one that ends later costs the
-    /// whole spin and a wake cost for each timed wait it went through, one
-    /// per step after the spin (without a spin the worker sleeps through a
-    /// single period, rule 7 of scheduling_policy). In fast idle mode the
-    /// empty rounds of the scheduling loop before each step are part of the
-    /// cost too: they last about as long as the step times a scale
+    /// whole spin and a wake cost for each timed wait it went through, one per
+    /// step after the spin (without a spin the worker sleeps through a single
+    /// period, rule 7 of scheduling_policy). In fast idle mode the empty rounds
+    /// of the scheduling loop before each step are part of the cost too: they
+    /// last about as long as the step times a scale
     /// (hpx.idle_backoff_rounds_scale), and periods that end in them are
     /// counted as well (rounds_found_work), so the tuner can choose the scale
-    /// together with the spin (hpx.scheduler_tuner.tune_rounds_scale, off by
-    /// default: a scale saves idle CPU time on mostly idle pools, but its
-    /// shorter rounds send idle workers through the backoff steps, where they
-    /// steal more and sleep, which costs busy fine-grained programs with many
-    /// workers). It changes the spin time of a worker only once
-    /// it has seen enough periods (min_periods) and only if the new number of
-    /// steps is cheaper by more than a twentieth.
+    /// together with the spin
+    /// (hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale, off by default: a
+    /// scale saves idle CPU time on mostly idle pools, but its shorter rounds
+    /// send idle workers through the backoff steps, where they steal more and
+    /// sleep, which costs busy fine-grained programs with many workers). It
+    /// changes the spin time of a worker only once it has seen enough periods
+    /// (min_periods) and only if the new number of steps is cheaper by more
+    /// than a twentieth.
     ///
     /// With a maximum age (max_age greater than 0), the earlier counts of a
     /// worker are halved when the worker has min_periods new idle periods
@@ -114,7 +117,7 @@ namespace hpx::threads::policies {
     /// residencies of the idle states (see "CPU Idle Time Management" in the
     /// Linux kernel's admin guide).
     HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT adaptive_spin_tuner
-      : public scheduler_tuner
+      : public scheduler_tuner_part
     {
     public:
         /// The idle periods a worker needs to have been seen (after the
@@ -126,7 +129,7 @@ namespace hpx::threads::policies {
             scheduler_tuning_counters::steps - 1;
 
         /// The price of a microsecond of spinning against one of a wake up
-        /// without hpx.scheduler_tuner.spin_weight
+        /// without hpx.scheduler_tuner.adaptive-spin.spin_weight
         /// (HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT).
         static constexpr float default_spin_weight =
             static_cast<float>(HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT);
@@ -149,9 +152,21 @@ namespace hpx::threads::policies {
             std::chrono::milliseconds max_age = std::chrono::milliseconds(0),
             bool tune_rounds_scale = false);
 
+        [[nodiscard]] std::string_view name() const noexcept override
+        {
+            return "adaptive-spin";
+        }
+
+        /// hpx.min_idle_backoff_time, and hpx.idle_backoff_rounds_scale if
+        /// the part chooses the scale too (tune_rounds_scale).
+        [[nodiscard]] std::span<std::string_view const> settings()
+            const noexcept override;
+
         void attach(scheduler_tuning_parameters& parameters) override;
 
-        [[nodiscard]] std::chrono::milliseconds update_period() const override;
+        /// The given period, or none if the scheduler has no
+        /// hpx.min_idle_backoff_time to tune.
+        [[nodiscard]] std::chrono::milliseconds period() const override;
 
         void update(scheduler_tuning_counters const& counters,
             scheduler_tuning_parameters& parameters) override;
@@ -229,8 +244,9 @@ namespace hpx::threads::policies {
             float wake_cost, float spin_weight, double cap_us = 0.0) noexcept;
 
         /// The price of a wake up of the given worker in the cost model, in
-        /// microseconds: hpx.scheduler_tuner.wake_cost, or without it the
-        /// worker's configured spin time (fixed in attach; 0 before).
+        /// microseconds: hpx.scheduler_tuner.adaptive-spin.wake_cost, or
+        /// without it the worker's configured spin time (fixed in attach; 0
+        /// before).
         [[nodiscard]] float wake_cost(std::size_t const worker) const noexcept
         {
             return worker < worker_wake_cost_.size() ?

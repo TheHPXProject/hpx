@@ -12,7 +12,9 @@
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/timing.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/util/detail/chunk_size.hpp>
+#include <hpx/parallel/util/transfer.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -56,17 +58,7 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <std::random_access_iterator Iter>
     void move_run(Iter first, Iter last, Iter dest)
     {
-        if constexpr (std::indirectly_movable<Iter, Iter>)
-        {
-            std::ranges::move(first, last, dest);
-        }
-        else
-        {
-            std::generate_n(
-                dest, std::distance(first, last), [&]() -> decltype(auto) {
-                    return std::ranges::iter_move(first++);
-                });
-        }
+        util::move(first, last, dest);
     }
 
     // Swaps the elements i and n - 1 - i of [first, first + n) for the i in
@@ -80,17 +72,20 @@ namespace hpx::parallel::detail {
                 first, static_cast<std::iter_difference_t<Iter>>(pos));
         };
         using reverse_iterator = std::reverse_iterator<Iter>;
-        if constexpr (std::indirectly_swappable<Iter, reverse_iterator>)
+        if constexpr (!hpx::traits::has_custom_iter_swap_v<Iter, Iter> &&
+            std::indirectly_swappable<Iter, reverse_iterator>)
         {
             std::ranges::swap_ranges(at(begin), at(end),
                 reverse_iterator(at(n - begin)), std::unreachable_sentinel);
         }
         else
         {
-            // (an iterator that has an iter_swap only for its own type)
+            // (an iter_swap of the iterators may take only their own type)
             std::for_each(hpx::util::counting_iterator(begin),
                 hpx::util::counting_iterator(end), [&](std::size_t const i) {
-                    std::ranges::iter_swap(at(i), at(n - 1 - i));
+                    Iter lhs = at(i);
+                    Iter rhs = at(n - 1 - i);
+                    std::ranges::iter_swap(lhs, rhs);
                 });
         }
     }

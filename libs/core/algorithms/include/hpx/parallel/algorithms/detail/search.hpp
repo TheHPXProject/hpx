@@ -514,8 +514,7 @@ namespace hpx::parallel::detail {
             auto const size = task_size_of_calls(cost,
                 task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter, Proj>, projected_type const&>(
-                    cost, pred, first)
-                    .size,
+                    cost, pred, first),
                 [&] {
                     return max_start == 0 ? 0 : static_cast<std::size_t>(count);
                 });
