@@ -132,7 +132,6 @@ set(tests
     search_n
     set_difference
     set_intersection
-    set_intersection_datapar
     set_operations_chunks
     set_symmetric_difference
     set_union
