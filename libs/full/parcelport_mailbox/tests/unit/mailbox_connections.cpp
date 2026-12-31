@@ -1000,7 +1000,7 @@ void test_abort(std::size_t slots, int delay)
 template <typename Policy>
 void test_abort_credits(std::size_t slots, int delay)
 {
-    auto const receiver_may_own = [&](buffer_type buffer) {
+    auto const receiver_may_own = [&](buffer_type buffer, bool peer_lost) {
         fixture<Policy> f(slots, mtu, delay);
         auto const transferred = std::make_shared<std::atomic<bool>>(false);
         buffer.message_credits_transferred_ = transferred;
@@ -1013,15 +1013,38 @@ void test_abort_credits(std::size_t slots, int delay)
         HPX_TEST_EQ(f.sender.pending(), std::size_t(1));
         HPX_TEST(!transferred->load());
 
-        f.sender.abort(hpx::error_code(
-            hpx::error::network_error, hpx::throwmode::lightweight));
+        if constexpr (Policy::mailbox_type::dynamic_membership)
+        {
+            if (peer_lost)
+            {
+                HPX_TEST(f.mailboxes0.get_membership().make_gone(1));
+                for (int i = 0; i != 100; ++i)
+                {
+                    f.sender.background_work();
+                }
+            }
+        }
+        if (!peer_lost)
+        {
+            f.sender.abort(hpx::error_code(
+                hpx::error::network_error, hpx::throwmode::lightweight));
+        }
         HPX_TEST_EQ(f.num_failed, 1);
         return transferred->load();
     };
 
-    HPX_TEST(receiver_may_own(
-        make_message(1, std::vector<std::size_t>(slots + 1, 2 * payload))));
-    HPX_TEST(!receiver_may_own(make_message((slots + 2) * payload, {payload})));
+    for (bool const peer_lost : {false, true})
+    {
+        if (peer_lost && !Policy::mailbox_type::dynamic_membership)
+        {
+            continue;
+        }
+        HPX_TEST(receiver_may_own(
+            make_message(1, std::vector<std::size_t>(slots + 1, 2 * payload)),
+            peer_lost));
+        HPX_TEST(!receiver_may_own(
+            make_message((slots + 2) * payload, {payload}), peer_lost));
+    }
 }
 
 // All localities send to all, themselves included, with the queues.

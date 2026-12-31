@@ -396,8 +396,8 @@ namespace hpx::parcelset::policies::mailbox {
             if (!reaches_run(
                     mailboxes.get_membership(), there_.get<locality_type>()))
             {
-                error_ = error_code(hpx::error::locality_was_disconnected,
-                    hpx::throwmode::lightweight);
+                fail(error_code(hpx::error::locality_was_disconnected,
+                    hpx::throwmode::lightweight));
                 return true;
             }
 

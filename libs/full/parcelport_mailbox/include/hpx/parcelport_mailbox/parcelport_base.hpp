@@ -238,6 +238,15 @@ namespace hpx::parcelset::policies::mailbox {
 
         void do_stop()
         {
+            // The runtime stops its parcelports more than once. Nothing makes
+            // progress anymore after the first time, so waiting again for a
+            // message that a peer has given up on would only take another
+            // stop_timeout_.
+            if (stopped_.load(std::memory_order_acquire))
+            {
+                return;
+            }
+
             // A parcelport whose peers come and go is constructed, and joins
             // the peers, before its locality registers with AGAS, but runs
             // only once it is registered. If the locality ends before (e.g.
