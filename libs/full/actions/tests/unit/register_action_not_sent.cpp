@@ -99,12 +99,14 @@ void test_factory_registered(bool with_continuation)
         act.reset(action_registry::create(
             action_registry::get_id(name), with_continuation));
     }
-    catch (hpx::exception const&)
+    catch (hpx::exception const& e)
     {
+        HPX_TEST_MSG(false, name + ": " + e.what());
+        return;
     }
 
     // the factory has to create the action it is registered for
-    HPX_TEST_MSG(act != nullptr, name.c_str());
+    HPX_TEST_MSG(act != nullptr, name);
     if (act != nullptr)
     {
         HPX_TEST_EQ(std::strcmp(act->get_action_name(), name.c_str()), 0);
