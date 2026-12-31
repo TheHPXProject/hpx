@@ -10,6 +10,7 @@
 #include <hpx/hpx_init.hpp>
 #include <hpx/modules/actions.hpp>
 #include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/supervision.hpp>
 #include <hpx/modules/testing.hpp>
@@ -74,6 +75,55 @@ void test_failed_join_keeps_epoch_of_other_join(hpx::id_type const& peer)
     second.leave(peer, second_join).get();
 }
 
+// The first join fails while a second is still registering against the
+// mirrored epoch. Only two failures should leave a fence behind.
+void test_overlapping_joins(hpx::id_type const& peer, bool second_fails)
+{
+    constexpr std::uint64_t epoch = 11;
+    sup::remove_target(peer);
+    sup::publish_event_no_notify(peer, sup::event::started, epoch - 1);
+    sup::publish_event_no_notify(peer, sup::event::failed, epoch - 1);
+
+    sup::registry const first(hpx::find_here());
+    sup::registry const second(hpx::find_here());
+    hpx::promise<void> mirrored;
+    hpx::promise<void> release_first;
+    auto entered = mirrored.get_future();
+    auto release = release_first.get_future();
+    sup::testing::set_join_hook_for_testing([&] {
+        sup::publish_event_no_notify(peer, sup::event::started, epoch);
+        sup::publish_event_no_notify(peer, sup::event::running, epoch);
+        mirrored.set_value();
+        release.get();
+        throw std::runtime_error("first registration failed");
+    });
+    auto first_result = first.join(peer);
+    entered.get();
+
+    sup::testing::set_join_hook_for_testing([&] {
+        release_first.set_value();
+        first_result.wait();
+        HPX_TEST(sup::query_state(peer).last_event == sup::event::running);
+        if (second_fails)
+        {
+            throw std::runtime_error("second registration failed");
+        }
+    });
+    auto second_result = second.join(peer);
+    second_result.wait();
+    sup::testing::set_join_hook_for_testing({});
+    HPX_TEST(first_result.has_exception());
+    HPX_TEST_EQ(second_result.has_exception(), second_fails);
+    auto const state = sup::query_state(peer);
+    HPX_TEST(state.last_event ==
+        (second_fails ? sup::event::failed : sup::event::running));
+    HPX_TEST_EQ(state.epoch, epoch);
+    if (second_result.has_value())
+    {
+        second.leave(peer, second_result.get()).get();
+    }
+}
+
 int hpx_main()
 {
     auto const remotes = hpx::find_remote_localities();
@@ -114,6 +164,8 @@ int hpx_main()
         hpx::async<configure_peer_action>(peer, false, 0).get();
     }
     test_failed_join_keeps_epoch_of_other_join(peer);
+    test_overlapping_joins(peer, false);
+    test_overlapping_joins(peer, true);
     return hpx::finalize();
 }
 

@@ -185,6 +185,13 @@ void test_join_from_observer_after_failed_join(bool const shared)
         {
             first.leave(here, first_join).get();
         }
+        else
+        {
+            // The join now registers its observers before publishing started.
+            // Model the state an observer can mirror during registration so
+            // rollback actually produces the inactive notification.
+            hpx::supervision::publish_event(here, event::started);
+        }
         throw std::runtime_error("the join fails for the test");
     });
 

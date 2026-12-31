@@ -113,9 +113,16 @@ namespace {
 
         // a user that has left would have removed the state
         bool remove_after_last = false;
+
+        // A successful join owns the shadow. If only provisional joins
+        // remain, the last failure must restore a displaced tombstone.
+        std::size_t joined = 0;
+        bool fence_after_last = false;
+        bool fencing = false;
     };
 
     hpx::util::spinlock local_state_uses_mtx;
+    hpx::condition_variable_any local_fence_finished;
     std::map<std::pair<std::size_t, std::uint32_t>, local_state_users>
         local_state_uses;
 
@@ -172,6 +179,15 @@ namespace {
     // state can't tell.)
     local_seed seed_from_local_state(hpx::id_type const& peer_locality)
     {
+        // This join already owns a reservation. A final rollback can only
+        // be in progress if it claimed the shadow before that reservation.
+        auto const key = local_state_key(peer_locality);
+        {
+            std::unique_lock l(local_state_uses_mtx);
+            local_fence_finished.wait(
+                l, [&] { return !local_state_uses.at(key).fencing; });
+        }
+
         local_seed seed;
 
         hpx::error_code ec(hpx::throwmode::lightweight);
@@ -320,32 +336,56 @@ namespace hpx::supervision::server {
         release();
     }
 
-    bool registry::local_state_use::release() noexcept
+    registry::local_state_use::rollback registry::local_state_use::release(
+        bool const request_fence) noexcept
     {
         if (!active_)
         {
-            return false;
+            return {};
         }
         active_ = false;
 
         std::scoped_lock<hpx::util::spinlock> l(local_state_uses_mtx);
         auto const it = local_state_uses.find(key_);
         HPX_ASSERT(it != local_state_uses.end());
-        if (--it->second.count != 0)
+        auto& users = it->second;
+        if (joined_)
         {
-            return false;
+            --users.joined;
+        }
+        if (request_fence && users.joined == 0)
+        {
+            users.fence_after_last = true;
+        }
+        if (--users.count != 0)
+        {
+            return {};
         }
 
-        bool const remove = it->second.remove_after_last;
-        local_state_uses.erase(it);
-        return remove;
+        rollback const result{users.remove_after_last, users.fence_after_last};
+        if (result.fence)
+        {
+            // New reservations can be made immediately, but their joins can
+            // only read the shadow after this publication.
+            users.fencing = true;
+            users.fence_after_last = false;
+            users.remove_after_last = false;
+        }
+        else if (!users.fencing)
+        {
+            local_state_uses.erase(it);
+        }
+        return result;
     }
 
-    bool registry::local_state_use::in_use(hpx::id_type const& peer_locality)
+    void registry::local_state_use::joined() noexcept
     {
-        auto const key = local_state_key(peer_locality);
         std::scoped_lock<hpx::util::spinlock> l(local_state_uses_mtx);
-        return local_state_uses.find(key) != local_state_uses.end();
+        auto const it = local_state_uses.find(key_);
+        HPX_ASSERT(it != local_state_uses.end());
+        ++it->second.joined;
+        it->second.fence_after_last = false;
+        joined_ = true;
     }
 
     bool registry::local_state_use::defer_removal(
@@ -770,7 +810,8 @@ namespace hpx::supervision::server {
 
         // set in the try block below, so that a failure releases the
         // reservation
-        local_seed seed;
+        // Until the seed has been read this attempt has no state to undo.
+        local_seed seed{.publish_started = false};
         std::uint64_t join_epoch = 0;
 
         // the generation of the entry reserve_ownership() created, returned
@@ -876,15 +917,15 @@ namespace hpx::supervision::server {
                     // This join doesn't use the state anymore, others may. A
                     // registry that left the peer meanwhile has kept the state
                     // for this join, see cleanup_peer().
+                    local_state_use::rollback cleanup;
                     {
                         std::scoped_lock<hpx::spinlock> l(mtx_);
-                        if (peers_.at(peer_locality).state_use.release())
-                        {
-                            remove_state = true;
-                        }
+                        cleanup = peers_.at(peer_locality)
+                                      .state_use.release(seed.publish_started &&
+                                          seed.over_tombstone);
                     }
-                    if (seed.publish_started && seed.over_tombstone &&
-                        !local_state_use::in_use(peer_locality))
+                    remove_state = remove_state || cleanup.remove;
+                    if (cleanup.fence)
                     {
                         undo_failed_join(peer_locality);
                     }
@@ -965,6 +1006,7 @@ namespace hpx::supervision::server {
                 entry.join_epoch = join_epoch;
             }
             join_epoch = entry.join_epoch;
+            entry.state_use.joined();
             entry.ready = true;
 
             // the reference of this join() (see peer_entry::joins)
@@ -998,14 +1040,31 @@ namespace hpx::supervision::server {
             .generation = generation};
     }
 
-    void registry::undo_failed_join(hpx::id_type const& peer_locality)
+    // Publish the terminal state before admitting a new seed. Loss handlers
+    // may reenter the registry and run only after this guard is released.
+    static std::optional<std::uint64_t> fence_failed_shadow(
+        hpx::id_type const& peer_locality)
     {
+        auto const finish = hpx::experimental::scope_exit([&] {
+            auto const key = local_state_key(peer_locality);
+            {
+                std::scoped_lock<hpx::util::spinlock> l(local_state_uses_mtx);
+                auto const it = local_state_uses.find(key);
+                HPX_ASSERT(it != local_state_uses.end() && it->second.fencing);
+                it->second.fencing = false;
+                if (it->second.count == 0)
+                {
+                    local_state_uses.erase(it);
+                }
+            }
+            local_fence_finished.notify_all();
+        });
         hpx::error_code ec(hpx::throwmode::lightweight);
         auto const shadow = hpx::supervision::query_state(peer_locality, ec);
         if (ec || shadow.last_event == hpx::supervision::event::unknown ||
             hpx::supervision::is_terminal(shadow.last_event))
         {
-            return;
+            return {};
         }
 
         // Without the tombstone, the peer's epochs would start over and
@@ -1016,17 +1075,27 @@ namespace hpx::supervision::server {
         // An observer may be waiting on a call that locality_lost()
         // completes, so the publication must not wait for observers.
         auto const epoch = shadow.epoch;
-        [[maybe_unused]] auto const result =
+        auto const result =
             hpx::supervision::get_supervision_manager()
                 .publish_event_tracked(peer_locality,
                     hpx::supervision::event::failed, epoch, ec, true)
                 .result;
+        if (!ec && result == hpx::supervision::publish_result::applied)
+        {
+            return epoch;
+        }
+        return {};
+    }
+
+    void registry::undo_failed_join(hpx::id_type const& peer_locality)
+    {
+        [[maybe_unused]] auto const fenced_epoch =
+            fence_failed_shadow(peer_locality);
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-        if (!ec && result == hpx::supervision::publish_result::applied &&
-            naming::is_locality(peer_locality))
+        if (fenced_epoch && naming::is_locality(peer_locality))
         {
             hpx::parcelset::detail::locality_lost(
-                naming::get_locality_id_from_id(peer_locality), epoch);
+                naming::get_locality_id_from_id(peer_locality), *fenced_epoch);
         }
 #endif
     }
