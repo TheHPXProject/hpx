@@ -137,7 +137,8 @@ namespace hpx::tracing {
     /// The timeline of a device in the recording, for work that a program only
     /// learns about afterwards, such as programs on the cores of an
     /// accelerator.
-    /// Not for more than one thread at a time.
+    /// Not for more than one thread at a time. A recording has room for 256 of
+    /// them, also counting those that don't exist any more.
     HPX_CXX_CORE_EXPORT struct device_timeline
     {
         /// name is copied
