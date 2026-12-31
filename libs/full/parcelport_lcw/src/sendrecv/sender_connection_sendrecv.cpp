@@ -334,19 +334,11 @@ namespace hpx::parcelset::policies::lcw {
                 util::lcw_environment::pcounter_since(conn_start_time));
         }
 
-        if (postprocess_handler_)
+        if (returns_to_parcelport_)
         {
-            // Return this connection to the connection cache.
-            // After postprocess_handler is invoked, this connection can be
-            // obtained by another thread.
-            // so make sure to call this at the very end.
-            hpx::move_only_function<void(error_code const&,
-                parcelset::locality const&,
-                std::shared_ptr<sender_connection_base>)>
-                postprocess_handler;
-            std::swap(postprocess_handler, postprocess_handler_);
-            error_code ec2;
-            postprocess_handler(ec2, there_, shared_from_this());
+            // Return this connection to the connection cache. Another thread
+            // can use it after that, so this has to come at the very end.
+            pp_->get_sender().finish_pending(shared_from_this());
         }
     }
 

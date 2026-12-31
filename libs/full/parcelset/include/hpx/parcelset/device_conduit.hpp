@@ -376,8 +376,14 @@ namespace hpx::parcelset {
                         }
                         else if (parcelset::locality_was_disconnected(
                                      locality_id) ||
+                            hpx::get_error(error) ==
+                                hpx::error::locality_was_disconnected ||
                             hpx::tolerate_node_faults())
                         {
+                            // like parcels to it (the destination has left,
+                            // was disconnected, or failed while node faults
+                            // are tolerated, or this locality is
+                            // disconnecting itself)
                             LPT_(warning).format(
                                 "device conduit: a send to locality "
                                 "{} failed: {}",

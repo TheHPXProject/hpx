@@ -42,6 +42,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -238,6 +239,15 @@ namespace hpx::parcelset::policies::mailbox {
 
         void do_stop()
         {
+            // The runtime stops its parcelports more than once. Nothing makes
+            // progress anymore after the first time, so waiting again for a
+            // message that a peer has given up on would only take another
+            // stop_timeout_.
+            if (stopped_.load(std::memory_order_acquire))
+            {
+                return;
+            }
+
             // A parcelport whose peers come and go is constructed, and joins
             // the peers, before its locality registers with AGAS, but runs
             // only once it is registered. If the locality ends before (e.g.
@@ -544,6 +554,21 @@ namespace hpx::parcelset::policies::mailbox {
 
             return sender_.send_immediate(
                 dest, HPX_MOVE(buffer), HPX_MOVE(callbackFn), send_now);
+        }
+
+        // The messages that were given to the sender and not sent yet (see
+        // parcelport_impl::flush_parcels_for_shutdown).
+        std::size_t pending_sends() const noexcept
+        {
+            return sender_.pending();
+        }
+
+        // Don't wait for the pending messages any longer, they fail.
+        void abort_outgoing_connections(std::error_code const& reason)
+        {
+            sender_.abort(error_code(reason, reason.message(),
+                "mailbox::parcelport_base::abort_outgoing_connections",
+                __FILE__, __LINE__, throwmode::lightweight));
         }
 
         mailbox_type& get_mailboxes() noexcept

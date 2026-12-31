@@ -389,6 +389,9 @@ struct hpx::traits::plugin_config_data<
                // empty that keeps transferring pages waits as long as it needs;
                // only a genuine stall terminates early.
                "stop_timeout = 30\n"
+               // Milliseconds without a completed send until stopping the
+               // parcelport gives up on the parcels not sent yet (0: never).
+               "flush_timeout = 30000\n"
                // checksum over received pages, off: OpenSHMEM delivers a page
                // completely before the counter that publishes it, the headers
                // are checked anyway. Turn it on to look for a damaged page; it

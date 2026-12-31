@@ -8,7 +8,11 @@ if(NOT HPX_WITH_NETWORKING)
   return()
 endif()
 
-set(tests send_immediate_reuse tag_provider)
+set(tests abandoned_sends send_immediate_reuse tag_provider)
+
+set(abandoned_sends_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 1 PARCELPORTS
+                               mpi
+)
 
 set(send_immediate_reuse_PARAMETERS LOCALITIES 3 THREADS_PER_LOCALITY 2
                                     PARCELPORTS mpi

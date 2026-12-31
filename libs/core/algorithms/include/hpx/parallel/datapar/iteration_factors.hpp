@@ -65,5 +65,12 @@ namespace hpx::experimental::iteration_factors {
     // it takes no longer than its bytes, of one range or of two.
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost reduce_kernel{
         .bytes_factor = detail::factor_or("reduce_kernel", {1, 1})};
+
+    // 5: the reduce_deterministic kernel reads a block of elements twice, for
+    // their largest absolute value and to add each pack to the three parts of
+    // an accumulator, which takes a dozen operations.
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost
+        reduce_deterministic_kernel{.bytes_factor = detail::factor_or(
+                                        "reduce_deterministic_kernel", {5, 1})};
 }    // namespace hpx::experimental::iteration_factors
 #endif

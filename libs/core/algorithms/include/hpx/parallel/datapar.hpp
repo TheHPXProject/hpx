@@ -34,6 +34,7 @@
 #include <hpx/parallel/datapar/mismatch.hpp>
 #include <hpx/parallel/datapar/partition_copy.hpp>
 #include <hpx/parallel/datapar/reduce.hpp>
+#include <hpx/parallel/datapar/reduce_deterministic.hpp>
 #include <hpx/parallel/datapar/remove.hpp>
 #include <hpx/parallel/datapar/replace.hpp>
 #include <hpx/parallel/datapar/reverse.hpp>

@@ -41,7 +41,8 @@ namespace hpx::parcelset::device_conduits {
     namespace detail {
 
         struct send_state;
-    }
+        struct ucx_worker_info;
+    }    // namespace detail
 
     /// A device conduit moving the zero-copy chunks of device memory of
     /// parcels with UCX tagged messages: a context and a worker of its own
@@ -136,9 +137,14 @@ namespace hpx::parcelset::device_conduits {
             std::uint64_t generation = 0;
         };
 
-        // the endpoint to 'locality_id', fetches the address and creates it
-        // the first time (on an HPX thread)
+        // the endpoint to 'locality_id', asks the locality for its address
+        // the first time, and creates the endpoint once that has come. It may
+        // never come: no thread may wait for the endpoint's future.
         endpoint_entry endpoint(std::uint32_t locality_id);
+
+        // creates the endpoint, for endpoint()
+        connection connect(std::uint32_t locality_id, std::uint64_t generation,
+            detail::ucx_worker_info const& info);
 
         // starts closing an endpoint that is no longer in endpoints_ (or at
         // destruction), without holding endpoints_mtx_: UCX may complete the
@@ -187,9 +193,11 @@ namespace hpx::parcelset::device_conduits {
             bool reachable) noexcept;
 
     private:
-        // creates and flushes the endpoint to 'locality_id' (on an HPX
-        // thread), for the check 'check'
+        // flushes the endpoint to 'locality_id' once it is created, for the
+        // check 'check'
         void check_host_reach(std::uint32_t locality_id, std::uint64_t check);
+        void flush_endpoint(std::uint32_t locality_id, std::uint64_t generation,
+            ucp_ep* ep, std::uint64_t check);
 
         // runs the deferred completions (no lock held)
         bool run_completions();

@@ -128,6 +128,7 @@ set(tests
     reverse_copy
     rotate
     rotate_copy
+    rotate_parts
     search
     search_n
     set_difference
@@ -147,6 +148,7 @@ set(tests
     stable_sort_exceptions
     starts_with
     swapranges
+    task_executors
     transform
     transform_binary
     transform_binary2
