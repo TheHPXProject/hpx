@@ -1291,9 +1291,15 @@ Task policies return a future for the result.
 * ``hpx::remove_copy_if`` evaluates its predicate on the owners of the input
   partitions and writes the retained elements in order to the segmented
   destination.
+* ``hpx::remove_copy`` compares source elements to the supplied value on their
+  owning localities. The source and destination can have different partition
+  layouts.
 
 * ``hpx::remove_if`` evaluates its predicate on each input owner and compacts
   retained elements into the original range. The container size is unchanged.
+* ``hpx::remove`` compacts the retained values into the original segmented
+  range. Elements between the returned iterator and the old end have
+  unspecified values.
 
 .. _partitioned_vector_views:
 

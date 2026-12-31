@@ -17,16 +17,38 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <memory>
 #include <vector>
 
 namespace {
-    struct even
+    struct divisible_by
     {
+        explicit divisible_by(int divisor)
+          : divisor(divisor)
+        {
+        }
         bool operator()(int x) const
         {
-            return x % 2 == 0;
+            return x % divisor == 0;
         }
+        template <typename Archive>
+        void serialize(Archive&, unsigned)
+        {
+        }
+        int divisor;
     };
+    template <typename Archive>
+    void save_construct_data(Archive& ar, divisible_by const* pred, unsigned)
+    {
+        ar << pred->divisor;
+    }
+    template <typename Archive>
+    void load_construct_data(Archive& ar, divisible_by* pred, unsigned)
+    {
+        int divisor;
+        ar >> divisor;
+        std::construct_at(pred, divisor);
+    }
 
     template <typename Run>
     void verify_range(Run run, std::vector<int> const& values,
@@ -37,8 +59,8 @@ namespace {
         auto begin = input.begin() + offset;
         auto end = begin + length;
         std::vector<int> expected(values.size() + 3, -99);
-        auto reference =
-            std::remove_copy_if(begin, end, expected.begin() + 1, even{});
+        auto reference = std::remove_copy_if(
+            begin, end, expected.begin() + 1, divisible_by{2});
         auto source = selection_tests::make_source(values, localities);
         auto first = source.cbegin() + offset;
         auto last = first + length;
@@ -47,7 +69,7 @@ namespace {
         hpx::partitioned_vector<int> output(
             expected.size(), -99, hpx::container_layout(7, owners));
         auto dest = output.begin() + 1;
-        auto result = run(first, last, dest, even{});
+        auto result = run(first, last, dest, divisible_by{2});
         HPX_TEST(result == output.begin() + (reference - expected.begin()));
         selection_tests::check_values(output, expected);
         selection_tests::check_values(source, values);

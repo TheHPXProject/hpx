@@ -10,27 +10,47 @@
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/parallel/segmented_algorithms/copy_if.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <type_traits>
+#include <vector>
+#endif
+
 namespace hpx::parallel::detail {
+    // The colocated continuation must be default constructible on receipt.
+    // Vector serialization uses the element's construction hooks.
     template <typename Pred>
-    struct keep_if_not
+    struct transported_remove_predicate
     {
-        Pred pred;
-        template <typename U>
-        bool operator()(U&& element)
+        std::vector<Pred> predicate;
+
+        template <typename T>
+        decltype(auto) operator()(T&& value)
         {
-            return !HPX_INVOKE(pred, element);
+            return HPX_INVOKE(predicate.front(), HPX_FORWARD(T, value));
         }
+
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
         {
-            ar & pred;
+            ar & predicate;
         }
     };
+
     template <typename Policy, typename I, typename O, typename Pred>
     auto run_remove_copy_if(Policy&& policy, I first, I last, O dest, Pred pred)
     {
-        return run_copy_if(HPX_FORWARD(Policy, policy), first, last, dest,
-            keep_if_not<Pred>{HPX_MOVE(pred)});
+        if constexpr (std::is_default_constructible_v<Pred>)
+        {
+            return run_copy_if<true>(
+                HPX_FORWARD(Policy, policy), first, last, dest, HPX_MOVE(pred));
+        }
+        else
+        {
+            transported_remove_predicate<Pred> transported;
+            transported.predicate.emplace_back(HPX_MOVE(pred));
+            return run_copy_if<true>(HPX_FORWARD(Policy, policy), first, last,
+                dest, HPX_MOVE(transported));
+        }
     }
 }    // namespace hpx::parallel::detail
 
