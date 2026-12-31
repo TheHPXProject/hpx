@@ -19,7 +19,8 @@ Basic information
 The OpenSHMEM parcelport transports parcels with `OpenSHMEM`_. Every locality
 is one OpenSHMEM processing element (PE). Parcels are moved as pages with
 one-sided puts into ring buffers allocated in the symmetric heap of the
-receiving PE.
+receiving PE. A page is written straight from the parcel's data, without a
+copy on the sending side.
 
 The parcelport supports the OpenSHMEM implementation of `Open MPI`_ (OSHMEM).
 It requests ``SHMEM_THREAD_MULTIPLE``; if the implementation provides only
@@ -124,10 +125,10 @@ with many round trips.
 binding, ``-x`` to forward environment variables). The size of the symmetric
 heap of every PE is set with the environment variable ``SMA_SYMMETRIC_SIZE``
 (for example ``-x SMA_SYMMETRIC_SIZE=1G``); Open MPI's default is 256 MiB.
-In a job of ``n`` PEs, the parcelport takes ``2 * n * slots * mtu`` bytes for its
+In a job of ``n`` PEs, the parcelport takes ``n * slots * mtu`` bytes for its
 ring buffers and ``8 * n * n`` bytes for counters from the heap of every PE, so
 large jobs or a large ``mtu`` need a larger heap. For example, two PEs with 8
-slots and an ``mtu`` of 1 MiB need slightly more than 32 MiB.
+slots and an ``mtu`` of 1 MiB need slightly more than 16 MiB.
 
 ``hpxrun.py`` supports the parcelport with ``-p openshmem -r oshrun``:
 
@@ -261,9 +262,9 @@ localities if ``mtu`` or ``slots`` are invalid on any of them.
 
    Size of a page, the unit in which parcels are transferred. ``0`` selects it
    automatically: as large as 1 MiB, but smaller for large jobs, so that the
-   ring buffers stay within 128 MiB of the symmetric heap. It is never smaller
+   ring buffers stay within 64 MiB of the symmetric heap. It is never smaller
    than 64 KiB, though: with 8 slots, the ring buffers of jobs with more than
-   128 localities take more than 128 MiB (1 MiB for each locality). Any other
+   128 localities take more than 64 MiB (512 KiB for each locality). Any other
    value must be a multiple of 64 and at least 4096. A message can have at most
    1048576 pages. The default value is ``HPX_WITH_PARCELPORT_OPENSHMEM_MTU``.
 

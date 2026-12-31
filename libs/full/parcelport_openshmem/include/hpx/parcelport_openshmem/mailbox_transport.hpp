@@ -37,6 +37,10 @@ namespace hpx::parcelset::policies::openshmem {
         static constexpr char const* name = "openshmem";
         static constexpr bool report_stalls = false;
 
+        // The pages are written from the pieces of a message, without
+        // staging them: shmem_putmem has read its source when it returns.
+        static constexpr bool direct_tx = true;
+
         // Default number of in-flight pages (chunks) allowed per
         // (sender,receiver) pair before the sender must wait for consumed slots
         static constexpr std::size_t default_slots_per_dst = 8;
@@ -79,8 +83,10 @@ namespace hpx::parcelset::policies::openshmem {
                     num_pes);
             }
 
-            std::size_t const bytes =
-                mailbox::mailbox_layout{num_pes, 0, slots_per_dst, mtu}.bytes();
+            // the pages aren't staged (direct_tx): no staging ring
+            mailbox::mailbox_layout const layout{
+                num_pes, 0, slots_per_dst, mtu, 0, false};
+            std::size_t const bytes = layout.bytes();
 
             // The runtime's real symmetric heap size (SMA_SYMMETRIC_SIZE, as
             // understood by OpenMPI's oshmem) takes precedence over the
@@ -189,7 +195,7 @@ namespace hpx::parcelset::policies::openshmem {
             {
                 std::fprintf(stderr,
                     "openshmem: warning: symmetric memory mapping is %zu "
-                    "bytes (about 2 * npes * slots * mtu + 8 * npes^2 "
+                    "bytes (about npes * slots * mtu + 8 * npes^2 "
                     "with npes=%zu slots=%zu mtu=%zu), more than three "
                     "quarters of the configured symmetric segment (%zu "
                     "bytes).  Lower hpx.parcel.openshmem.slots (build-time "
@@ -277,7 +283,7 @@ namespace hpx::parcelset::policies::openshmem {
             return true;
         }
 
-        // Sends the pages of a batch as they are staged.
+        // Writes the pages of a batch from the pieces of the message.
         class batch
         {
         public:
@@ -290,18 +296,15 @@ namespace hpx::parcelset::policies::openshmem {
             {
             }
 
-            void put_page(std::size_t, unsigned char* const to,
-                unsigned char const* const from,
-                std::size_t const count) noexcept
+            // n aligned words to the address to of a page. The words are in
+            // the message or in the connection's word buffer, which is used
+            // again right after this returns: so a blocking put, which has
+            // read them when it returns. publish orders it before the counter.
+            void put_words(std::size_t, unsigned char* const to,
+                std::uint64_t const* const words, std::size_t const n) noexcept
             {
-                if (dst_ == transport_.my_pe_)
-                {
-                    shmem_putmem(to, from, count, static_cast<int>(dst_));
-                }
-                else
-                {
-                    shmem_putmem_nbi(to, from, count, static_cast<int>(dst_));
-                }
+                shmem_putmem(to, words, n * sizeof(std::uint64_t),
+                    static_cast<int>(dst_));
             }
 
             void publish(std::size_t, std::uint32_t* const counter,

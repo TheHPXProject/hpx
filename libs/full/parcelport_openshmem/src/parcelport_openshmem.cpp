@@ -98,8 +98,9 @@ namespace hpx::parcelset {
             // Page size.  0 (the default) selects it automatically: as large
             // as 1 MiB (fewer atomics/fences/loop iterations per byte, about
             // 25% faster on 8 nodes than 64 KiB), but shrunk as the job grows
-            // so that the symmetric rx+tx rings (npes * slots * mtu * 2) stay
-            // within 128 MiB, half of the default 256 MiB symmetric heap. The
+            // so that the symmetric receive ring (npes * slots * mtu, the
+            // pages aren't staged) stays within 64 MiB, a quarter of the
+            // default 256 MiB symmetric heap. The
             // result depends only on npes and slots, so it is identical on
             // every PE, as the wire protocol requires.
             static std::size_t mtu(util::runtime_configuration const& ini,
@@ -124,12 +125,12 @@ namespace hpx::parcelset {
                     return configured;
                 }
 
-                constexpr std::size_t budget = std::size_t(128) << 20;
+                constexpr std::size_t budget = std::size_t(64) << 20;
                 constexpr std::size_t max_mtu = std::size_t(1) << 20;
                 constexpr std::size_t min_mtu = std::size_t(64) << 10;
 
                 std::size_t const denom =
-                    (std::max) (std::size_t(1), num_pes * slots * 2);
+                    (std::max) (std::size_t(1), num_pes * slots);
                 std::size_t m = (std::min) (max_mtu, budget / denom);
                 // round down to a power of two
                 std::size_t p = min_mtu;
