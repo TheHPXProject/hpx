@@ -39,9 +39,9 @@ std::vector<int> random_values(std::size_t const n)
     return v;
 }
 
-// Calls the algorithm and waits for its result, if it is a future.
+// Calls the algorithm and returns its result, once it is available.
 template <typename F>
-void run(F&& f)
+auto run(F&& f)
 {
     if constexpr (std::is_void_v<std::invoke_result_t<F>>)
     {
@@ -51,7 +51,9 @@ void run(F&& f)
     {
         auto result = f();
         if constexpr (requires { result.get(); })
-            result.get();
+            return result.get();
+        else
+            return result;
     }
 }
 
@@ -120,12 +122,16 @@ void test_reduce_by_key(
     }
 
     std::vector<int> keys_out(n), values_out(n);
-    run([&] {
+    auto const result = run([&] {
         return hpx::experimental::reduce_by_key(std::forward<Policy>(policy),
             keys.begin(), keys.end(), values.begin(), keys_out.begin(),
             values_out.begin(), std::forward<Compare>(comp),
             std::forward<Func>(func));
     });
+    auto const count = static_cast<std::ptrdiff_t>(expected_keys.size());
+    HPX_TEST(result.in == keys_out.begin() + count);
+    HPX_TEST(result.out == values_out.begin() + count);
+
     keys_out.resize(expected_keys.size());
     values_out.resize(expected_values.size());
     HPX_TEST(keys_out == expected_keys);
