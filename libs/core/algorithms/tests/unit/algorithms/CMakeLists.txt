@@ -131,6 +131,7 @@ set(tests
     search
     search_n
     set_difference
+    set_difference_datapar
     set_intersection
     set_intersection_datapar
     set_operations_chunks
