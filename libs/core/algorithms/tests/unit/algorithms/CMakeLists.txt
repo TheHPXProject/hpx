@@ -128,6 +128,7 @@ set(tests
     reverse_copy
     rotate
     rotate_copy
+    rotate_parts
     search
     search_n
     set_difference
