@@ -196,7 +196,7 @@ namespace hpx::parallel {
                 bool is_mixed = false;
                 util::const_loop_n<ExPolicy>(++part_begin, --part_count, tok,
                     [&fst_bool, &is_mixed, &pred_projected, &tok](
-                        Iter const& a) mutable {
+                        Iter const& a) mutable HPX_LAMBDA_FORCEINLINE {
                         if (fst_bool != HPX_INVOKE(pred_projected, *a))
                         {
                             if (fst_bool)

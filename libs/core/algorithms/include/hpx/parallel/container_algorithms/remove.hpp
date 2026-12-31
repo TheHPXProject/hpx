@@ -129,9 +129,9 @@ namespace hpx { namespace ranges {
     /// from the range [first, last) and returns a subrange [ret, last),
     /// where ret is a past-the-end iterator for the new end of the range.
     ///
-    /// \note   Complexity: Performs not more than \a last - \a first
-    ///         assignments, exactly \a last - \a first applications of
-    ///         the predicate \a pred and the projection \a proj.
+    /// \note   Complexity: Performs O(\a last - \a first) assignments and
+    ///         swaps, exactly \a last - \a first applications of the
+    ///         predicate \a pred and the projection \a proj.
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
     ///                     It describes the manner in which the execution
@@ -201,10 +201,10 @@ namespace hpx { namespace ranges {
     /// \a rng and and returns a subrange [ret, util::end(rng)), where ret
     /// is a past-the-end iterator for the new end of the range.
     ///
-    /// \note   Complexity: Performs not more than \a util::end(rng)
-    ///         - \a util::begin(rng) assignments, exactly
-    ///         \a util::end(rng) - \a util::begin(rng) applications of
-    ///         the operator==() and the projection \a proj.
+    /// \note   Complexity: Performs O(\a util::end(rng) - \a
+    ///         util::begin(rng)) assignments and swaps, exactly \a
+    ///         util::end(rng) - \a util::begin(rng) applications of the
+    ///         operator==() and the projection \a proj.
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
     ///                     It describes the manner in which the execution
@@ -358,9 +358,9 @@ namespace hpx { namespace ranges {
     /// [first, last) and and returns a subrange [ret, last), where ret
     /// is a past-the-end iterator for the new end of the range.
     ///
-    /// \note   Complexity: Performs not more than \a last - \a first
-    ///         assignments, exactly \a last - \a first applications of
-    ///         the operator==() and the projection \a proj.
+    /// \note   Complexity: Performs O(\a last - \a first) assignments and
+    ///         swaps, exactly \a last - \a first applications of the
+    ///         operator==() and the projection \a proj.
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
     ///                     It describes the manner in which the execution
@@ -418,10 +418,10 @@ namespace hpx { namespace ranges {
     /// \a rng and and returns a subrange [ret, util::end(rng)), where ret
     /// is a past-the-end iterator for the new end of the range.
     ///
-    /// \note   Complexity: Performs not more than \a util::end(rng)
-    ///         - \a util::begin(rng) assignments, exactly
-    ///         \a util::end(rng) - \a util::begin(rng) applications of
-    ///         the operator==() and the projection \a proj.
+    /// \note   Complexity: Performs O(\a util::end(rng) - \a
+    ///         util::begin(rng)) assignments and swaps, exactly \a
+    ///         util::end(rng) - \a util::begin(rng) applications of the
+    ///         operator==() and the projection \a proj.
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
     ///                     It describes the manner in which the execution

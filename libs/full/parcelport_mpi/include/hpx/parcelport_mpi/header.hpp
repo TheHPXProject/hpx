@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <utility>
 #endif
 
@@ -31,6 +32,14 @@ namespace hpx::parcelset::policies::mpi {
             int signature;
             // tag
             int tag;
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+            // id of the first parcel of the message and number of parcels;
+            // kept at byte offset 8, so that a tool recording the header
+            // message in the transport can link it to its parcels
+            std::uint64_t parcel_id_msb;
+            std::uint64_t parcel_id_lsb;
+            std::uint64_t num_parcels;
+#endif
             // non-zero-copy chunk size
             size_t numbytes_tchunk;
             // transmission chunk size
@@ -48,6 +57,22 @@ namespace hpx::parcelset::policies::mpi {
             // whether piggyback transmission chunk
             bool piggy_back_flag_tchunk;
         };
+
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+        static_assert(offsetof(header_format_t, parcel_id_msb) == 8,
+            "tools read the parcel id at byte offset 8 of the header");
+#endif
+
+        // The largest header message that is sent, and the size of the buffers
+        // it is received in. Sender and receiver have to use the same value.
+        // A header message always holds the fixed part, even if the threshold
+        // is smaller.
+        static constexpr size_t get_max_header_size(
+            size_t zero_copy_serialization_threshold) noexcept
+        {
+            return (std::max) (zero_copy_serialization_threshold,
+                sizeof(header_format_t));
+        }
 
         template <typename buffer_type, typename ChunkType>
         static size_t get_header_size(
@@ -98,6 +123,11 @@ namespace hpx::parcelset::policies::mpi {
             int const num_non_zero_copy_chunks = buffer.num_chunks_.second;
 
             p_format_->signature = MAGIC_SIGNATURE;
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+            p_format_->parcel_id_msb = buffer.parcel_id_msb_;
+            p_format_->parcel_id_lsb = buffer.parcel_id_lsb_;
+            p_format_->num_parcels = buffer.num_parcels_;
+#endif
             p_format_->numbytes_nonzero_copy = size;
             p_format_->numbytes = numbytes;
             p_format_->numchunks_zero_copy = num_zero_copy_chunks;
@@ -194,6 +224,23 @@ namespace hpx::parcelset::policies::mpi {
         {
             return reinterpret_cast<header_format_t*>(data_)->tag;
         }
+
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+        [[nodiscard]] std::uint64_t parcel_id_msb() const noexcept
+        {
+            return reinterpret_cast<header_format_t*>(data_)->parcel_id_msb;
+        }
+
+        [[nodiscard]] std::uint64_t parcel_id_lsb() const noexcept
+        {
+            return reinterpret_cast<header_format_t*>(data_)->parcel_id_lsb;
+        }
+
+        [[nodiscard]] std::uint64_t num_parcels() const noexcept
+        {
+            return reinterpret_cast<header_format_t*>(data_)->num_parcels;
+        }
+#endif
 
         [[nodiscard]] size_t numbytes_nonzero_copy() const noexcept
         {

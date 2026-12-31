@@ -24,6 +24,7 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/modules/util.hpp>
 
@@ -1233,7 +1234,25 @@ namespace hpx::agas {
     {
         try
         {
-            auto rep = primary_ns_.resolve_gid(id);
+            // Don't wait if the object is being migrated. The caller may be an
+            // action that sends a parcel to it, and that keeps its own object
+            // from being migrated while it runs: two such objects sending to
+            // each other would wait forever. The parcel is routed instead,
+            // which waits on a thread of its own.
+            auto resolved = primary_ns_.try_resolve_gid(id);
+            if (!resolved)
+            {
+                if (hpx::is_networking_enabled())
+                {
+                    if (&ec != &throws)
+                        ec = make_success_code();
+                    return false;
+                }
+
+                // no parcel can be routed without networking, so wait
+                resolved = primary_ns_.resolve_gid(id);
+            }
+            primary_namespace::resolved_type const& rep = *resolved;
 
             using hpx::get;
 

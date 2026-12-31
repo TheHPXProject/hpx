@@ -278,6 +278,8 @@ namespace hpx::parallel {
         struct adjacent_difference
           : public algorithm<adjacent_difference<Iter>, Iter>
         {
+            static constexpr written_elements writes = written_elements::result;
+
             constexpr adjacent_difference() noexcept
               : algorithm<adjacent_difference, Iter>("adjacent_difference")
             {
@@ -351,18 +353,18 @@ namespace hpx::parallel {
                 // adjacent elements; its bytes are those of one element read
                 // and one written: the other element it reads is the one the
                 // previous iteration read, so only first is passed. Both the
-                // element-wise loop and the datapar kernel a part may take run
+                // element-wise loop and an overload a part may take run
                 // in the time of these bytes (measured on one core: 0.95 to
                 // 1.1 and 1.1 to 1.16 times), so the iteration is memory bound
-                auto const size = task_size_of_iteration_writing<ExPolicy,
-                    FwdIter2, task_size_argument_t<FwdIter1>,
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<FwdIter1>,
                     task_size_argument_t<FwdIter1>>(
                     parts_iteration_cost_v<sequential_adjacent_difference_t<
                                                policy_kind_t<ExPolicy>>,
                         FwdIter1, FwdIter2, Op>,
-                    op, first);
-                // (a part takes the datapar kernel where the sequential
-                // algorithm does, see datapar/adjacent_difference.hpp)
+                    op, first, detail::writes(dest));
+                // (a part runs through the dispatch point of the sequential
+                // algorithm, so it takes an overload of it where that does)
                 auto f1 = adjacent_difference_iteration<std::decay_t<ExPolicy>,
                     zip_iterator, std::decay_t<Op>>{HPX_FORWARD(Op, op)};
 

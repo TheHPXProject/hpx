@@ -47,7 +47,7 @@ namespace hpx {
     /// \returns  The \a shift_left algorithm returns \a FwdIter.
     ///           The \a shift_left algorithm returns an iterator to the
     ///           end of the resulting range. Specifically:
-    ///           If \a n is 0 or \a n >= (last - first), does nothing and
+    ///           If \a n <= 0 or \a n >= (last - first), does nothing and
     ///           returns \a last and \a first respectively.
     ///           Otherwise returns \a first + ((last - first) - n).
     ///
@@ -101,7 +101,7 @@ namespace hpx {
     ///           returns \a FwdIter otherwise.
     ///           The \a shift_left algorithm returns an iterator to the
     ///           end of the resulting range. Specifically:
-    ///           If \a n is 0, does nothing and returns \a last.
+    ///           If \a n <= 0, does nothing and returns \a last.
     ///           If \a n >= (last - first), does nothing and returns \a first.
     ///           Otherwise returns \a first + ((last - first) - n).
     ///
@@ -122,6 +122,7 @@ namespace hpx {
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/shift.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/reverse.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -132,6 +133,7 @@ namespace hpx {
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <exception>
 #include <iterator>
 #include <type_traits>
 #include <utility>
@@ -159,13 +161,16 @@ namespace hpx::parallel {
             auto fin = first;
             auto const dist = static_cast<std::size_t>(
                 detail::advance_and_get_distance(fin, last));
-            bool const noop = static_cast<std::size_t>(n) >= dist;
-            // C++20 [alg.shift]: n==0 -> do nothing, return last;
-            //                    n>=dist -> do nothing, return first.
+            bool const non_positive = std::cmp_less_equal(+n, 0);
+            bool const noop = non_positive || std::cmp_greater_equal(+n, dist);
+            // C++20 [alg.shift]: n <= 0 -> do nothing, return last;
+            //                    n >= dist -> do nothing, return first.
             // Both degenerate cases collapse to empty-range reverses below.
             FwdIter const rev1_begin = noop ? fin : std::next(first, n);
             FwdIter const rev2_end = noop ? first : fin;
-            FwdIter const ret = noop ? first : std::next(first, dist - n);
+            FwdIter const ret = non_positive ? fin :
+                noop                         ? first :
+                                               std::next(first, dist - n);
 
             if constexpr (!has_scheduler_executor)
             {
@@ -235,6 +240,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename FwdIter2>
         struct shift_left : public algorithm<shift_left<FwdIter2>, FwdIter2>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr shift_left() noexcept
               : algorithm<shift_left, FwdIter2>("shift_left")
             {
@@ -247,13 +255,13 @@ namespace hpx::parallel {
             {
                 auto dist =
                     static_cast<std::size_t>(detail::distance(first, last));
-                // C++20 [alg.shift]: if n is 0, do nothing and return last.
-                if (n == 0)
+                // C++20 [alg.shift]: if n <= 0, do nothing and return last.
+                if (std::cmp_less_equal(+n, 0))
                 {
                     return std::next(first, dist);
                 }
                 // C++20 [alg.shift]: if n >= dist, do nothing and return first.
-                if (static_cast<std::size_t>(n) >= dist)
+                if (std::cmp_greater_equal(+n, dist))
                 {
                     return first;
                 }
@@ -265,7 +273,44 @@ namespace hpx::parallel {
             static decltype(auto) parallel(
                 ExPolicy&& policy, FwdIter2 first, Sent last, Size n)
             {
-                if constexpr (std::bidirectional_iterator<FwdIter2>)
+                // (policies that give a future or a sender keep the reversals)
+                if constexpr (rotates_by_moves<FwdIter2> &&
+                    !hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>> &&
+                    !hpx::execution_policy_has_scheduler_executor_v<ExPolicy>)
+                {
+                    using result_type =
+                        util::detail::algorithm_result<ExPolicy, FwdIter2>;
+                    try
+                    {
+                        FwdIter2 fin = first;
+                        auto const dist = static_cast<std::size_t>(
+                            detail::advance_and_get_distance(fin, last));
+                        if (std::cmp_less_equal(+n, 0) ||
+                            std::cmp_greater_equal(+n, dist))
+                        {
+                            // nothing moves
+                            return result_type::get(sequential(
+                                hpx::execution::seq, first, last, n));
+                        }
+                        if (!parallel_shift<true, std::decay_t<ExPolicy>>(
+                                policy, first, dist,
+                                static_cast<std::size_t>(n)))
+                        {
+                            run_on_one_core(policy, [=] {
+                                detail::sequential_shift_left(
+                                    first, last, n, dist);
+                            });
+                        }
+                        return result_type::get(fin - n);
+                    }
+                    catch (...)
+                    {
+                        return result_type::get(
+                            detail::handle_exception<ExPolicy, FwdIter2>::call(
+                                std::current_exception()));
+                    }
+                }
+                else if constexpr (std::bidirectional_iterator<FwdIter2>)
                 {
                     return util::detail::algorithm_result<ExPolicy,
                         FwdIter2>::get(shift_left_helper(HPX_FORWARD(ExPolicy,

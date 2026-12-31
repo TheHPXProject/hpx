@@ -108,6 +108,27 @@ namespace hpx::local::detail {
         hpx::program_options::variables_map const& vm, std::size_t num_threads,
         std::size_t num_default_cores);
 
+    /// Parses the value of a numeric command line option or configuration
+    /// setting. Throws \a hpx::detail::command_line_error if \p value is not a
+    /// non-negative integer.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::size_t parse_unsigned_option(
+        std::string const& name, std::string const& value);
+
+    /// Returns the complete value of the configuration entry \p key, or
+    /// \p default_value if there is none. Unlike
+    /// \a manage_config::get_value<std::string> it does not stop at the first
+    /// whitespace.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string get_complete_entry(
+        util::manage_config const& cfgmap, std::string const& key,
+        std::string const& default_value);
+
+    /// Returns the value of the configuration entry \p key parsed with
+    /// \a parse_unsigned_option, or \p default_value if there is no (or an
+    /// empty) entry.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::size_t get_unsigned_entry(
+        util::manage_config const& cfgmap, std::string const& key,
+        std::size_t default_value);
+
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::size_t
     get_number_of_default_threads(bool use_process_mask);
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::size_t get_number_of_default_cores(

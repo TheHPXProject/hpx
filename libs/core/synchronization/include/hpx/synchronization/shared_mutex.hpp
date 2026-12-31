@@ -16,6 +16,7 @@
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/lock_registration.hpp>
 #include <hpx/modules/memory.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/synchronization/detail/condition_variable.hpp>
 #include <hpx/synchronization/spinlock.hpp>
@@ -80,7 +81,7 @@ namespace hpx::detail {
         {
             ++s.data.tag;
             return state.compare_exchange_strong(
-                s1, s, std::memory_order_release, std::memory_order_relaxed);
+                s1, s, std::memory_order_acq_rel, std::memory_order_relaxed);
         }
 
         bool set_state(shared_state& s1, shared_state& s,
@@ -88,8 +89,10 @@ namespace hpx::detail {
         {
             ++s.data.tag;
 
-            lk = std::unique_lock<mutex_type>(state_change);
-            if (state.compare_exchange_strong(s1, s, std::memory_order_release,
+            // (unlocking uses this too, it must not throw an interruption)
+            lk = std::unique_lock<mutex_type>(state_change, std::defer_lock);
+            hpx::detail::lock_uninterrupted(lk);
+            if (state.compare_exchange_strong(s1, s, std::memory_order_acq_rel,
                     std::memory_order_relaxed))
                 return true;
 

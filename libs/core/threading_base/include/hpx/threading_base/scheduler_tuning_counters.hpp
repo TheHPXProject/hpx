@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <numeric>
 #include <vector>
 #endif
 
@@ -232,7 +233,7 @@ namespace hpx::threads::policies {
     /// readings (the later minus the earlier one, as a std::uint32_t), which
     /// is right as long as fewer than 2^32 events of a kind happen between
     /// them. A tuner that wants the totals since the start adds up these
-    /// differences itself (see recording_tuner).
+    /// differences itself (see record_tuner).
     HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT scheduler_tuning_counters
     {
     public:
@@ -325,6 +326,63 @@ namespace hpx::threads::policies {
                 0;
         }
 
+        /// The sum of the given step counter over all workers and steps; it
+        /// wraps around as the counters do.
+        [[nodiscard]] std::uint32_t get_step_total(
+            scheduler_step_counter const c) const noexcept
+        {
+            auto const i = static_cast<std::size_t>(c);
+            HPX_ASSERT(i < step_counters);
+            return std::accumulate(values_.begin(), values_.end(),
+                std::uint32_t(0), [i](std::uint32_t const sum, auto const& w) {
+                    auto const& by_step = w.data_.by_step[i];
+                    return std::accumulate(by_step.begin(), by_step.end(), sum,
+                        [](std::uint32_t const total,
+                            std::atomic<std::uint32_t> const& value) {
+                            return static_cast<std::uint32_t>(
+                                total + value.load(std::memory_order_relaxed));
+                        });
+                });
+        }
+
+        /// Let a tuner see the polling role: how many workers hold it
+        /// (holders) and how often they polled the network (polls(context),
+        /// modulo 2^32, if given). The scheduler owns both, and they have to
+        /// outlive the counters. Called by a scheduler with a polling role
+        /// before its tuner is attached.
+        void watch_polling_role(std::atomic<std::uint32_t> const& holders,
+            std::uint32_t (*polls)(void const*) noexcept = nullptr,
+            void const* context = nullptr) noexcept
+        {
+            polling_role_ = &holders;
+            polling_role_polls_ = polls;
+            polling_role_context_ = context;
+        }
+
+        /// Whether the scheduler lets a tuner see its polling role.
+        [[nodiscard]] bool has_polling_role() const noexcept
+        {
+            return polling_role_ != nullptr;
+        }
+
+        /// The workers that hold the polling role now, 0 without a role.
+        [[nodiscard]] std::uint32_t polling_role_holders() const noexcept
+        {
+            return polling_role_ == nullptr ?
+                0 :
+                polling_role_->load(std::memory_order_relaxed);
+        }
+
+        /// How often the holders of the polling role polled the network,
+        /// modulo 2^32 (the difference of two readings is the polls between
+        /// them), 0 if the scheduler doesn't count them.
+        [[nodiscard]] std::uint32_t polling_role_polls() const noexcept
+        {
+            return polling_role_polls_ == nullptr ?
+                0 :
+                polling_role_polls_(polling_role_context_);
+        }
+
         /// The value of the given counter of the given worker, or of the
         /// shared counters (external); it wraps around (see above).
         [[nodiscard]] std::uint32_t get(
@@ -352,6 +410,12 @@ namespace hpx::threads::policies {
         };
         std::vector<util::aligned_line_data<worker_counters>> values_;
         util::aligned_line_data<counter_values> external_;
+
+        // the holders of the scheduler's polling role, if it has one, and
+        // their polls
+        std::atomic<std::uint32_t> const* polling_role_ = nullptr;
+        std::uint32_t (*polling_role_polls_)(void const*) noexcept = nullptr;
+        void const* polling_role_context_ = nullptr;
     };
 }    // namespace hpx::threads::policies
 

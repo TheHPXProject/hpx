@@ -430,9 +430,11 @@ namespace hpx::parcelset::device_conduits {
     {
         // The conduit is destroyed only after drain() has seen all sends
         // finish, and a send finishes only after its endpoint's future has
-        // become ready (the task creating the endpoint has run): no task
-        // calls UCX or accesses the conduit any more (asserted below). The
-        // peers may have shut down already: close the endpoints without
+        // become ready. The future of an endpoint without sends may not be
+        // ready: its locality hasn't told the address of its worker (see
+        // is_in_use).
+        //
+        // The peers may have shut down already: close the endpoints without
         // flushing them (UCX allows this only for endpoints created with
         // UCP_ERR_HANDLING_MODE_PEER). Without peer error handling, flush
         // them: this waits for the peers to acknowledge the close, for at
@@ -441,7 +443,6 @@ namespace hpx::parcelset::device_conduits {
         for (auto& [locality_id, entry] : endpoints_)
         {
             auto const& ep = entry.ep;
-            HPX_ASSERT(ep.is_ready());
             if (ep.is_ready() && !ep.has_exception())
             {
                 connection const& c = ep.get();
@@ -485,6 +486,22 @@ namespace hpx::parcelset::device_conduits {
 
     ///////////////////////////////////////////////////////////////////////////
     namespace {
+
+        // Whether 'conduit' (which may have been destroyed) is still used.
+        //
+        // The answer of a locality asked for the address of its worker may
+        // come at any time, or never (its process may be frozen). No HPX
+        // thread may wait for it: a runtime that stops (hpx::disconnect)
+        // waits for its threads first. What needs the answer is attached to
+        // the futures instead, runs on the thread that makes them ready
+        // (launch::sync: once the thread manager has stopped no thread can be
+        // created anymore), and has to ask this before it uses the conduit.
+        // The parcelports, which bring the answer, have stopped before the
+        // conduit isn't used anymore.
+        bool is_in_use(ucx_conduit const* conduit) noexcept
+        {
+            return get_device_conduit() == conduit;
+        }
 
         // the flush checking that the conduit reaches a locality
         struct host_check_state
@@ -559,9 +576,7 @@ namespace hpx::parcelset::device_conduits {
         // locality runs): host chunks go through the parcelport meanwhile
         try
         {
-            hpx::post([this, locality_id, check] {
-                check_host_reach(locality_id, check);
-            });
+            check_host_reach(locality_id, check);
         }
         catch (...)
         {
@@ -572,24 +587,34 @@ namespace hpx::parcelset::device_conduits {
     void ucx_conduit::check_host_reach(
         std::uint32_t const locality_id, std::uint64_t const check)
     {
-        ucp_ep* ep = nullptr;
-        std::uint64_t generation = 0;
-        try
-        {
-            endpoint_entry const entry = endpoint(locality_id);
-            generation = entry.generation;
-            ep = entry.ep.get().ep;
-        }
-        catch (...)
-        {
-            LPT_(warning).format(
-                "ucx_conduit: host chunks to locality {} go through the "
-                "parcelport: the conduit doesn't reach it ({})",
-                locality_id, hpx::get_error_what(std::current_exception()));
-            host_check_done(locality_id, check, false);
-            return;
-        }
+        auto [ep, generation] = endpoint(locality_id);
 
+        // (the future of the continuation isn't needed)
+        hpx::future<void> const checking = ep.then(hpx::launch::sync,
+            [this, locality_id, check, generation = generation](
+                hpx::shared_future<connection>&& f) {
+                if (!is_in_use(this))
+                {
+                    return;
+                }
+                if (f.has_exception())
+                {
+                    LPT_(warning).format(
+                        "ucx_conduit: host chunks to locality {} go through "
+                        "the parcelport: the conduit doesn't reach it ({})",
+                        locality_id,
+                        hpx::get_error_what(f.get_exception_ptr()));
+                    host_check_done(locality_id, check, false);
+                    return;
+                }
+                flush_endpoint(locality_id, generation, f.get().ep, check);
+            });
+        HPX_UNUSED(checking);
+    }
+
+    void ucx_conduit::flush_endpoint(std::uint32_t const locality_id,
+        std::uint64_t const generation, ucp_ep* ep, std::uint64_t const check)
+    {
         // a flush finishes once the endpoint is connected (or fails if the
         // peer can't be reached)
         auto* state = new host_check_state{this, locality_id, check};
@@ -665,84 +690,121 @@ namespace hpx::parcelset::device_conduits {
     ucx_conduit::endpoint_entry ucx_conduit::endpoint(
         std::uint32_t const locality_id)
     {
-        std::lock_guard<hpx::spinlock> l(endpoints_mtx_);
-        if (auto const it = endpoints_.find(locality_id);
-            it != endpoints_.end())
+        hpx::promise<connection> connected;
+        endpoint_entry entry;
         {
-            return it->second;
+            std::lock_guard<hpx::spinlock> l(endpoints_mtx_);
+            if (auto const it = endpoints_.find(locality_id);
+                it != endpoints_.end())
+            {
+                return it->second;
+            }
+            entry = {connected.get_future().share(), ++generation_};
+            endpoints_.emplace(locality_id, entry);
         }
 
         // the first message to this locality: fetch the address of its
-        // worker (on an HPX thread, not in the serialization of a parcel)
-        std::uint64_t const generation = ++generation_;
-        hpx::shared_future<connection> ep =
-            hpx::async([this, locality_id, generation]() -> connection {
-                detail::ucx_worker_info const info =
-                    hpx::async(ucx_conduit_worker_address_action(),
-                        naming::get_id_from_locality_id(locality_id))
-                        .get();
-
-                ucp_ep_params_t params;
-                std::memset(&params, 0, sizeof(params));
-                // peer error handling: a failed or departed peer fails the
-                // transfers to it instead of hanging them, and the endpoint
-                // can be closed without flushing it (at shutdown). UCX then
-                // doesn't use its pipelined staging protocol for device
-                // memory, which makes transfers without GPUDirect RDMA
-                // several times slower (hpx.parcel.conduit.ucx.error_handling),
-                // and no shared memory to a locality on the same node: those
-                // endpoints have none (the localities agree on it, both see
-                // the same node), unless
-                // hpx.parcel.conduit.ucx.same_node_error_handling is 'peer'
-                bool const same_node =
-                    info.node != 0 && info.node == this_node_identity();
-                connection c;
-                c.peer_errors =
-                    peer_errors_ && (!same_node || same_node_peer_errors_);
-                params.field_mask = UCP_EP_PARAM_FIELD_REMOTE_ADDRESS |
-                    UCP_EP_PARAM_FIELD_ERR_HANDLING_MODE;
-                if (c.peer_errors)
-                {
-                    params.field_mask |= UCP_EP_PARAM_FIELD_ERR_HANDLER;
-                    params.err_mode = UCP_ERR_HANDLING_MODE_PEER;
-                    params.err_handler.cb = &endpoint_error;
-                    params.err_handler.arg = reinterpret_cast<void*>(
-                        static_cast<std::uintptr_t>(locality_id));
-                }
-                else
-                {
-                    params.err_mode = UCP_ERR_HANDLING_MODE_NONE;
-                }
-                params.address =
-                    reinterpret_cast<ucp_address_t const*>(info.address.data());
-
-                check_status(ucp_ep_create(worker_, &params, &c.ep),
-                    "ucp_ep_create", conduit_endpoint);
-
-                // the locality may have been removed while connecting: its
-                // endpoint isn't used, close it right away
-                bool removed = true;
-                {
-                    std::lock_guard<hpx::spinlock> ll(endpoints_mtx_);
-                    if (auto const it = endpoints_.find(locality_id);
-                        it != endpoints_.end() &&
-                        it->second.generation == generation)
+        // worker (on an HPX thread, not in the serialization of a parcel),
+        // and create the endpoint once it is here (see is_in_use)
+        try
+        {
+            hpx::future<detail::ucx_worker_info> info(hpx::async(
+                [locality_id]() -> hpx::future<detail::ucx_worker_info> {
+                    return hpx::async(ucx_conduit_worker_address_action(),
+                        naming::get_id_from_locality_id(locality_id));
+                }));
+            hpx::future<void> const connecting = info.then(hpx::launch::sync,
+                [this, locality_id, generation = entry.generation,
+                    connected = HPX_MOVE(connected)](
+                    hpx::future<detail::ucx_worker_info>&& f) mutable {
+                    try
                     {
-                        removed = false;
+                        if (!is_in_use(this))
+                        {
+                            HPX_THROW_EXCEPTION(hpx::error::network_error,
+                                conduit_endpoint,
+                                "the conduit was stopped while connecting to "
+                                "locality {}",
+                                locality_id);
+                        }
+                        connected.set_value(
+                            connect(locality_id, generation, f.get()));
                     }
-                }
-                if (!removed)
-                {
-                    return c;
-                }
-                close_endpoint(c.ep, locality_id, false);
-                HPX_THROW_EXCEPTION(hpx::error::network_error, conduit_endpoint,
-                    "locality {} was removed while connecting to it",
-                    locality_id);
-            });
-        endpoint_entry entry{HPX_MOVE(ep), generation};
-        endpoints_.emplace(locality_id, entry);
+                    catch (...)
+                    {
+                        connected.set_exception(std::current_exception());
+                    }
+                });
+            HPX_UNUSED(connecting);
+        }
+        catch (...)
+        {
+            // the promise is gone, which has failed the endpoint
+            LPT_(warning).format(
+                "ucx_conduit: can't ask locality {} for its address: {}",
+                locality_id, hpx::get_error_what(std::current_exception()));
+        }
         return entry;
+    }
+
+    ucx_conduit::connection ucx_conduit::connect(
+        std::uint32_t const locality_id, std::uint64_t const generation,
+        detail::ucx_worker_info const& info)
+    {
+        ucp_ep_params_t params;
+        std::memset(&params, 0, sizeof(params));
+        // peer error handling: a failed or departed peer fails the
+        // transfers to it instead of hanging them, and the endpoint
+        // can be closed without flushing it (at shutdown). UCX then
+        // doesn't use its pipelined staging protocol for device
+        // memory, which makes transfers without GPUDirect RDMA
+        // several times slower (hpx.parcel.conduit.ucx.error_handling),
+        // and no shared memory to a locality on the same node: those
+        // endpoints have none (the localities agree on it, both see
+        // the same node), unless
+        // hpx.parcel.conduit.ucx.same_node_error_handling is 'peer'
+        bool const same_node =
+            info.node != 0 && info.node == this_node_identity();
+        connection c;
+        c.peer_errors = peer_errors_ && (!same_node || same_node_peer_errors_);
+        params.field_mask = UCP_EP_PARAM_FIELD_REMOTE_ADDRESS |
+            UCP_EP_PARAM_FIELD_ERR_HANDLING_MODE;
+        if (c.peer_errors)
+        {
+            params.field_mask |= UCP_EP_PARAM_FIELD_ERR_HANDLER;
+            params.err_mode = UCP_ERR_HANDLING_MODE_PEER;
+            params.err_handler.cb = &endpoint_error;
+            params.err_handler.arg = reinterpret_cast<void*>(
+                static_cast<std::uintptr_t>(locality_id));
+        }
+        else
+        {
+            params.err_mode = UCP_ERR_HANDLING_MODE_NONE;
+        }
+        params.address =
+            reinterpret_cast<ucp_address_t const*>(info.address.data());
+
+        check_status(ucp_ep_create(worker_, &params, &c.ep), "ucp_ep_create",
+            conduit_endpoint);
+
+        // the locality may have been removed while connecting: its
+        // endpoint isn't used, close it right away
+        bool removed = true;
+        {
+            std::lock_guard<hpx::spinlock> ll(endpoints_mtx_);
+            if (auto const it = endpoints_.find(locality_id);
+                it != endpoints_.end() && it->second.generation == generation)
+            {
+                removed = false;
+            }
+        }
+        if (!removed)
+        {
+            return c;
+        }
+        close_endpoint(c.ep, locality_id, false);
+        HPX_THROW_EXCEPTION(hpx::error::network_error, conduit_endpoint,
+            "locality {} was removed while connecting to it", locality_id);
     }
 
     void ucx_conduit::close_endpoint(
@@ -802,15 +864,15 @@ namespace hpx::parcelset::device_conduits {
             return;
         }
 
-        // still being created: the task creating it closes it if it sees
-        // the locality removed (its future then holds an exception),
-        // otherwise it is closed here once created
+        // still being created: connect() closes it if it sees the locality
+        // removed (its future then holds an exception), otherwise it is
+        // closed here once created
         try
         {
-            hpx::future<void> const closing =
-                ep.then([this, locality_id, generation, forced](
-                            hpx::shared_future<connection>&& f) noexcept {
-                    if (!f.has_exception())
+            hpx::future<void> const closing = ep.then(hpx::launch::sync,
+                [this, locality_id, generation, forced](
+                    hpx::shared_future<connection>&& f) noexcept {
+                    if (is_in_use(this) && !f.has_exception())
                     {
                         release_endpoint(
                             f.get(), locality_id, generation, forced);
@@ -1077,8 +1139,9 @@ namespace hpx::parcelset::device_conduits {
             return;
         }
 
-        // send once connected (the future of the continuation isn't needed)
-        hpx::future<void> const sending = ep.then(
+        // send once connected (the future of the continuation isn't needed);
+        // the conduit isn't destroyed before the send has finished
+        hpx::future<void> const sending = ep.then(hpx::launch::sync,
             [this, locality_id, generation = generation, tag, p, size,
                 sent = HPX_MOVE(sent), keep_alive = HPX_MOVE(keep_alive)](
                 hpx::shared_future<connection>&& f) mutable {
@@ -1088,8 +1151,14 @@ namespace hpx::parcelset::device_conduits {
                     sent(f.get_exception_ptr());
                     return;
                 }
-                start_send(locality_id, generation, f.get(), tag, p, size,
-                    HPX_MOVE(sent), HPX_MOVE(keep_alive));
+                // not here: a completion may suspend the thread that has
+                // received the address (see defer)
+                defer([this, locality_id, generation, c = f.get(), tag, p, size,
+                          sent = HPX_MOVE(sent),
+                          keep_alive = HPX_MOVE(keep_alive)]() mutable {
+                    start_send(locality_id, generation, c, tag, p, size,
+                        HPX_MOVE(sent), HPX_MOVE(keep_alive));
+                });
             });
         HPX_UNUSED(sending);
     }

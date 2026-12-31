@@ -18,6 +18,7 @@ set(tests
     channel_spsc_shift
     condition_variable
     condition_variable_abort_stress
+    condition_variable_interrupted_relock
     condition_variable_late_wakeup
     counting_semaphore
     counting_semaphore_cpp20
@@ -56,6 +57,7 @@ set(channel_mpsc_shift_PARAMETERS THREADS_PER_LOCALITY 4)
 set(channel_spsc_fib_PARAMETERS THREADS_PER_LOCALITY 4)
 set(channel_spsc_shift_PARAMETERS THREADS_PER_LOCALITY 4)
 set(condition_variable_abort_stress_PARAMETERS THREADS_PER_LOCALITY 4)
+set(condition_variable_interrupted_relock_PARAMETERS THREADS_PER_LOCALITY 4)
 set(condition_variable_late_wakeup_PARAMETERS THREADS_PER_LOCALITY 4)
 
 set(counting_semaphore_PARAMETERS THREADS_PER_LOCALITY 4)
@@ -101,13 +103,23 @@ endforeach()
 # Fallback IGNORE uses HPX_ASSERT, which does not call the contract handler.
 if(HPX_WITH_CONTRACTS AND HPX_WITH_CXX26_CONTRACTS)
   set(contract_tests
-      barrier_arrive_contract_violation barrier_ctor_contract_violation
+      barrier_arrive_contract_violation
+      barrier_ctor_contract_violation
+      channel_mpmc_ctor_contract_violation
+      channel_mpsc_ctor_contract_violation
+      channel_mpsc_dont_support_close_ctor_contract_violation
+      channel_spsc_ctor_contract_violation
+      channel_spsc_dont_support_close_ctor_contract_violation
       latch_arrive_and_wait_contract_violation
-      latch_count_down_contract_violation latch_ctor_contract_violation
+      latch_count_down_contract_violation
+      latch_ctor_contract_violation
   )
 elseif(HPX_WITH_CONTRACTS AND NOT HPX_WITH_CONTRACTS_MODE STREQUAL "IGNORE")
-  set(contract_tests barrier_fallback_handler latch_fallback_handler)
+  set(contract_tests barrier_fallback_handler channel_fallback_handler
+                     latch_fallback_handler
+  )
   set(barrier_fallback_handler_PARAMETERS THREADS_PER_LOCALITY 4)
+  set(channel_fallback_handler_PARAMETERS THREADS_PER_LOCALITY 4)
   set(latch_fallback_handler_PARAMETERS THREADS_PER_LOCALITY 4)
 endif()
 

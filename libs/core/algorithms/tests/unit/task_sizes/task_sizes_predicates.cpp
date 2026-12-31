@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "task_size_checks.hpp"
@@ -153,14 +154,38 @@ void test_predicate_sizes()
         task_size::medium);
 
     // remove compares with equal_to, remove_if calls the predicate; with
-    // remove's iteration factor (14: where the next element goes depends on
-    // each comparison) its 100 chunks of 100 make a medium task as well
-    check_only_size(
-        [&] {
-            out = v;
-            hpx::remove(by_100, out.begin(), out.end(), 2).get();
-        },
-        task_size::medium);
+    // remove's iteration factor (4: where the next element goes depends on
+    // each comparison) a chunk of 200 std::int64_t is small (8 bytes take
+    // 0.25 ns, the chunk 200 ns), 100 of them make a medium task as well
+    {
+        auto const by_200 =
+            hpx::execution::par(hpx::execution::task)
+                .with(hpx::execution::experimental::static_chunk_size(200));
+        std::vector<std::int64_t> longs(20000, 1);
+#if defined(HPX_HAVE_DATAPAR)
+        // with the datapar kernel (a factor of 1), where there is one, the
+        // chunk takes 50 ns and is nano
+        namespace detail = hpx::parallel::detail;
+        constexpr auto cost = detail::parts_iteration_cost_v<
+            detail::sequential_remove_if_t<
+                detail::policy_kind_t<std::decay_t<decltype(by_200)>>>,
+            std::vector<std::int64_t>::iterator,
+            detail::compare_to<std::int64_t>, hpx::identity>;
+        constexpr task_size expected = cost.bytes_factor.value() <
+                hpx::experimental::iteration_factors::remove.bytes_factor
+                    .value() ?
+            task_size::small_ :
+            task_size::medium;
+#else
+        constexpr task_size expected = task_size::medium;
+#endif
+        check_only_size(
+            [&] {
+                hpx::remove(by_200, longs.begin(), longs.end(), std::int64_t(2))
+                    .get();
+            },
+            expected);
+    }
     check_only_size(
         [&] {
             out = v;

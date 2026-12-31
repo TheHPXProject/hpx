@@ -272,7 +272,8 @@ namespace hpx::threads::detail {
             {
                 background.start();
             }
-            background.step(next_thrd, context_storage);
+            background.step(
+                next_thrd, context_storage, policies::background_phase::idle);
             return false;
         }
 
@@ -366,6 +367,10 @@ namespace hpx::threads::detail {
             scheduler, num_thread, params, counters, idle_loop_count);
         background.start();
 
+        // a worker that leaves its scheduling loop doesn't poll anymore
+        auto const release_role = hpx::experimental::scope_exit(
+            [&]() noexcept { background.release_polling_role(); });
+
         hpx::execution_base::this_thread::detail::agent_storage*
             context_storage =
                 hpx::execution_base::this_thread::detail::get_agent_storage();
@@ -377,6 +382,7 @@ namespace hpx::threads::detail {
             (std::min) (scheduler.get_steal_staged_threshold(),
                 params.max_idle_loop_count_ / 2);
 
+        std::int64_t yields_without_work = 0;
         auto added = static_cast<std::size_t>(-1);
         thread_id_ref_type next_thrd;
         while (true)
@@ -578,9 +584,30 @@ namespace hpx::threads::detail {
                     {
                         if (HPX_LIKELY(next_thrd == nullptr))
                         {
-                            // schedule other work
+                            // A lone polling thread resets idle_loop_count
+                            // on each yield. Let the local priority queue
+                            // scheduler probe for staged work periodically.
+                            // Work-requesting schedulers still see an idle
+                            // count of zero here.
+                            bool steal = enable_stealing_staged;
+                            if (!steal && enable_stealing &&
+                                ++yields_without_work > steal_staged_threshold)
+                            {
+                                // Avoid scanning victims when a pending
+                                // thread in our own queue prevents stealing
+                                // staged work. has_work_for also sees pending
+                                // threads in the shared low priority queue.
+                                // They do not prevent stealing, but a polling
+                                // worker never gets to them and skips this
+                                // probe while they remain pending.
+                                yields_without_work = 0;
+                                steal =
+                                    !scheduler.has_work_for(num_thread, false);
+                            }
                             scheduler.wait_or_add_new(num_thread, running,
-                                idle_loop_count, enable_stealing_staged, added);
+                                idle_loop_count, steal, added);
+                            if (added != 0)
+                                yields_without_work = 0;
                         }
 
                         // schedule this thread again, make sure it ends up at
@@ -780,7 +807,8 @@ namespace hpx::threads::detail {
                     continue;
                 }
 
-                background.step(next_thrd, context_storage);
+                background.step(next_thrd, context_storage,
+                    policies::background_phase::idle);
 
                 // call back into invoking context
                 if (!params.inner_.empty())
@@ -802,7 +830,13 @@ namespace hpx::threads::detail {
             {
                 busy_loop_count = 0;
 
-                background.step(next_thrd, context_storage);
+                // a worker that ran max_busy_loop_count threads since its
+                // last busy step hands the polling role on (if it holds it);
+                // finding work alone doesn't
+                background.release_polling_role();
+
+                background.step(next_thrd, context_storage,
+                    policies::background_phase::busy);
             }
             // fast idle mode takes the next backoff step sooner (see
             // scheduler_base::idle_round_limit), but not while the worker is

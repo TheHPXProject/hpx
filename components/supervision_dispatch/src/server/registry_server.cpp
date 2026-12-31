@@ -8,6 +8,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/async_combinators.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
@@ -15,6 +16,7 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/supervision.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/type_support.hpp>
@@ -28,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <ostream>
@@ -99,6 +102,45 @@ namespace {
     // See
     // hpx::supervision::testing::evict_peers_waiting_for_mirrors_for_testing().
     std::atomic<std::size_t> evict_peers_waiting_for_mirrors{0};
+
+    // The number of registry entries on this locality that use the state it
+    // keeps for a peer, see registry::local_state_use. There is no entry for a
+    // peer that isn't used. The lock only spins: it is also taken while a
+    // registry's mtx_ is held, and in a destructor.
+    struct local_state_users
+    {
+        std::size_t count = 0;
+
+        // a user that has left would have removed the state
+        bool remove_after_last = false;
+    };
+
+    hpx::util::spinlock local_state_uses_mtx;
+    std::map<std::pair<std::size_t, std::uint32_t>, local_state_users>
+        local_state_uses;
+
+    std::pair<std::size_t, std::uint32_t> local_state_key(
+        hpx::id_type const& peer_locality)
+    {
+        return {hpx::get_runtime_instance_number(),
+            hpx::naming::get_locality_id_from_id(peer_locality)};
+    }
+
+    // Removes the state this locality keeps for a peer, unless it is terminal,
+    // see registry::cleanup_peer().
+    void remove_local_state(hpx::id_type const& peer_locality)
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        auto const state = hpx::supervision::query_state(peer_locality, ec);
+        if (ec || !hpx::supervision::is_terminal(state.last_event))
+        {
+            hpx::error_code ec1(hpx::throwmode::lightweight);
+            hpx::supervision::remove_target(peer_locality, ec1);
+        }
+    }
+
+    // See hpx::supervision::testing::set_join_hook_for_testing().
+    testing_hook join_hook;
 
     // How a join of a peer continues the state this locality keeps for the
     // peer, see seed_from_local_state().
@@ -242,6 +284,11 @@ namespace hpx::supervision::testing {
         evict_peer_wait_hook.set(HPX_MOVE(hook));
     }
 
+    void set_join_hook_for_testing(hpx::function<void()> hook)
+    {
+        join_hook.set(HPX_MOVE(hook));
+    }
+
     std::size_t evict_peers_waiting_for_mirrors_for_testing()
     {
         return evict_peers_waiting_for_mirrors.load();
@@ -259,6 +306,55 @@ namespace hpx::supervision {
 namespace hpx::supervision::server {
 
     registry::registry() = default;
+
+    registry::local_state_use::local_state_use(
+        hpx::id_type const& peer_locality)
+      : key_(local_state_key(peer_locality))
+    {
+        std::scoped_lock<hpx::util::spinlock> l(local_state_uses_mtx);
+        ++local_state_uses[key_].count;
+    }
+
+    registry::local_state_use::~local_state_use()
+    {
+        release();
+    }
+
+    bool registry::local_state_use::release() noexcept
+    {
+        if (!active_)
+        {
+            return false;
+        }
+        active_ = false;
+
+        std::scoped_lock<hpx::util::spinlock> l(local_state_uses_mtx);
+        auto const it = local_state_uses.find(key_);
+        HPX_ASSERT(it != local_state_uses.end());
+        if (--it->second.count != 0)
+        {
+            return false;
+        }
+
+        bool const remove = it->second.remove_after_last;
+        local_state_uses.erase(it);
+        return remove;
+    }
+
+    bool registry::local_state_use::defer_removal(
+        hpx::id_type const& peer_locality)
+    {
+        auto const key = local_state_key(peer_locality);
+
+        std::scoped_lock<hpx::util::spinlock> l(local_state_uses_mtx);
+        auto const it = local_state_uses.find(key);
+        if (it == local_state_uses.end())
+        {
+            return false;
+        }
+        it->second.remove_after_last = true;
+        return true;
+    }
 
     // Register for lifecycle-event notifications published for the peer's
     // locality. Every event of the peer, its terminal event (completed or
@@ -689,6 +785,8 @@ namespace hpx::supervision::server {
                     generation = entry.generation;
                 }
 
+                join_hook.run();
+
                 // Register for lifecycle-event notifications published for the
                 // peer's locality. The observer compares notifications against
                 // the join_epoch recorded in `peers_` above (see
@@ -724,18 +822,35 @@ namespace hpx::supervision::server {
                 }
             },
             [&](std::exception_ptr const& e) {
-                // Undo what the join did to this locality's state of the peer
-                // before releasing the reservation, so a concurrent join()
-                // for the same peer cannot have its freshly published state
-                // removed by this failed attempt. Undoing may fail as well
+                // Fence the peer again if the join started an epoch over its
+                // tombstone, before releasing the reservation, so a concurrent
+                // join() for the same peer cannot have its freshly published
+                // state fenced by this failed attempt. This may fail as well
                 // (recording the loss allocates): the reservation is
                 // released all the same, and the join's own error is the one
                 // passed on.
+                //
+                // The state is removed below if this join has created it. A
+                // record that was there before stays: it was not created by
+                // this attempt (a kept terminal record of an earlier peer, its
+                // observers and waiters), and a peer that refuses the join (it
+                // is leaving, see hpx::supervision::finalize()) must not erase
+                // it.
+                bool remove_state = seed.publish_started && !seed.had_record;
                 try
                 {
+                    // This join doesn't use the state anymore, others may. A
+                    // registry that left the peer meanwhile has kept the state
+                    // for this join, see cleanup_peer().
+                    {
+                        std::scoped_lock<hpx::spinlock> l(mtx_);
+                        if (peers_.at(peer_locality).state_use.release())
+                        {
+                            remove_state = true;
+                        }
+                    }
                     undo_failed_join(peer_locality, seed.epoch,
-                        seed.publish_started && seed.over_tombstone,
-                        seed.publish_started && !seed.had_record);
+                        seed.publish_started && seed.over_tombstone);
                 }
                 catch (...)
                 {
@@ -753,6 +868,27 @@ namespace hpx::supervision::server {
                     std::unique_lock l(mtx_);
                     peers_.erase(peer_locality);
                     cond_.notify_all(HPX_MOVE(l));
+                }
+
+                // Remove the state only now that the reservation is released:
+                // removing it waits for the activity observers, and one of
+                // them may join the same peer. Another join may use the state
+                // by now, its registry removes it then.
+                try
+                {
+                    if (remove_state &&
+                        !local_state_use::defer_removal(peer_locality))
+                    {
+                        remove_local_state(peer_locality);
+                    }
+                }
+                catch (...)
+                {
+                    LRT_(warning).format(
+                        "registry::join: removing the state of {} after its "
+                        "failed join failed: {}",
+                        peer_locality,
+                        hpx::get_error_what(std::current_exception()));
                 }
 
                 std::rethrow_exception(e);
@@ -826,7 +962,7 @@ namespace hpx::supervision::server {
     }
 
     void registry::undo_failed_join(hpx::id_type const& peer_locality,
-        std::uint64_t const epoch, bool const fence, bool const remove)
+        std::uint64_t const epoch, bool const fence)
     {
         if (fence)
         {
@@ -861,16 +997,6 @@ namespace hpx::supervision::server {
                     naming::get_locality_id_from_id(peer_locality), epoch);
             }
 #endif
-        }
-        else if (remove)
-        {
-            // Nothing was recorded for the peer before this join. A record
-            // that was there before stays: it was not created by this
-            // attempt (a kept terminal record of an earlier peer, its
-            // observers and waiters), and a peer that refuses the join (it is
-            // leaving, see hpx::supervision::finalize()) must not erase it.
-            hpx::error_code ec(hpx::throwmode::lightweight);
-            hpx::supervision::remove_target(peer_locality, ec);
         }
     }
 
@@ -1286,15 +1412,18 @@ namespace hpx::supervision::server {
         // tombstone stays, a later join() continues from it. Code that tells
         // a loss of an old epoch from a later one relies on it (the record of
         // lost localities, see parcelset::detail::locality_lost).
-        if (!preserve_terminal_state)
+        //
+        // The state stays as well while another registry on this locality has
+        // joined the peer, or is joining it: removing it would reset that
+        // registry's view of the peer, and drop the observers and waiters
+        // registered for the state. The last one that uses it removes it then,
+        // also if its join fails. The entry this is called for was removed
+        // before: if several registries leave at the same time, the last one
+        // sees that nobody else uses the state.
+        if (!preserve_terminal_state &&
+            !local_state_use::defer_removal(peer_locality))
         {
-            hpx::error_code ec(hpx::throwmode::lightweight);
-            auto const state = hpx::supervision::query_state(peer_locality, ec);
-            if (ec || !hpx::supervision::is_terminal(state.last_event))
-            {
-                hpx::error_code ec1(hpx::throwmode::lightweight);
-                hpx::supervision::remove_target(peer_locality, ec1);
-            }
+            remove_local_state(peer_locality);
         }
 
         // Then unregister the observers on the peer's locality, without

@@ -25,10 +25,13 @@ void test_restart_from_stopped()
         1h, "interval_timer_restart_from_stopped");
 
     HPX_TEST(timer.start(false));
+    HPX_TEST(!timer.is_terminated());
     HPX_TEST(timer.stop());
+    HPX_TEST(!timer.is_terminated());
     HPX_TEST(timer.restart(true));
     HPX_TEST_EQ(ticks->load(std::memory_order_relaxed), 1);
     HPX_TEST(timer.stop(true));
+    HPX_TEST(timer.is_terminated());
     HPX_TEST(!timer.start(false));
     HPX_TEST(!timer.restart(true));
 }

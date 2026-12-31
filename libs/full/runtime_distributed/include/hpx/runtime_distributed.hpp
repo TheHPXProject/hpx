@@ -21,6 +21,7 @@
 
 #include <hpx/runtime_distributed/applier.hpp>
 #include <hpx/runtime_distributed/detail/assigned_cores.hpp>
+#include <hpx/runtime_distributed/detail/startup_limit.hpp>
 #include <hpx/runtime_distributed/find_localities.hpp>
 #include <hpx/runtime_distributed/runtime_fwd.hpp>
 #include <hpx/runtime_distributed/server/runtime_support.hpp>
@@ -44,7 +45,12 @@ namespace hpx {
     /// The \a runtime class encapsulates the HPX runtime system in a simple to
     /// use way. It makes sure all required parts of the HPX runtime system are
     /// properly initialized.
-    HPX_CXX_EXPORT class HPX_EXPORT runtime_distributed : public runtime
+    // The limit for the start is in the first base class, so that it is there
+    // before everything the start may hang in, and also covers the
+    // destruction of the runtime after a start that has failed.
+    HPX_CXX_EXPORT class HPX_EXPORT runtime_distributed
+      : private detail::startup_limit_base
+      , public runtime
     {
     public:
         /// Construct a new HPX runtime instance

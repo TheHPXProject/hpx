@@ -649,13 +649,6 @@ namespace hpx::parallel {
                     }
                 };
 
-#if defined(HPX_HAVE_DATAPAR)
-                using loop_policy_type =
-                    decltype(hpx::execution::experimental::to_non_simd(
-                        std::declval<ExPolicy>()));
-#else
-                using loop_policy_type = std::decay_t<ExPolicy>;
-#endif
                 auto f3 = [dest, flags](zip_iterator part_begin,
                               std::size_t part_size, scan_result val) mutable {
                     HPX_UNUSED(flags);
@@ -663,8 +656,10 @@ namespace hpx::parallel {
                         std::advance(dest, val);
                     else
                         dest = val.out;
-                    util::const_loop_n<loop_policy_type>(part_begin, part_size,
-                        [&dest](zip_iterator it) mutable {
+                    util::const_loop_n<element_wise_policy_t<ExPolicy>>(
+                        part_begin, part_size,
+                        [&dest](
+                            zip_iterator it) mutable HPX_LAMBDA_FORCEINLINE {
                             if (get<1>(*it))
                                 *dest++ = get<0>(*it);
                         });

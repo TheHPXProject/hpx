@@ -29,6 +29,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -350,6 +351,17 @@ namespace hpx::agas::server {
 #pragma warning(pop)
 #endif
 
+    // whether the given object is currently being migrated
+    bool primary_namespace::is_migrating_locked(
+        [[maybe_unused]] std::unique_lock<mutex_type>& l,
+        naming::gid_type const& id) const
+    {
+        HPX_ASSERT_OWNS_LOCK(l);
+
+        auto const it = migrating_objects_.find(id);
+        return it != migrating_objects_.end() && hpx::get<0>(it->second);
+    }
+
     // wait if given object is currently being migrated
     void primary_namespace::wait_for_migration_locked(
         std::unique_lock<mutex_type>& l, naming::gid_type const& id,
@@ -581,6 +593,19 @@ namespace hpx::agas::server {
 
     primary_namespace::resolved_type primary_namespace::resolve_gid(
         naming::gid_type const& id)
+    {
+        return *resolve_gid_impl(id, true);
+    }
+
+    std::optional<primary_namespace::resolved_type>
+    primary_namespace::try_resolve_gid(naming::gid_type const& id)
+    {
+        return resolve_gid_impl(id, false);
+    }
+
+    std::optional<primary_namespace::resolved_type>
+    primary_namespace::resolve_gid_impl(
+        naming::gid_type const& id, bool const wait_for_migration)
     {    // {{{ resolve_gid implementation
         util::scoped_timer<std::atomic<std::int64_t>> update(
             counter_data_.resolve_gid_.time_,
@@ -600,9 +625,22 @@ namespace hpx::agas::server {
         {
             std::unique_lock<mutex_type> l(mutex_);
 
-            // wait for any migration to be completed
             if (naming::detail::is_migratable(id))
             {
+                // The migration is looked for and the id is resolved under
+                // the same lock, no migration can begin in between.
+                if (!wait_for_migration && is_migrating_locked(l, id))
+                {
+                    l.unlock();
+
+                    LAGAS_(info).format(
+                        "primary_namespace::try_resolve_gid, gid({1}), "
+                        "response(migration_in_progress)",
+                        id);
+                    return std::nullopt;
+                }
+
+                // wait for any migration to be completed
                 wait_for_migration_locked(l, id, hpx::throws);
             }
 

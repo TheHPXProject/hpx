@@ -30,7 +30,7 @@ namespace hpx::parcelset::policies::lci {
 
     std::atomic<::lci::tag_t> sender_connection_sendrecv::next_tag = 0;
 
-    void sender_connection_sendrecv::load(
+    bool sender_connection_sendrecv::load(
         sender_connection_sendrecv::handler_type&& handler,
         sender_connection_sendrecv::postprocess_handler_type&&
             parcel_postprocess)
@@ -51,6 +51,10 @@ namespace hpx::parcelset::policies::lci {
             int retry_count = 0;
             while ((header_buffer = ::lci::get_upacket()) == nullptr)
             {
+                if (pp_->flush_has_timed_out())
+                {
+                    return false;
+                }
                 if (config_t::bg_work_when_send)
                     pp_->do_background_work(0, parcelport_background_mode::all);
                 yield_k(retry_count, config_t::mbuffer_alloc_max_retry);
@@ -114,6 +118,7 @@ namespace hpx::parcelset::policies::lci {
             header_.piggy_back_tchunk() != nullptr,
             header_.piggy_back_data() != nullptr,
             header_.num_zero_copy_chunks());
+        return true;
     }
 
     sender_connection_sendrecv::return_t sender_connection_sendrecv::send_nb()
@@ -381,19 +386,11 @@ namespace hpx::parcelset::policies::lci {
 
         auto keep_alive = shared_from_this();
         delete sharedPtr_p;
-        if (postprocess_handler_)
+        if (returns_to_parcelport_)
         {
-            // Return this connection to the connection cache.
-            // After postprocess_handler is invoked, this connection can be
-            // obtained by another thread.
-            // so make sure to call this at the very end.
-            hpx::move_only_function<void(error_code const&,
-                parcelset::locality const&,
-                std::shared_ptr<sender_connection_base>)>
-                postprocess_handler;
-            std::swap(postprocess_handler, postprocess_handler_);
-            error_code ec2;
-            postprocess_handler(ec2, there_, std::move(keep_alive));
+            // Return this connection to the connection cache. Another thread
+            // can use it after that, so this has to come at the very end.
+            pp_->get_sender().finish_pending(HPX_MOVE(keep_alive));
         }
     }
 

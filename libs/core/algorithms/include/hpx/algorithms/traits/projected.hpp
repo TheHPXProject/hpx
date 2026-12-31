@@ -74,36 +74,6 @@ namespace hpx::parallel::traits {
                 typename Projected::iterator_type>
         {
         };
-
-#if defined(HPX_HAVE_DATAPAR)
-        // This is being instantiated if a vector pack execution policy is used
-        // with a zip_iterator. In this case the function object is invoked
-        // with a tuple<datapar<T>...> instead of just a tuple<T...>, the packs
-        // being those of the policy's backend
-        HPX_CXX_CORE_EXPORT template <typename Proj, typename ValueType,
-            typename Backend, typename Enable = void>
-        struct projected_result_of_vector_pack_
-          : hpx::util::invoke_result<Proj,
-                typename hpx::parallel::traits::vector_pack_load<
-                    typename hpx::parallel::traits::vector_pack_type<ValueType,
-                        0, void, Backend>::type,
-                    ValueType>::value_type&>
-        {
-        };
-
-        HPX_CXX_CORE_EXPORT template <typename Projected, typename Backend,
-            typename Enable = void>
-        struct projected_result_of_vector_pack;
-
-        template <typename Projected, typename Backend>
-        struct projected_result_of_vector_pack<Projected, Backend,
-            std::void_t<typename Projected::iterator_type>>
-          : projected_result_of_vector_pack_<typename Projected::projector_type,
-                hpx::traits::iter_value_t<typename Projected::iterator_type>,
-                Backend>
-        {
-        };
-#endif
     }    // namespace detail
 
     HPX_CXX_CORE_EXPORT template <typename F, typename Iter,
@@ -199,6 +169,16 @@ namespace hpx::parallel::traits {
         {
         };
 
+        // Whether F can be called with the results Projected stand for in an
+        // algorithm run with ExPolicy.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
+            typename... Projected>
+        struct is_projected_callable
+          : is_indirect_callable_impl<F,
+                typename projected_result_of_indirect<Projected>::type...>
+        {
+        };
+
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
             typename ProjectedPack, typename Enable = void>
         struct is_indirect_callable : std::false_type
@@ -208,31 +188,10 @@ namespace hpx::parallel::traits {
         template <typename ExPolicy, typename F, typename... Projected>
         struct is_indirect_callable<ExPolicy, F, hpx::util::pack<Projected...>,
             std::enable_if_t<
-                hpx::util::all_of_v<is_projected_indirect<Projected>...> &&
-                (!hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
-                    !hpx::util::all_of_v<
-                        is_projected_zip_iterator<Projected>...>)>>
-          : is_indirect_callable_impl<F,
-                typename projected_result_of_indirect<Projected>::type...>
+                hpx::util::all_of_v<is_projected_indirect<Projected>...>>>
+          : is_projected_callable<ExPolicy, F, Projected...>
         {
         };
-
-#if defined(HPX_HAVE_DATAPAR)
-        // Vector pack execution policies used with zip-iterators require
-        // special handling because zip_iterator<>::reference is not a real
-        // reference type.
-        template <typename ExPolicy, typename F, typename... Projected>
-        struct is_indirect_callable<ExPolicy, F, hpx::util::pack<Projected...>,
-            std::enable_if_t<
-                hpx::util::all_of_v<is_projected_indirect<Projected>...> &&
-                hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
-                hpx::util::all_of_v<is_projected_zip_iterator<Projected>...>>>
-          : is_indirect_callable_impl<F,
-                typename projected_result_of_vector_pack<Projected,
-                    policy_datapar_backend_t<ExPolicy>>::type...>
-        {
-        };
-#endif
     }    // namespace detail
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
@@ -248,3 +207,5 @@ namespace hpx::parallel::traits {
     inline constexpr bool is_indirect_callable_v =
         is_indirect_callable<ExPolicy, F, Projected...>::value;
 }    // namespace hpx::parallel::traits
+
+#include <hpx/parallel/util/detail/policy_specializations.hpp>

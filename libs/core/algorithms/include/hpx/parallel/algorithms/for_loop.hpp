@@ -1108,16 +1108,16 @@ namespace hpx::parallel {
                 auto pack = hpx::util::make_index_pack_t<sizeof...(Ts)>();
                 detail::init_iteration(args, pack, part_index, current_thread);
 
-                // the induction and reduction objects step once per call;
-                // with packs of indices they would step once per pack, so
-                // integral loops with such objects stay scalar
+                // the induction and reduction objects step once per call,
+                // so integral loops with such objects call the function with
+                // one index at a time
                 constexpr bool scalar_fallback = std::is_integral_v<B> &&
-                    hpx::is_vectorpack_execution_policy_v<ExPolicy>;
+                    !is_element_wise_policy_v<ExPolicy>;
                 using loop_policy = std::conditional_t<scalar_fallback,
                     hpx::execution::sequenced_policy, std::decay_t<ExPolicy>>;
 
-                parallel::util::const_loop_n<loop_policy>(
-                    part_begin, part_steps, [&](auto it) {
+                parallel::util::const_loop_n<loop_policy>(part_begin,
+                    part_steps, [&](auto it) HPX_LAMBDA_FORCEINLINE {
                         // the scalar loop's indices of a narrow type B are
                         // promoted (it + 1 is an int); the function gets B
                         if constexpr (scalar_fallback)

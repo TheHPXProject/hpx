@@ -219,7 +219,7 @@ from the same measurements:
     std::vector<tuned_setting> derive_tuner_settings(
         idle_measurements const& measured, std::string const& tuner);
 
-For ``adaptive-spin`` it returns ``hpx.scheduler_tuner.wake_cost``, the cost
+For ``adaptive-spin`` it returns ``hpx.scheduler_tuner.adaptive-spin.wake_cost``, the cost
 of a wake up (``wake_cost_us``) in microseconds with one decimal, the price
 of a wake up in the tuner's cost model; without it the tuner takes each
 worker's configured spin time as that price. It is left out where the wake up
@@ -233,7 +233,7 @@ time. So the cost written is kept so that the ratio lies between
 ``tuner_rule_options::max_break_even_us`` (400), with the spin weight below,
 or the tuner's default where that isn't measured; its reason gives the
 measured cost. It also returns
-``hpx.scheduler_tuner.spin_weight``, the price of a microsecond of spinning
+``hpx.scheduler_tuner.adaptive-spin.spin_weight``, the price of a microsecond of spinning
 against one of a wake up, from ``measure_spin_cost``: the time of a fixed
 compute kernel on the first processing unit of core 0 alone and with threads
 spinning as idle workers spin on one neighbouring core and on all other cores
@@ -244,8 +244,9 @@ least ``tuner_rule_options::min_spin_weight`` (0.1), since on a machine where
 spinning takes nothing from busy cores the tuner would otherwise spin through
 every step. For the other tuners it returns nothing. The
 table of settings writes a tuner's setting into the row of its scheduler and
-tuner (``hpx.idle_tuning.<scheduler>.<tuner>.wake_cost``), where the runtime
-gives it to the tuner in place of ``hpx.scheduler_tuner.wake_cost``.
+tuner (``hpx.idle_tuning.<scheduler>.<tuner>.adaptive-spin.wake_cost``, the
+tuner ``adaptive-spin`` for every list of parts with it), where the runtime
+gives it to the tuner in place of ``hpx.scheduler_tuner.adaptive-spin.wake_cost``.
 
 The cap of the fast idle rounds, ``hpx.fast_idle_cap_time``, is measured per
 pool size, in child processes the size of the pool that run bursts of short
@@ -330,7 +331,7 @@ areas; ``to_ini`` of a table writes those sections alone. For example:
 
     [hpx.tuning]
     # the version of this file's format
-    file_version = 1
+    file_version = 2
 
     [hpx.idle_tuning.local-priority-fifo.none.20]
     # shortest sleep 55.2 us (HPX's default)
@@ -519,7 +520,7 @@ sections of all areas:
         std::string comment = {};               // on the whole section
     };
 
-    inline constexpr int file_version = 1;
+    inline constexpr int file_version = 2;
     inline constexpr char const* file_version_entry = "hpx.tuning.file_version";
 
     std::string to_ini(std::vector<ini_section> const& sections,
@@ -542,13 +543,14 @@ and any other key in full (``hpx.parcel.bootstrap`` in the section
 ``hpx.<name>`` under the row's section, so that ``hpx.min_idle_backoff_time``
 is written as ``min_idle_backoff_time`` in its idle tuning section.
 
-Once the format of the files has settled, their version goes up with each
-change of what a file holds: a new section or entry, or an entry whose meaning
-changes; until then it stays 1, whatever the areas add. ``file_version_warning``
-gives the warning the runtime prints at startup, on locality 0, if a file is
-newer than this |hpx| knows (what it doesn't know of the file is ignored) or
-its version isn't a number; a file without a version, written before files
-had one, gives none. The versions:
+The version of the files goes up with each change of what a file holds that
+an older file can't be read with: an entry that moves or whose meaning
+changes. ``file_version_warning`` gives the warning the runtime prints at
+startup, on locality 0, if a file is newer than this |hpx| knows (what it
+doesn't know of the file is ignored), older (settings that moved since aren't
+read; the file has to be written again), or its version isn't a number; a
+file without a version, written before files had one, gives none. The
+versions:
 
 .. list-table::
 
@@ -558,6 +560,10 @@ had one, gives none. The versions:
      * The idle tuning rows (``max_idle_backoff_time``,
        ``min_idle_backoff_time``, ``fast_idle_cap_time``) and the fingerprint
        ``[hpx.tuning.fingerprint]``.
+   * * 2
+     * A tuner's settings in its part's section of a row
+       (``adaptive-spin.wake_cost`` instead of ``wake_cost``), as the runtime
+       reads them from ``hpx.scheduler_tuner.adaptive-spin``.
 
 .. _modules_tuning_fingerprint:
 

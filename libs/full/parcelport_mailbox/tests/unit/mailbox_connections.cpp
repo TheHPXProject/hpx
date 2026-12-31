@@ -922,6 +922,171 @@ void test_send_now(std::size_t slots, int delay)
     HPX_TEST_EQ(std::size_t(f.net.produced(0, 1)), 2 * pages);
 }
 
+// The handler of a message runs once its destination is free again: it may take
+// long, and others can send to the destination meanwhile. The message counts as
+// pending until its handler has returned.
+template <typename Policy>
+void test_handler_without_reservation(std::size_t slots, int delay)
+{
+    fixture<Policy> f(slots, mtu, delay);
+
+    int num_called = 0;
+    buffer_type buffer = make_message(payload);
+    f.expected.push_back({buffer.data_, buffer.chunks_});
+    auto connection = f.sender.create_connection(1);
+    connection->buffer_ = HPX_MOVE(buffer);
+    connection->async_write(
+        [&](hpx::error_code const& ec) {
+            ++num_called;
+            HPX_TEST(!ec);
+            HPX_TEST(!f.sender.busy(1));
+            HPX_TEST(f.sender.has_pending());
+
+            // the next message doesn't wait for this handler
+            f.send(make_message(payload));
+            HPX_TEST(f.sender.busy(1));
+        },
+        nullptr);
+    f.sender.add(connection);
+
+    HPX_TEST(f.receive());
+    f.fill();
+    HPX_TEST_EQ(num_called, 1);
+    HPX_TEST(f.receive());
+    f.check_idle();
+    HPX_TEST_EQ(num_called, 1);
+    HPX_TEST_EQ(f.num_sent, 1);
+    HPX_TEST_EQ(f.num_failed, 0);
+}
+
+// The parcelport stops while the peer doesn't receive: every message fails,
+// once, also one that was sent partly and those waiting behind it.
+template <typename Policy>
+void test_abort(std::size_t slots, int delay)
+{
+    fixture<Policy> f(slots, mtu, delay);
+
+    constexpr std::size_t num_messages = 3;
+    for (std::size_t i = 0; i != num_messages; ++i)
+    {
+        f.send(make_message((slots + 2) * payload));
+    }
+    for (int i = 0; i != 100; ++i)
+    {
+        f.sender.background_work();
+    }
+    HPX_TEST_EQ(f.sender.pending(), num_messages);
+
+    hpx::error_code const reason(
+        hpx::error::network_error, hpx::throwmode::lightweight);
+    f.sender.abort(reason);
+    HPX_TEST_EQ(f.sender.pending(), std::size_t(0));
+    HPX_TEST_EQ(f.num_failed, static_cast<int>(num_messages));
+
+    // the destination is told, although its ring is full
+    HPX_TEST(f.sender.has_pending());
+    for (int i = 0; i != 100; ++i)
+    {
+        f.sender.background_work();
+    }
+    HPX_TEST(!f.sender.has_pending());
+
+    // nothing may follow the part of the message that was sent
+    auto const produced = f.net.produced(0, 1);
+    f.send(make_message(payload), true);
+    f.sender.background_work();
+    HPX_TEST_EQ(f.net.produced(0, 1), produced);
+    f.sender.abort(reason);
+    HPX_TEST_EQ(f.num_failed, static_cast<int>(num_messages + 1));
+    HPX_TEST_EQ(f.num_sent, 0);
+
+    // the receiver reads what has arrived, and doesn't wait for the rest
+    HPX_TEST(f.mailboxes1.page_ready(0));
+    HPX_TEST(!f.receive());
+    HPX_TEST(!f.mailboxes1.page_ready(0));
+    HPX_TEST_EQ(f.mailboxes1.try_detect_pe_notification(), -1);
+}
+
+// The messages before the one that was given up arrive, whether the receiver
+// reads them before or after it was told.
+template <typename Policy>
+void test_abort_second(std::size_t slots, int delay)
+{
+    fixture<Policy> f(slots, mtu, delay);
+
+    f.send(make_message(payload));
+    f.send(make_message((slots + 2) * payload));
+    HPX_TEST(f.receive());
+    for (int i = 0; i != 100; ++i)
+    {
+        f.sender.background_work();
+    }
+    HPX_TEST_EQ(f.num_sent, 1);
+
+    f.sender.abort(hpx::error_code(
+        hpx::error::network_error, hpx::throwmode::lightweight));
+    HPX_TEST(!f.receive());
+    for (int i = 0; i != 100; ++i)
+    {
+        f.sender.background_work();
+    }
+    HPX_TEST(!f.sender.has_pending());
+    HPX_TEST(!f.mailboxes1.page_ready(0));
+}
+
+// A message that is given up after its archive was sent, but not all of its
+// chunks: the receiver may own the credits of the ids in the archive. They stay
+// with the sender if a part of the archive is missing.
+template <typename Policy>
+void test_abort_credits(std::size_t slots, int delay)
+{
+    auto const receiver_may_own = [&](buffer_type buffer, bool peer_lost) {
+        fixture<Policy> f(slots, mtu, delay);
+        auto const transferred = std::make_shared<std::atomic<bool>>(false);
+        buffer.message_credits_transferred_ = transferred;
+
+        f.send(HPX_MOVE(buffer));
+        for (int i = 0; i != 100; ++i)
+        {
+            f.sender.background_work();
+        }
+        HPX_TEST_EQ(f.sender.pending(), std::size_t(1));
+        HPX_TEST(!transferred->load());
+
+        if constexpr (Policy::mailbox_type::dynamic_membership)
+        {
+            if (peer_lost)
+            {
+                HPX_TEST(f.mailboxes0.get_membership().make_gone(1));
+                for (int i = 0; i != 100; ++i)
+                {
+                    f.sender.background_work();
+                }
+            }
+        }
+        if (!peer_lost)
+        {
+            f.sender.abort(hpx::error_code(
+                hpx::error::network_error, hpx::throwmode::lightweight));
+        }
+        HPX_TEST_EQ(f.num_failed, 1);
+        return transferred->load();
+    };
+
+    for (bool const peer_lost : {false, true})
+    {
+        if (peer_lost && !Policy::mailbox_type::dynamic_membership)
+        {
+            continue;
+        }
+        HPX_TEST(receiver_may_own(
+            make_message(1, std::vector<std::size_t>(slots + 1, 2 * payload)),
+            peer_lost));
+        HPX_TEST(!receiver_may_own(
+            make_message((slots + 2) * payload, {payload}), peer_lost));
+    }
+}
+
 // All localities send to all, themselves included, with the queues.
 template <typename Policy>
 void test_queues(std::size_t slots, int delay, bool send_now)
@@ -1509,6 +1674,47 @@ void test_gone_while_in_flight(std::size_t slots)
     HPX_TEST(run1.reset_gone());
 }
 
+// The handler of a message that has failed, as its destination is gone, may
+// take long (it may wait for what the dead locality would have to answer): the
+// destination is started over meanwhile.
+template <typename Policy>
+void test_reset_while_handler_runs(std::size_t slots)
+{
+    using fixture_type = restart_fixture<Policy>;
+    using run = typename fixture_type::run;
+    fixture_type f(slots);
+
+    run run0(f.net, 0, slots);
+    run run1(f.net, 1, slots);
+    f.connect(run0, run1);
+    auto& members = run0.mailboxes.get_membership();
+
+    int num_called = 0;
+    auto connection = run0.sender.create_connection(
+        hpx::parcelset::locality(test_locality(1, 0)));
+    connection->buffer_ = make_message(3 * slots * payload);
+    connection->async_write(
+        [&](hpx::error_code const& ec) {
+            ++num_called;
+            HPX_TEST(ec);
+            HPX_TEST(run0.reset_gone());
+            HPX_TEST(members.state(1) == member_state::absent);
+        },
+        nullptr);
+    run0.sender.add(connection);
+
+    // it is never received: it stops when the slots are full
+    for (int i = 0; i != 100; ++i)
+        run0.sender.background_work();
+    HPX_TEST_EQ(num_called, 0);
+
+    HPX_TEST(members.make_gone(1));
+    HPX_TEST(!run0.reset_gone());
+    run0.sender.background_work();
+    HPX_TEST_EQ(num_called, 1);
+    HPX_TEST(!run0.sender.has_pending());
+}
+
 // A receive from a peer that is gone while the credit for one of its pages
 // is in flight ends as failed once that credit has arrived, not before.
 // test_gone_while_in_flight drives the receive through the receiver, which
@@ -1562,6 +1768,7 @@ void test_starting_again()
         test_reset_pass<Policy>(slots);
         test_old_run_connection<Policy>(slots);
         test_gone_while_in_flight<Policy>(slots);
+        test_reset_while_handler_runs<Policy>(slots);
         test_receive_fails_after_credit<Policy>(slots);
     }
 }
@@ -1580,6 +1787,10 @@ void test_all()
                 test_transport::credits = credits;
                 test_sizes<Policy>(slots, delay);
                 test_send_now<Policy>(slots, delay);
+                test_handler_without_reservation<Policy>(slots, delay);
+                test_abort<Policy>(slots, delay);
+                test_abort_second<Policy>(slots, delay);
+                test_abort_credits<Policy>(slots, delay);
                 test_queues<Policy>(slots, delay, false);
                 test_queues<Policy>(slots, delay, true);
             }

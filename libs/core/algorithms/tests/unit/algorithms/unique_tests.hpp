@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <iostream>
+#include <iterator>
 #include <numeric>
 #include <random>
 #include <string>
@@ -604,6 +605,49 @@ void test_unique_large_one(
     HPX_TEST(std::equal(c.begin(), result, d.begin()));
 }
 
+// The elements of a std::vector<bool> share words, also those of two parts of
+// a parallel unique.
+inline void test_unique_bool()
+{
+    using namespace hpx::execution;
+
+    std::mt19937 gen(static_cast<unsigned int>(std::rand()));
+    std::vector<bool> c(100003);
+    std::generate(c.begin(), c.end(), [&] { return gen() % 4 == 0; });
+    std::vector<bool> expected = c;
+    expected.erase(
+        std::unique(expected.begin(), expected.end()), expected.end());
+
+    using iterator = std::vector<bool>::iterator;
+    using forward_iterator =
+        test::test_iterator<iterator, std::forward_iterator_tag>;
+
+    for (std::size_t const chunk : {1, 7, 100, 1001})
+    {
+        auto const policy =
+            par.with(hpx::execution::experimental::static_chunk_size(chunk));
+
+        std::vector<bool> d = c;
+        auto const end = hpx::unique(policy, d.begin(), d.end());
+        HPX_TEST(std::equal(d.begin(), end, expected.begin(), expected.end()));
+
+        d = c;
+        auto const forward_end = hpx::unique(
+            policy, forward_iterator(d.begin()), forward_iterator(d.end()));
+        HPX_TEST(std::equal(
+            d.begin(), forward_end.base(), expected.begin(), expected.end()));
+    }
+
+    // no, one and two elements
+    for (std::size_t const size : {0, 1, 2})
+    {
+        std::vector<bool> d(size, true);
+        auto const end = hpx::unique(par, d.begin(), d.end());
+        HPX_TEST_EQ(static_cast<std::size_t>(end - d.begin()),
+            (std::min) (size, std::size_t(1)));
+    }
+}
+
 inline void test_unique_large()
 {
     using namespace hpx::execution;
@@ -617,6 +661,11 @@ inline void test_unique_large()
     for (int const range : {2, 6, 1000})
     {
         test_unique_large_one<int>(par, 1000000, range, make_int, seed);
+        // (with two cores the elements move in parallel from fewer elements
+        // up)
+        test_unique_large_one<int>(
+            par.with(hpx::execution::experimental::num_cores(2)), 1000000,
+            range, make_int, seed);
         test_unique_large_one<int>(par_unseq, 1000000, range, make_int, seed);
         test_unique_large_one<std::string>(
             par, 200000, range, make_string, seed);

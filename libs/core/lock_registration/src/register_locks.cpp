@@ -89,8 +89,11 @@ namespace hpx::util {
         {
             using held_locks_map = held_locks_data::held_locks_map;
 
-            static held_locks_data_ptr& get_held_locks()
+            // Not inlined, and with a fence: a task that was suspended can
+            // continue on another worker, and has to use that one's (see #6540)
+            HPX_NOINLINE static held_locks_data_ptr& get_held_locks()
             {
+                HPX_COMPILER_FENCE;
                 thread_local held_locks_data_ptr held_locks;
                 if (!held_locks.data_)
                 {

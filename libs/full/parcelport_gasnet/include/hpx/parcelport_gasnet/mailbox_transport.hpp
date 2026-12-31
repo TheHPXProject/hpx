@@ -183,7 +183,8 @@ namespace hpx::parcelset::policies::gasnet {
             void publish(std::size_t const n, std::uint32_t* const counter,
                 std::uint32_t const value) noexcept
             {
-                HPX_ASSERT(n >= 1 && n <= max_pages);
+                // no pages if only the counter changes (mailbox_array::close)
+                HPX_ASSERT(n <= max_pages);
                 if (dst_ == transport_.my_pe_)
                 {
                     std::atomic_ref<std::uint32_t>(*counter).store(

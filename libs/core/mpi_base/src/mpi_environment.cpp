@@ -20,6 +20,7 @@
 #include <hpx/modules/string_util.hpp>
 #include <hpx/modules/util.hpp>
 
+#include <bit>
 #include <cstddef>
 #include <cstdlib>
 #include <map>
@@ -30,7 +31,9 @@
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::util {
 
-    int mpi_environment::MPI_MAX_TAG = 8192;
+    // MPI guarantees that tags up to 32767 are supported
+    int mpi_environment::MPI_MAX_TAG = 0x3fff;
+    int mpi_environment::MPI_ACK_TAG = 0x4000;
 
     namespace detail {
 
@@ -359,8 +362,11 @@ namespace hpx::util {
 
         if (flag)
         {
-            MPI_MAX_TAG =
-                static_cast<int>(*static_cast<int*>(max_tag_p) & ~MPI_ACK_MASK);
+            // all tags below twice the value of MPI_ACK_TAG have to be supported
+            auto const max_tag =
+                static_cast<unsigned int>(*static_cast<int*>(max_tag_p));
+            MPI_ACK_TAG = static_cast<int>(std::bit_floor((max_tag + 1) / 2));
+            MPI_MAX_TAG = MPI_ACK_TAG - 1;
         }
     }
 

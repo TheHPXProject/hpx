@@ -262,7 +262,12 @@ namespace hpx::threads {
             if (state == thread_schedule_state::pending ||
                 state == thread_schedule_state::pending_boost)
             {
-                hpx::tracing::task_yielded(id);
+                // the yield after a round of polling can be left out
+                if (desc != hpx::tracing::detail::background_work_round ||
+                    !hpx::tracing::detail::omit_background_rounds())
+                {
+                    hpx::tracing::task_yielded(id);
+                }
             }
             else if (state == thread_schedule_state::suspended)
             {

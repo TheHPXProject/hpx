@@ -48,8 +48,8 @@ using hpx::supervision::event;
 
 namespace {
 
-    // short: the other locality may not have registered its registry yet,
-    // discovery waits for it until this ran out
+    // For the locality that starts first, short: the other one hasn't
+    // registered its registry yet, discovery waits for it until this ran out.
     constexpr std::chrono::milliseconds discovery_timeout{500};
 
     // generous, for loaded CI machines
@@ -184,9 +184,12 @@ void test_overtaken_terminal_is_mirrored(hpx::id_type const& peer)
             return true;
         });
 
-    // This locality supervises the peer: its discovery pass joins it.
+    // This locality supervises the peer: its discovery pass joins it. There
+    // is only this one pass, so it gets the default timeout: a peer that is
+    // slow to answer on a loaded machine must not be missed. The pass returns
+    // as soon as the peer is joined.
     hpx::supervision::registry const local_registry =
-        hpx::supervision::init(hpx::launch::sync, discovery_timeout);
+        hpx::supervision::init(hpx::launch::sync);
     auto const lists_peer = [&] {
         hpx::error_code ec(hpx::throwmode::lightweight);
         auto const peers = local_registry.snapshot_peers(hpx::launch::sync, ec);

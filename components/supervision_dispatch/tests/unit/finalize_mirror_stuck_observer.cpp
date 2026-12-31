@@ -44,8 +44,8 @@ using hpx::supervision::event;
 
 namespace {
 
-    // short: the other locality may not have registered its registry yet,
-    // discovery waits for it until this ran out
+    // For the locality that starts first, short: the other one hasn't
+    // registered its registry yet, discovery waits for it until this ran out.
     constexpr std::chrono::milliseconds discovery_timeout{500};
 
     // The heartbeat interval: a fourth of the failure-detection timeout set
@@ -137,9 +137,12 @@ void test_leave_with_stuck_mirror_observer(hpx::id_type const& peer)
     // further join() here: it would add a reference to that join, and
     // finalize() would release only its own one then, instead of the last
     // one, whose release removes the peer after waiting for the mirrorings
-    // in flight (what this test is about).
+    // in flight (what this test is about). There is only this one pass, so
+    // it gets the default timeout: a peer that is slow to answer on a loaded
+    // machine must not be missed. The pass returns as soon as the peer is
+    // joined.
     hpx::supervision::registry const local_registry =
-        hpx::supervision::init(hpx::launch::sync, discovery_timeout);
+        hpx::supervision::init(hpx::launch::sync);
     auto const lists_peer = [&] {
         hpx::error_code ec(hpx::throwmode::lightweight);
         auto const peers = local_registry.snapshot_peers(hpx::launch::sync, ec);

@@ -94,6 +94,20 @@ namespace hpx {
             "created exception: {}", this->exception::what());
     }
 
+    /// Construct a hpx::exception from a std::error_code and an error
+    /// message.
+    ///
+    /// \param e      The parameter \p e holds the error code the new
+    ///               exception should encapsulate.
+    /// \param msg    The parameter \p msg holds the error message the new
+    ///               exception should encapsulate.
+    exception::exception(std::error_code const& e, std::string const& msg)
+      : std::system_error(e, without_code(msg, e))
+    {
+        LERR_(error).format(    //-V1067
+            "created exception: {}", this->exception::what());
+    }
+
     /// Construct a hpx::exception from a \a hpx::error and an error message.
     ///
     /// \param e      The parameter \p e holds the hpx::error code the new

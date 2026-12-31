@@ -1,4 +1,4 @@
-//  Copyright (c) 2020-2022 Hartmut Kaiser
+//  Copyright (c) 2020-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -371,6 +371,10 @@ void test_timed_cv(
 
             hpx::this_thread::sleep_for(std::chrono::milliseconds(100));
             ready_cv.notify_one();
+
+            // the destructor would request a stop, possibly before a slow
+            // thread has waited three times
+            t1.join();
         }
         else
         {
@@ -467,6 +471,9 @@ void test_timed_wait(bool call_notify, bool call_interrupt, Duration duration)
             }
             HPX_TEST(std::chrono::steady_clock::now() <
                 t0 + std::chrono::seconds(5));
+
+            // the thread may not have waited three times yet, see above
+            t1.join();
         }
         else if (call_interrupt)
         {
