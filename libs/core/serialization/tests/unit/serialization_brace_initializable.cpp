@@ -381,6 +381,8 @@ struct explicit_and_struct
     A second;
 };
 
+HPX_IS_NOT_BITWISE_SERIALIZABLE(explicit_and_struct)
+
 struct struct_and_explicit
 {
     A first;
@@ -635,10 +637,10 @@ void test_optional_members()
 
     explicit_and_struct explicit_value;
     explicit_value.first.value = 5;
-    explicit_value.second.str = "test_string";
+    explicit_value.second = A{"test_string", 1234.8281, -1919};
     auto explicit_restored = round_trip(explicit_value);
     HPX_TEST_EQ(explicit_restored.first.value, explicit_value.first.value);
-    HPX_TEST_EQ(explicit_restored.second.str, explicit_value.second.str);
+    HPX_TEST(explicit_restored.second == explicit_value.second);
 
     with_public_members_and_constructor const constructed{7, 8};
     auto constructed_restored = round_trip(constructed);
