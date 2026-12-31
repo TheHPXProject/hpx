@@ -87,8 +87,8 @@ namespace hpx::parallel::detail {
         }
     }
 
-    template <typename Pack, bool UseSimd = true, typename I1, typename S1,
-        typename I2, typename S2, typename Out>
+    HPX_CXX_CORE_EXPORT template <typename Pack, bool UseSimd = true,
+        typename I1, typename S1, typename I2, typename S2, typename Out>
     constexpr util::in_in_out_result<I1, I2, Out> guarded_set_intersection(
         I1 first1, S1 last1, I2 first2, S2 last2, Out dest)
     {
