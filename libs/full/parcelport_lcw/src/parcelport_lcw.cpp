@@ -37,6 +37,7 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <type_traits>
 #include <vector>
 
@@ -270,6 +271,13 @@ namespace hpx::parcelset::policies::lcw {
         return sender_p->send_immediate(pp, dest,
             HPX_FORWARD(sender_base::parcel_buffer_type, buffer),
             HPX_FORWARD(sender_base::callback_fn_type, callbackFn));
+    }
+
+    void parcelport::abort_outgoing_connections(std::error_code const& reason)
+    {
+        sender_p->abandon(error_code(reason, reason.message(),
+            "lcw::parcelport::abort_outgoing_connections", __FILE__, __LINE__,
+            throwmode::lightweight));
     }
 
     void parcelport::io_service_work()

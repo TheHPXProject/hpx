@@ -12,6 +12,7 @@
 
 #if defined(HPX_HAVE_NETWORKING) && defined(HPX_HAVE_PARCELPORT_MPI)
 #include <hpx/assert.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/mpi_base.hpp>
 #include <hpx/modules/synchronization.hpp>
@@ -22,6 +23,8 @@
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <atomic>
+#include <deque>
 #include <iterator>
 #include <list>
 #include <memory>
@@ -56,6 +59,7 @@ namespace hpx::parcelset::policies::mpi {
 
         void add(connection_ptr const& ptr)
         {
+            pending_.fetch_add(1, std::memory_order_acq_rel);
             std::unique_lock l(connections_mtx_);
             connections_.push_back(ptr);
         }
@@ -85,6 +89,7 @@ namespace hpx::parcelset::policies::mpi {
                 {
                     release_immediate_connection(HPX_MOVE(connection));
                 }
+                pending_.fetch_sub(1, std::memory_order_acq_rel);
             }
             else
             {
@@ -112,6 +117,69 @@ namespace hpx::parcelset::policies::mpi {
                 has_work = true;
             }
             return has_work;
+        }
+
+        // The connections that were added and whose send hasn't completed.
+        std::size_t pending() const noexcept
+        {
+            return pending_.load(std::memory_order_acquire);
+        }
+
+        // The parcelport stops and doesn't wait for the pending sends any
+        // longer. MPI may still read the memory of the parcels, which their
+        // write handlers may release. So the sends go on, now driven by
+        // progress_abandoned(), and call the write handlers once they have
+        // completed. Only the parcelport is told right away.
+        //
+        // A connection that another thread is working on isn't seen here, it
+        // is back in the list once that thread is done with it.
+        void abandon(error_code const& reason)
+        {
+            connection_list connections;
+            {
+                std::unique_lock l(connections_mtx_);
+                std::swap(connections, connections_);
+            }
+
+            for (connection_ptr const& connection : connections)
+            {
+                if (auto handler = connection->take_postprocess_handler())
+                {
+                    handler(reason, connection->destination(), connection);
+                }
+                abandoned_.push_back(connection);
+                pending_.fetch_sub(1, std::memory_order_acq_rel);
+            }
+        }
+
+        // Drive the abandoned sends. Called only by the thread that stops the
+        // parcelport, as abandon() and leak_abandoned().
+        void progress_abandoned()
+        {
+            std::erase_if(abandoned_, [](connection_ptr const& connection) {
+                return connection->send();
+            });
+        }
+
+        // The other localities have stopped receiving: the sends that are
+        // still pending never complete. MPI gives no guarantee when it stops
+        // using their memory, not even that MPI is finalized before the
+        // parcelport is gone (the application may have initialized it), so
+        // the memory is never released. Returns the number of these sends.
+        std::size_t leak_abandoned()
+        {
+            std::size_t const count = abandoned_.size();
+            if (count != 0)
+            {
+                for (connection_ptr const& connection : abandoned_)
+                {
+                    connection->cancel_request();
+                }
+                [[maybe_unused]] auto const* leaked =
+                    new connection_list(HPX_MOVE(abandoned_));
+                abandoned_.clear();
+            }
+            return count;
         }
 
         using parcel_buffer_type = parcel_buffer<>;
@@ -191,6 +259,10 @@ namespace hpx::parcelset::policies::mpi {
         tag_provider tag_provider_;
         hpx::spinlock connections_mtx_;
         connection_list connections_;
+        std::atomic<std::size_t> pending_{0};
+
+        // see abandon()
+        connection_list abandoned_;
 
         hpx::spinlock idle_connections_mtx_;
         std::vector<connection_ptr> idle_connections_;
