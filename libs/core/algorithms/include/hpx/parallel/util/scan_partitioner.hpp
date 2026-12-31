@@ -72,7 +72,8 @@ namespace hpx::parallel::util {
         // order with f2, and step 3 runs f3 on each chunk with the combined
         // results of the chunks before it.
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename R,
-            typename Result1, typename Result2>
+            typename Result1, typename Result2,
+            typename Handler = detail::handle_local_exceptions<ExPolicy>>
         struct scan_static_partitioner
         {
             using parameters_type = typename ExPolicy::executor_parameters_type;
@@ -82,8 +83,7 @@ namespace hpx::parallel::util {
                 detail::scoped_executor_parameters_ref<parameters_type,
                     executor_type>;
 
-            using handle_local_exceptions =
-                detail::handle_local_exceptions<ExPolicy>;
+            using handle_local_exceptions = Handler;
 
             // A loop that runs on one core, as one chunk, runs its steps
             // through the executor of the policy it is given, which needs
@@ -427,7 +427,8 @@ namespace hpx::parallel::util {
 
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename R,
-            typename Result1, typename Result2>
+            typename Result1, typename Result2,
+            typename Handler = detail::handle_local_exceptions<ExPolicy>>
         struct scan_task_static_partitioner
         {
             template <typename ExPolicy_, typename FwdIter, typename T,
@@ -442,7 +443,7 @@ namespace hpx::parallel::util {
                         f4 = HPX_FORWARD(F4, f4)]() mutable -> R {
                         using partitioner_type =
                             scan_static_partitioner<ExPolicy, R, Result1,
-                                Result2>;
+                                Result2, Handler>;
                         return partitioner_type::call(policy, first, count,
                             HPX_MOVE(init), f1, f2, f3, f4);
                     });
@@ -454,11 +455,11 @@ namespace hpx::parallel::util {
         // parallel scan phases as bulk sender operations and calculate the
         // inter-partition prefixes between them.
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename R,
-            typename Result1, typename Result2>
+            typename Result1, typename Result2,
+            typename Handler = detail::handle_local_exceptions<ExPolicy>>
         struct scan_scheduler_partitioner
         {
-            using handle_local_exceptions =
-                detail::handle_local_exceptions<ExPolicy>;
+            using handle_local_exceptions = Handler;
 
             static std::exception_ptr transform_exception(
                 std::exception_ptr error) noexcept
@@ -703,17 +704,20 @@ namespace hpx::parallel::util {
     // R:           overall result type
     // Result1:     intermediate result type of first and second step
     // Result2:     intermediate result of the third step
+    // Handler:     what happens to the exceptions thrown by the parts
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename R = void,
-        typename Result1 = R, typename Result2 = void>
+        typename Result1 = R, typename Result2 = void,
+        typename Handler =
+            detail::handle_local_exceptions<std::decay_t<ExPolicy>>>
     struct scan_partitioner
       : std::conditional_t<
             hpx::execution_policy_has_scheduler_executor_v<ExPolicy>,
             detail::scan_scheduler_partitioner<std::decay_t<ExPolicy>, R,
-                Result1, Result2>,
+                Result1, Result2, Handler>,
             typename detail::select_partitioner<std::decay_t<ExPolicy>,
                 detail::scan_static_partitioner,
                 detail::scan_task_static_partitioner>::template apply<R,
-                Result1, Result2>>
+                Result1, Result2, Handler>>
     {
     };
 }    // namespace hpx::parallel::util
