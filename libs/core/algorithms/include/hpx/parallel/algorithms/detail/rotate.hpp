@@ -17,6 +17,7 @@
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <concepts>
 #include <iterator>
 #include <type_traits>
 #endif
@@ -36,7 +37,7 @@ namespace hpx::parallel::detail {
     // of which are on the stack.
     HPX_CXX_CORE_EXPORT template <typename T>
     inline constexpr bool rotates_through_buffer_v =
-        std::is_trivially_copyable_v<T> &&
+        std::is_trivially_copyable_v<T> && std::copyable<T> &&
         std::is_trivially_default_constructible_v<T> && sizeof(T) <= 256;
 
     // Moves the elements of the parts of a range by one part: each element
