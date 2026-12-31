@@ -41,6 +41,9 @@ namespace {
     };
 
     template <typename I>
+    sentinel(I) -> sentinel<I>;
+
+    template <typename I>
     struct unsized_sentinel
     {
         I end;
@@ -134,7 +137,8 @@ int hpx_main()
     HPX_TEST(counted.in == source);
     HPX_TEST(counted.out == dest);
 
-    std::array input{std::make_unique<int>(1), std::make_unique<int>(2)};
+    std::array<std::unique_ptr<int>, 2> input{
+        {std::make_unique<int>(1), std::make_unique<int>(2)}};
     std::array<std::unique_ptr<int>, 1> output;
     auto result = hpx::ranges::move(hpx::execution::par, input, output);
     HPX_TEST(result.in == input.begin() + 1);
