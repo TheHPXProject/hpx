@@ -1166,6 +1166,7 @@ namespace hpx::parallel::detail {
                 std::contiguous_iterator<Needle> &&
                 std::sized_sentinel_for<Sent, Needle> &&
                 std::is_integral_v<value_type> &&
+                (sizeof(value_type) == 2 || sizeof(value_type) == 4) &&
                 std::is_same_v<value_type, std::iter_value_t<Needle>> &&
                 !std::is_volatile_v<
                     std::remove_reference_t<std::iter_reference_t<Needle>>> &&
