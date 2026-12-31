@@ -405,8 +405,12 @@ AGAS
   seconds until the other localities have the results of the calls they made to
   it. Before, a call that arrived while it stopped its threads was dropped, and
   its future never became ready. New calls to a locality that is about to leave
-  fail with ``hpx::error::locality_was_disconnected``. This needs
-  ``HPX_WITH_FORCE_DISCONNECT=ON`` or ``HPX_WITH_SUPERVISION=ON``.
+  fail with ``hpx::error::locality_was_disconnected``. This doesn't cover calls
+  to objects that can migrate, calls HPX doesn't track (such as
+  ``hpx::async_continue``), or calls that are still open after the five
+  seconds: their futures may still never become ready. All of this needs
+  ``HPX_WITH_FORCE_DISCONNECT=ON`` or ``HPX_WITH_SUPERVISION=ON``
+  (:hpx-pr:`9235`).
 - The error HPX reports for a call to a lost locality names that locality:
   ``hpx::parcelset::is_locality_lost_error(e, locality_id)`` tells whether
   ``e`` reports the loss of ``locality_id``, and

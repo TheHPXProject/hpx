@@ -109,6 +109,24 @@ namespace hpx::parcelset::detail {
                                   "locality {} arrived",
                     locality_id));
         }
+
+        // Creating the exception allocates, which may fail. The calls it is
+        // for have to be completed nevertheless, nothing else would do it:
+        // returns that failure instead then.
+        template <typename MakeException>
+        std::exception_ptr make_exception_or_failure(
+            MakeException&& make_exception,
+            std::uint32_t const locality_id) noexcept
+        {
+            try
+            {
+                return make_exception(locality_id);
+            }
+            catch (...)
+            {
+                return std::current_exception();
+            }
+        }
     }    // namespace
 
     // Completes the calls pred selects with the exception make_exception
@@ -144,19 +162,8 @@ namespace hpx::parcelset::detail {
             if (!e || exception_locality_id != call->locality_id_)
             {
                 exception_locality_id = call->locality_id_;
-
-                // Creating the exception allocates, which may fail. This call
-                // and the ones after it in the list are detached already,
-                // nothing else would complete them: complete them with that
-                // failure instead.
-                try
-                {
-                    e = make_exception(exception_locality_id);
-                }
-                catch (...)
-                {
-                    e = std::current_exception();
-                }
+                e = make_exception_or_failure(
+                    make_exception, exception_locality_id);
             }
             return e;
         };
@@ -260,7 +267,8 @@ namespace hpx::parcelset::detail {
         // waits for it, or this finds the locality.
         else if (!object_ && get_leaving_localities().contains(locality_id_))
         {
-            std::exception_ptr const e = make_abandoned_exception(locality_id_);
+            std::exception_ptr const e = make_exception_or_failure(
+                &make_abandoned_exception, locality_id_);
             if (claim_abandoned())
             {
                 // The call isn't sent, so no late reply needs what would
@@ -467,19 +475,10 @@ namespace hpx::parcelset::detail {
             return;
         }
 
-        // Creating the exception allocates, which may fail. The collected
-        // calls hold references that have to be released either way: abandon
-        // the ones whose object lives on the lost locality with that failure
-        // instead.
-        std::exception_ptr e;
-        try
-        {
-            e = make_abandoned_exception(locality_id);
-        }
-        catch (...)
-        {
-            e = std::current_exception();
-        }
+        // The collected calls hold references that have to be released either
+        // way.
+        std::exception_ptr const e =
+            make_exception_or_failure(&make_abandoned_exception, locality_id);
 
         // Looking up where an object lives may take a while (it waits for a
         // migration to end), each call is looked at by a thread of its own.
