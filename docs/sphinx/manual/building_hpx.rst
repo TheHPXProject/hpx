@@ -728,5 +728,7 @@ the toolchain's ``ONLY`` root-path search mode.
 .. note::
 
    The iOS Simulator build (``HPX_IOS_SIMULATOR=ON``) has been verified to
-   compile and link. Running an |hpx| executable in the simulator and building
-   for a physical device (``HPX_IOS_SIMULATOR=OFF``) have not yet been tested.
+   compile, link, and run unit tests (``futures.future`` and
+   ``threading.thread``) in the simulator via ``xcrun simctl spawn`` (with
+   ``CMAKE_MACOSX_BUNDLE=OFF``). Building for a physical device
+   (``HPX_IOS_SIMULATOR=OFF``) has not yet been tested.
