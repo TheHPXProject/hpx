@@ -150,6 +150,13 @@ void test_uninitialized_move_n_bounds()
     HPX_TEST(result.out == output + 1);
     HPX_TEST_EQ(output[0], 7);
     HPX_TEST_EQ(output[1], -1);
+
+    result = hpx::ranges::uninitialized_move_n(
+        input + 1, 1, output, std::unreachable_sentinel);
+    HPX_TEST(result.in == input + 2);
+    HPX_TEST(result.out == output + 1);
+    HPX_TEST_EQ(output[0], 9);
+    HPX_TEST_EQ(output[1], -1);
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)

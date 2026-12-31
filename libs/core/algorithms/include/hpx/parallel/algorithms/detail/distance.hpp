@@ -58,9 +58,22 @@ namespace hpx::parallel::detail {
 
         using common_type =
             std::common_type_t<Size, std::iter_difference_t<Iter>>;
-        auto const available = hpx::parallel::detail::distance(first, last);
-        return static_cast<std::size_t>(
-            (std::min) (static_cast<common_type>(count),
-                static_cast<common_type>(available)));
+        if constexpr (std::sized_sentinel_for<Sent, Iter>)
+        {
+            auto const available = last - first;
+            return static_cast<std::size_t>(
+                (std::min) (static_cast<common_type>(count),
+                    static_cast<common_type>(available)));
+        }
+        else
+        {
+            common_type n = 0;
+            while (n < static_cast<common_type>(count) && first != last)
+            {
+                ++first;
+                ++n;
+            }
+            return static_cast<std::size_t>(n);
+        }
     }
 }    // namespace hpx::parallel::detail
