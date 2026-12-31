@@ -1288,6 +1288,10 @@ Task policies return a future for the result.
   preserves encounter order in both output ranges. The two destinations can
   have different partition layouts.
 
+* ``hpx::remove_copy`` compares source elements to the supplied value on their
+  owning localities. The source and destination can have different partition
+  layouts.
+
 .. _partitioned_vector_views:
 
 Using views
