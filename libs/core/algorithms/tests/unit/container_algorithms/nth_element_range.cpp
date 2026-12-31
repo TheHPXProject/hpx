@@ -302,7 +302,6 @@ void nth_element_test()
 }
 
 ////////////////////////////////////////////////////////////////////////////
-////////////////////////////////////////////////////////////////////////////
 // With par(task), the partitioning runs on the policy's executor: the future
 // is returned before it is done, and it holds the end of the range. The
 // comparator waits until the future was returned, so a partitioning that ran

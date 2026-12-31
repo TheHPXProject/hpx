@@ -583,6 +583,73 @@ void nth_element_task_setup_exception_test()
     HPX_TEST(caught_on_get);
 }
 
+////////////////////////////////////////////////////////////////////////////
+// Elements that can be moved but not copied: par and par(task) partition
+// around the pivot in place (see detail::pivot_element), the first element
+// included. The move constructor is user-provided, so that the type isn't
+// trivially copyable (detail::pivot_element copies those).
+struct move_only
+{
+    explicit move_only(std::size_t v) noexcept
+      : value(v)
+    {
+    }
+
+    move_only(move_only const&) = delete;
+    move_only(move_only&& other) noexcept
+      : value(other.value)
+    {
+    }
+    move_only& operator=(move_only const&) = delete;
+    move_only& operator=(move_only&&) = default;
+
+    friend bool operator<(move_only const& lhs, move_only const& rhs) noexcept
+    {
+        return lhs.value < rhs.value;
+    }
+
+    std::size_t value;
+};
+
+template <typename Call>
+void test_nth_element_move_only(Call call)
+{
+    std::size_t const size = TEST_SIZE;
+    for (std::size_t const nth : {std::size_t(0), size / 3, size - 1})
+    {
+        std::vector<std::size_t> order(size);
+        std::iota(std::begin(order), std::end(order), std::size_t(0));
+        std::shuffle(std::begin(order), std::end(order), gen);
+
+        std::vector<move_only> c;
+        c.reserve(size);
+        for (std::size_t const v : order)
+        {
+            c.emplace_back(v);
+        }
+
+        auto const pos = std::begin(c) + static_cast<std::ptrdiff_t>(nth);
+        call(std::begin(c), pos, std::end(c));
+
+        HPX_TEST_EQ(pos->value, nth);
+        HPX_TEST(std::none_of(
+            std::begin(c), pos, [&](move_only const& v) { return *pos < v; }));
+        HPX_TEST(std::none_of(
+            pos, std::end(c), [&](move_only const& v) { return v < *pos; }));
+    }
+}
+
+void nth_element_move_only_test()
+{
+    using namespace hpx::execution;
+    test_nth_element_move_only([](auto first, auto nth, auto last) {
+        hpx::nth_element(par, first, nth, last);
+    });
+    test_nth_element_move_only([](auto first, auto nth, auto last) {
+        hpx::nth_element(par(task), first, nth, last).get();
+    });
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -596,6 +663,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     nth_element_small_range_test();
     nth_element_task_returns_early_test();
     nth_element_task_setup_exception_test();
+    nth_element_move_only_test();
     nth_element_exception_test();
     nth_element_bad_alloc_test();
     return hpx::local::finalize();

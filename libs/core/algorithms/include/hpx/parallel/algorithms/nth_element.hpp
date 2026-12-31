@@ -453,22 +453,9 @@ namespace hpx::parallel {
                                             // rethrows into the future (or
                                             // terminates for unsequenced
                                             // policies)
-                                            using handler =
-                                                detail::handle_exception<
-                                                    non_task_policy, RandomIt>;
-                                            auto ep = std::current_exception();
-                                            using result_type =
-                                                decltype(handler::call(ep));
-                                            if constexpr (std::is_same_v<
-                                                              result_type,
-                                                              RandomIt>)
-                                            {
-                                                return handler::call(ep);
-                                            }
-                                            else
-                                            {
-                                                return handler::call(ep).get();
-                                            }
+                                            return detail::handle_exception<
+                                                non_task_policy,
+                                                RandomIt>::call();
                                         }
                                     }));
                         }
