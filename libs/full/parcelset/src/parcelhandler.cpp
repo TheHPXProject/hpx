@@ -501,23 +501,52 @@ namespace hpx::parcelset {
 
     void parcelhandler::remove_handler(locality const& dest)
     {
-        // Release the handlers after unlocking: destroying one waits for its
-        // flush timer callbacks, which send parcels.
         std::vector<std::shared_ptr<policies::message_handler>> removed;
 
-        std::scoped_lock<mutex_type> l(handlers_mtx_);
-        auto const end = handlers_.end();
-        for (auto it = handlers_.begin(); it != end; /**/)
         {
-            if (it->first.first == dest)
+            std::scoped_lock<mutex_type> l(handlers_mtx_);
+            auto const end = handlers_.end();
+            for (auto it = handlers_.begin(); it != end; /**/)
             {
-                removed.push_back(HPX_MOVE(it->second));
-                it = handlers_.erase(it);
+                if (it->first.first == dest)
+                {
+                    // Other threads may have got a plain pointer to this
+                    // handler from get_message_handler and be about to hand a
+                    // parcel to it. Nobody knows when they are done, thus keep
+                    // the handler until the parcelhandler is stopped.
+                    // An empty entry stands for an action without a handler.
+                    if (it->second)
+                    {
+                        removed_handlers_.push_back(it->second);
+                        removed.push_back(HPX_MOVE(it->second));
+                    }
+                    it = handlers_.erase(it);
+                }
+                else
+                {
+                    ++it;
+                }
             }
-            else
-            {
-                ++it;
-            }
+        }
+
+        // The background work doesn't flush these handlers anymore. Send what
+        // they hold and tell them to stop buffering, so that no parcel handed
+        // to them from now on gets stuck. This sends parcels, don't hold the
+        // lock.
+        for (auto const& handler : removed)
+        {
+            // The locality may be gone already: that sending fails must not
+            // keep the caller from removing the other handlers.
+            hpx::detail::try_catch_exception_ptr(
+                [&]() {
+                    handler->flush(
+                        policies::message_handler::flush_mode_timer, true);
+                },
+                [&](std::exception_ptr const& e) {
+                    LPT_(error).format("parcelhandler::remove_handler: "
+                                       "flushing a message handler failed: {}",
+                        hpx::get_error_what(e));
+                });
         }
     }
 
@@ -608,8 +637,8 @@ namespace hpx::parcelset {
                     }
                 }
 
-                // a handler removed meanwhile is released here, before the
-                // lock is taken again
+                // handlers that were dropped by stop meanwhile are released
+                // here, before the lock is taken again
                 handlers.clear();
             }
         }
@@ -654,8 +683,15 @@ namespace hpx::parcelset {
             }
         }
 
-        // release all message handlers
-        handlers_.clear();
+        // Release all message handlers after unlocking: destroying one waits
+        // for its flush timer callbacks, which send parcels.
+        message_handler_map handlers;
+        std::vector<std::shared_ptr<policies::message_handler>> removed;
+        {
+            std::scoped_lock<mutex_type> l(handlers_mtx_);
+            handlers.swap(handlers_);
+            removed.swap(removed_handlers_);
+        }
     }
 
     bool parcelhandler::get_raw_remote_localities(
@@ -1273,16 +1309,18 @@ namespace hpx::parcelset {
             if (it != handlers_.end())
             {
                 // if some other thread has created the entry in the meantime
+                // (the entry may be removed once the lock is released)
+                policies::message_handler* const existing = it->second.get();
                 l.unlock();
                 if (&ec != &throws)
                 {
-                    if (it->second)
+                    if (existing)
                         ec = make_success_code();
                     else
                         ec = make_error_code(
                             hpx::error::bad_parameter, throwmode::lightweight);
                 }
-                return it->second.get();
+                return existing;
             }
 
             if (ec || !p)
@@ -1315,9 +1353,16 @@ namespace hpx::parcelset {
                     "could not store newly created message handler");
                 return nullptr;
             }
-            it = r.first;
+
+            if (&ec != &throws)
+                ec = make_success_code();
+
+            // Don't look at the entry again, remove_handler may have erased it
+            // since the lock was released. It keeps the handler itself.
+            return p.get();
         }
-        else if (!it->second)
+
+        if (!it->second)
         {
             l.unlock();
             if (&ec != &throws)

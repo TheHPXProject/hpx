@@ -277,6 +277,8 @@ Distributed runtime, parcels and collectives
   the write handler instead of being lost.
 - Coalesced parcels are no longer reported as failed, although they are sent
   later, when the coalescing timer can't be started anymore during shutdown.
+- Disconnecting a locality no longer destroys its message handlers while other
+  threads still hand parcels to them, which crashed or hung the application.
 - Performance counters for a worker thread that a thread pool doesn't have are
   rejected when they are created.
 - Components can be created on other localities from code compiled with nvcc.
