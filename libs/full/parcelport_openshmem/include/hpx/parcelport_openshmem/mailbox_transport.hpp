@@ -122,9 +122,9 @@ namespace hpx::parcelset::policies::openshmem {
                     // ignore infinity and what doesn't fit: the limit is the
                     // largest std::size_t plus one, a power of two, which a
                     // double represents exactly
-                    constexpr double limit = 2.0 *
-                        static_cast<double>(
-                            (std::numeric_limits<std::size_t>::max)() / 2 + 1);
+                    constexpr std::size_t half =
+                        ((std::numeric_limits<std::size_t>::max)() >> 1) + 1;
+                    constexpr double limit = 2.0 * static_cast<double>(half);
                     if (v < limit)
                     {
                         symmetric_memory_size = static_cast<std::size_t>(v);
