@@ -10,6 +10,8 @@
 //  - the flush drives the background work, no other thread does;
 //  - messages that are slow, but complete one after the other, are all waited
 //    for, also if that takes longer than flush_timeout altogether;
+//  - that is so as well if each message that completes leads to the next one,
+//    so that the number of those being sent stays the same;
 //  - if no message completes for flush_timeout, those being sent are aborted,
 //    and the parcels still queued fail.
 
@@ -23,8 +25,10 @@
 #include <hpx/modules/testing.hpp>
 
 #if defined(HPX_HAVE_NETWORKING)
+#include <hpx/include/actions.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/prefix.hpp>
@@ -34,14 +38,19 @@
 
 #include <chrono>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <ostream>
 #include <string>
 #include <system_error>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 using namespace std::chrono_literals;
+
+void nothing() {}
+HPX_PLAIN_ACTION(nothing, nothing_action)
 
 namespace flush_test {
 
@@ -76,7 +85,7 @@ namespace flush_test {
         }
     };
 
-    // the test counts messages only, it never sends any
+    // Keeps its message until the test completes it.
     struct sender : hpx::parcelset::parcelport_connection<sender>
     {
         using callback_fn_type =
@@ -85,10 +94,33 @@ namespace flush_test {
         void verify_(hpx::parcelset::locality const&) const {}
 
         template <typename Handler, typename Postprocess>
-        void async_write(Handler&&, Postprocess&&)
+        void async_write(Handler&& handler, Postprocess&& postprocess)
         {
-            HPX_TEST(false);
+            handler_ = HPX_FORWARD(Handler, handler);
+            postprocess_ = HPX_FORWARD(Postprocess, postprocess);
+            HPX_TEST(!writing);
+            writing = shared_from_this();
         }
+
+        // may start the next message
+        static void complete(std::error_code const& ec)
+        {
+            auto const connection = std::exchange(writing, nullptr);
+            auto handler = HPX_MOVE(connection->handler_);
+            auto postprocess = HPX_MOVE(connection->postprocess_);
+            handler(ec);
+            connection->buffer_.clear();
+            postprocess(ec, hpx::parcelset::locality(locality()), connection);
+        }
+
+        // the connection whose message is being sent
+        static inline std::shared_ptr<sender> writing;
+
+    private:
+        callback_fn_type handler_;
+        hpx::move_only_function<void(std::error_code const&,
+            hpx::parcelset::locality const&, std::shared_ptr<sender>)>
+            postprocess_;
     };
 
     class parcelport;
@@ -127,14 +159,17 @@ namespace flush_test {
         using sender_type = sender;
 
         // The background work completes one of num_messages after each
-        // interval, none if that is zero.
+        // interval, none if that is zero. If immediate is false, it completes
+        // the messages with the queued parcels in the same way.
         parcelport(hpx::util::runtime_configuration const& ini,
             hpx::threads::policies::callback_notifier const& notifier,
-            std::size_t num_messages, std::chrono::milliseconds interval)
+            std::size_t num_messages, std::chrono::milliseconds interval,
+            bool immediate = true)
           : base_type(ini, hpx::parcelset::locality(locality()), notifier)
           , interval_(interval)
           , last_(std::chrono::steady_clock::now())
           , pending_(num_messages)
+          , immediate_(immediate)
         {
         }
 
@@ -148,31 +183,43 @@ namespace flush_test {
             std::size_t, hpx::parcelset::parcelport_background_mode)
         {
             auto const now = std::chrono::steady_clock::now();
-            if (pending_ == 0 || interval_ == 0ms || now - last_ < interval_)
+            if (pending_sends() == 0 || interval_ == 0ms ||
+                now - last_ < interval_)
             {
                 return false;
             }
             last_ = now;
-            --pending_;
             ++completed;
+            if (sender::writing)
+            {
+                sender::complete(std::error_code());
+            }
+            else
+            {
+                --pending_;
+            }
             return true;
         }
 
         std::size_t pending_sends() const noexcept
         {
-            return pending_;
+            return pending_ + (sender::writing ? 1 : 0);
         }
 
         void abort_outgoing_connections(std::error_code const& ec)
         {
             reason = ec;
-            aborted += pending_;
+            aborted += pending_sends();
             pending_ = 0;
+            if (sender::writing)
+            {
+                sender::complete(ec);
+            }
         }
 
         bool can_send_immediate() const noexcept
         {
-            return true;
+            return immediate_;
         }
         bool can_send_immediate(hpx::parcelset::locality const&) const noexcept
         {
@@ -188,13 +235,29 @@ namespace flush_test {
         std::shared_ptr<sender> create_connection(
             hpx::parcelset::locality const&, hpx::error_code&)
         {
-            HPX_TEST(false);
-            return {};
+            HPX_TEST(!immediate_);
+            return std::make_shared<sender>();
         }
 
         void queue(write_handler_type handler)
         {
             hpx::parcelset::parcel p;
+            if (!immediate_)
+            {
+                // each one fills a message
+                p = hpx::parcelset::parcel(
+                    hpx::parcelset::detail::create_parcel::call(
+                        hpx::naming::get_gid_from_locality_id(1),
+                        hpx::naming::address(
+                            hpx::naming::get_gid_from_locality_id(1),
+                            hpx::components::to_int(hpx::components::
+                                    component_enum_type::plain_function),
+                            nullptr),
+                        nothing_action(), hpx::launch::async));
+                p.size() =
+                    static_cast<std::size_t>(get_max_outbound_message_size());
+                p.buffer_size() = 4096;    // more than it needs
+            }
             this->enqueue_parcels(
                 hpx::parcelset::locality(locality()), &p, &handler, 1);
         }
@@ -221,6 +284,7 @@ namespace flush_test {
         std::chrono::milliseconds interval_;
         std::chrono::steady_clock::time_point last_;
         std::size_t pending_;
+        bool immediate_;
     };
 }    // namespace flush_test
 
@@ -233,6 +297,9 @@ int main(int argc, char** argv)
         argc > 0 ? argv[0] : "", hpx::runtime_mode::console, config);
     hpx::threads::policies::callback_notifier const notifier;
 
+    // the runtime does this when it starts: the parcels need the action's id
+    hpx::actions::detail::action_registry::instance().fill_missing_typenames();
+
     // slow: takes 1 s altogether
     {
         flush_test::parcelport pp(ini, notifier, 10, 100ms);
@@ -240,6 +307,33 @@ int main(int argc, char** argv)
         pp.initialized();
         pp.stop();
         HPX_TEST_EQ(pp.completed, std::size_t(10));
+        HPX_TEST_EQ(pp.aborted, std::size_t(0));
+        HPX_TEST(!pp.reason);
+    }
+
+    // slow, and each message that completes leads to the next one
+    {
+        flush_test::parcelport pp(ini, notifier, 0, 200ms, false);
+        HPX_TEST(pp.run(false));
+        pp.initialized();
+
+        int sent = 0;
+        int failed = 0;
+        std::function<void()> const send = [&] {
+            pp.queue(
+                [&](std::error_code const& ec, hpx::parcelset::parcel const&) {
+                    ++(ec ? failed : sent);
+                    if (!ec && sent != 5)
+                    {
+                        send();
+                    }
+                });
+        };
+        send();
+        pp.stop();
+        HPX_TEST_EQ(sent, 5);
+        HPX_TEST_EQ(failed, 0);
+        HPX_TEST_EQ(pp.completed, std::size_t(5));
         HPX_TEST_EQ(pp.aborted, std::size_t(0));
         HPX_TEST(!pp.reason);
     }

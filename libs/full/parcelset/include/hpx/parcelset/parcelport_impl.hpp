@@ -594,8 +594,9 @@ namespace hpx::parcelset {
             }
         }
 
-        // Goes down whenever a send completes. A message may be counted
-        // twice, which makes no difference for that.
+        // Goes down when a send completes, unless the next one was started
+        // since (see completed_sends_). A message may be counted twice, which
+        // makes no difference for that.
         std::size_t outstanding_sends()
         {
             return static_cast<std::size_t>(
@@ -638,6 +639,8 @@ namespace hpx::parcelset {
             };
             restart_time_limit();
             std::size_t outstanding = outstanding_sends();
+            std::size_t completed =
+                completed_sends_.load(std::memory_order_relaxed);
             hpx::util::yield_while(
                 [&] {
                     if (!pending())
@@ -654,11 +657,15 @@ namespace hpx::parcelset {
                                       do_background_work::value)
                     {
                         std::size_t const now_outstanding = outstanding_sends();
-                        if (now_outstanding < outstanding)
+                        std::size_t const now_completed =
+                            completed_sends_.load(std::memory_order_relaxed);
+                        if (now_outstanding < outstanding ||
+                            now_completed != completed)
                         {
                             restart_time_limit();
                         }
                         outstanding = now_outstanding;
+                        completed = now_completed;
                     }
                     return !flush_has_timed_out();
                 },
@@ -1707,6 +1714,8 @@ namespace hpx::parcelset {
             std::shared_ptr<connection> sender_connection)
         {
             HPX_ASSERT(operations_in_flight_ != 0);
+            completed_sends_.fetch_add(1, std::memory_order_relaxed);
+
             // A shutdown flush must also wait for handlers of queued parcels.
             auto finish_operation = hpx::experimental::scope_exit(
                 [this] { --operations_in_flight_; });
@@ -1860,6 +1869,11 @@ namespace hpx::parcelset {
         int archive_flags_;
         bool receive_device_memory_ = false;
         hpx::util::atomic_count operations_in_flight_;
+
+        // The sends that have given their connection back. A completed send
+        // may start the next one before it leaves operations_in_flight_, so
+        // that count alone doesn't show that the sends go on.
+        std::atomic<std::size_t> completed_sends_ = 0;
 
         // get_connection_and_send_parcels calls running on HPX threads
         hpx::util::atomic_count sends_on_hpx_threads_;
