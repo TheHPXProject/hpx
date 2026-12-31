@@ -1184,6 +1184,11 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct find_if : public algorithm<find_if<FwdIter>, FwdIter>
         {
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename F, typename Proj = hpx::identity>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_find_if_t<policy_kind_t<ExPolicy>>, Iter, F, Proj>;
+
             constexpr find_if() noexcept
               : algorithm<find_if, FwdIter>("find_if")
             {
@@ -1255,8 +1260,11 @@ namespace hpx::parallel {
                     return first;
                 };
 
+                using handler =
+                    util::detail::handle_part_exceptions_t<policy_type,
+                        calls_with_packs<ExPolicy, Iter, Sent, F, Proj>>;
                 using partitioner_type =
-                    util::partitioner<policy_type, Iter, void>;
+                    util::partitioner<policy_type, Iter, void, handler>;
                 return partitioner_type::call_with_index(
                     HPX_FORWARD(decltype(policy), policy), first, count, 1,
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
@@ -1294,6 +1302,12 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct find_if_not : public algorithm<find_if_not<FwdIter>, FwdIter>
         {
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename F, typename Proj = hpx::identity>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_find_if_not_t<policy_kind_t<ExPolicy>>, Iter, F,
+                Proj>;
+
             constexpr find_if_not() noexcept
               : algorithm<find_if_not, FwdIter>("find_if_not")
             {
@@ -1365,8 +1379,11 @@ namespace hpx::parallel {
                     return first;
                 };
 
+                using handler =
+                    util::detail::handle_part_exceptions_t<policy_type,
+                        calls_with_packs<ExPolicy, Iter, Sent, F, Proj>>;
                 using partitioner_type =
-                    util::partitioner<policy_type, Iter, void>;
+                    util::partitioner<policy_type, Iter, void, handler>;
                 return partitioner_type::call_with_index(
                     HPX_FORWARD(decltype(policy), policy), first, count, 1,
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
@@ -1409,6 +1426,13 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct find_end : public algorithm<find_end<FwdIter>, FwdIter>
         {
+            template <typename ExPolicy, typename Iter1, typename Sent1,
+                typename Iter2, typename Sent2, typename Pred, typename Proj1,
+                typename Proj2>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_find_end_t<policy_kind_t<ExPolicy>>, Iter1, Iter2,
+                Pred, Proj1, Proj2>;
+
             constexpr find_end() noexcept
               : algorithm<find_end, FwdIter>("find_end")
             {
@@ -1516,8 +1540,12 @@ namespace hpx::parallel {
                     return first1;
                 };
 
+                using handler =
+                    util::detail::handle_part_exceptions_t<policy_type,
+                        calls_with_packs<ExPolicy, Iter1, Sent1, Iter2, Sent2,
+                            Pred, Proj1, Proj2>>;
                 using partitioner_type =
-                    util::partitioner<policy_type, Iter1, void>;
+                    util::partitioner<policy_type, Iter1, void, handler>;
                 return partitioner_type::call_with_index(
                     HPX_FORWARD(decltype(policy), policy), first1,
                     partitioner_count, 1,
@@ -1560,6 +1588,13 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct find_first_of : public algorithm<find_first_of<FwdIter>, FwdIter>
         {
+            template <typename ExPolicy, typename Iter1, typename Sent1,
+                typename Iter2, typename Sent2, typename Pred, typename Proj1,
+                typename Proj2>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_find_first_of_t<policy_kind_t<ExPolicy>>, Iter1,
+                Iter2, Pred, Proj1, Proj2>;
+
             constexpr find_first_of() noexcept
               : algorithm<find_first_of, FwdIter>("find_first_of")
             {
@@ -1661,8 +1696,12 @@ namespace hpx::parallel {
                     return first;
                 };
 
+                using handler =
+                    util::detail::handle_part_exceptions_t<policy_type,
+                        calls_with_packs<ExPolicy, FwdIter, Sent1, FwdIter2,
+                            Sent2, Pred, Proj1, Proj2>>;
                 using partitioner_type =
-                    util::partitioner<policy_type, FwdIter, void>;
+                    util::partitioner<policy_type, FwdIter, void, handler>;
                 return partitioner_type::call_with_index(
                     HPX_FORWARD(decltype(policy), policy), first, work_count, 1,
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
@@ -2159,6 +2198,11 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename FwdIter>
     struct find_last_if : public algorithm<find_last_if<FwdIter>, FwdIter>
     {
+        template <typename ExPolicy, typename Iter, typename Sent, typename F,
+            typename Proj = hpx::identity>
+        static constexpr bool calls_with_packs = parts_call_with_packs_v<
+            sequential_find_last_if_t<policy_kind_t<ExPolicy>>, Iter, F, Proj>;
+
         constexpr find_last_if() noexcept
           : algorithm<find_last_if, FwdIter>("find_last_if")
         {
@@ -2238,7 +2282,10 @@ namespace hpx::parallel::detail {
                 return first;
             };
 
-            using partitioner_type = util::partitioner<policy_type, Iter, void>;
+            using handler = util::detail::handle_part_exceptions_t<policy_type,
+                calls_with_packs<ExPolicy, Iter, Sent, F, Proj>>;
+            using partitioner_type =
+                util::partitioner<policy_type, Iter, void, handler>;
 
             return partitioner_type::call_with_index(
                 HPX_FORWARD(decltype(policy), policy), first, count, 1,
@@ -2276,6 +2323,12 @@ namespace hpx::parallel::detail {
     struct find_last_if_not
       : public algorithm<find_last_if_not<FwdIter>, FwdIter>
     {
+        template <typename ExPolicy, typename Iter, typename Sent, typename F,
+            typename Proj = hpx::identity>
+        static constexpr bool calls_with_packs = parts_call_with_packs_v<
+            sequential_find_last_if_not_t<policy_kind_t<ExPolicy>>, Iter, F,
+            Proj>;
+
         constexpr find_last_if_not() noexcept
           : algorithm<find_last_if_not, FwdIter>("find_last_if_not")
         {
@@ -2355,7 +2408,10 @@ namespace hpx::parallel::detail {
                 return first;
             };
 
-            using partitioner_type = util::partitioner<policy_type, Iter, void>;
+            using handler = util::detail::handle_part_exceptions_t<policy_type,
+                calls_with_packs<ExPolicy, Iter, Sent, F, Proj>>;
+            using partitioner_type =
+                util::partitioner<policy_type, Iter, void, handler>;
 
             return partitioner_type::call_with_index(
                 HPX_FORWARD(decltype(policy), policy), first, count, 1,

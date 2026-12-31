@@ -223,6 +223,13 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename FwdIter, typename Sent>
     struct search final : public algorithm<search<FwdIter, Sent>, FwdIter>
     {
+        template <typename ExPolicy, typename Iter, typename Sent_,
+            typename Iter2, typename Sent2, typename Pred, typename Proj1,
+            typename Proj2>
+        static constexpr bool calls_with_packs = parts_call_with_packs_v<
+            sequential_search_t<policy_kind_t<ExPolicy>>, Iter, Iter2, Pred,
+            Proj1, Proj2>;
+
         constexpr search() noexcept
           : algorithm<search, FwdIter>("search")
         {
@@ -296,9 +303,12 @@ namespace hpx::parallel::detail {
                     HPX_FORWARD(ExPolicy, orgpolicy),
                     hpx::threads::thread_placement_hint::breadth_first);
             using policy_type = std::decay_t<decltype(policy)>;
+            using handler = util::detail::handle_part_exceptions_t<policy_type,
+                calls_with_packs<ExPolicy, FwdIter, Sent, FwdIter2, Sent2, Pred,
+                    Proj1, Proj2>>;
             using partitioner =
                 hpx::parallel::util::partitioner<decltype(policy), FwdIter,
-                    void>;
+                    void, handler>;
 
             // an iteration has the size of the comparison of two elements:
             // most positions don't match the first element of the sequence

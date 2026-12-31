@@ -312,6 +312,12 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct remove_if : public algorithm<remove_if<FwdIter>, FwdIter>
         {
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename Pred, typename Proj>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_remove_if_t<policy_kind_t<ExPolicy>>, Iter, Pred,
+                Proj>;
+
             constexpr remove_if() noexcept
               : algorithm<remove_if, FwdIter>("remove_if")
             {
@@ -398,8 +404,10 @@ namespace hpx::parallel {
                         HPX_MOVE(exec), params, first, count, HPX_MOVE(runs));
                 };
 
-                return util::partitioner<ExPolicy, Iter, part_result>::call(
-                    HPX_FORWARD(ExPolicy, policy), first, count,
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, Iter, Sent, Pred, Proj>>;
+                return util::partitioner<ExPolicy, Iter, part_result,
+                    handler>::call(HPX_FORWARD(ExPolicy, policy), first, count,
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                     hpx::unwrapping(HPX_MOVE(f2)));
             }
@@ -448,7 +456,9 @@ namespace hpx::parallel {
                         first, flags.get(), static_cast<std::size_t>(count));
                 };
 
-                return util::partitioner<ExPolicy, Iter, void>::call(
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, Iter, Sent, Pred, Proj>>;
+                return util::partitioner<ExPolicy, Iter, void, handler>::call(
                     HPX_FORWARD(ExPolicy, policy),
                     zip_iterator(first, flags.get()), count,
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),

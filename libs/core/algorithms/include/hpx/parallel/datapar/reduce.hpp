@@ -882,6 +882,32 @@ namespace hpx::parallel::detail {
             iteration_factors::reduce_kernel;
     };
 
+    // (see parts_call_with_packs)
+    template <typename ExPolicy, typename Iter, typename T, typename Reduce>
+        requires(
+            datapar_reduce_applies<ExPolicy, T, Reduce, hpx::identity, Iter>())
+    struct parts_call_with_packs<sequential_reduce_t<ExPolicy>, Iter, T, Reduce>
+      : std::true_type
+    {
+    };
+
+    template <typename ExPolicy, typename Iter, typename T, typename Reduce,
+        typename Convert>
+        requires(datapar_reduce_applies<ExPolicy, T, Reduce, Convert, Iter>())
+    struct parts_call_with_packs<sequential_reduce_t<ExPolicy>, Iter, T, Reduce,
+        Convert> : std::true_type
+    {
+    };
+
+    template <typename ExPolicy, typename Iter1, typename Iter2, typename T,
+        typename Reduce, typename Convert>
+        requires(datapar_reduce_applies<ExPolicy, T, Reduce, Convert, Iter1,
+            Iter2>())
+    struct parts_call_with_packs<sequential_reduce_t<ExPolicy>, Iter1, Iter2, T,
+        Reduce, Convert> : std::true_type
+    {
+    };
+
     // Whether the parts of reduce and transform_reduce with ExPolicy on a
     // range of Iter (a zip_iterator of the two ranges for the binary
     // transform_reduce), Iteration their loop body (see detail/reduce.hpp),

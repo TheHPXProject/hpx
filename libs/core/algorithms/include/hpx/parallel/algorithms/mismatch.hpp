@@ -606,6 +606,13 @@ namespace hpx::parallel {
         struct mismatch_binary
           : public algorithm<mismatch_binary<IterPair>, IterPair>
         {
+            template <typename ExPolicy, typename Iter1, typename Sent1,
+                typename Iter2, typename Sent2, typename F, typename Proj1,
+                typename Proj2>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_mismatch_binary_t<policy_kind_t<ExPolicy>>, Iter1,
+                Iter2, F, Proj1, Proj2>;
+
             constexpr mismatch_binary() noexcept
               : algorithm<mismatch_binary, IterPair>("mismatch_binary")
             {
@@ -687,8 +694,12 @@ namespace hpx::parallel {
                     return {first1, first2};
                 };
 
+                using handler =
+                    util::detail::handle_part_exceptions_t<policy_type,
+                        calls_with_packs<ExPolicy, Iter1, Sent1, Iter2, Sent2,
+                            F, Proj1, Proj2>>;
                 using partitioner_type = util::partitioner<policy_type,
-                    util::in_in_result<Iter1, Iter2>, void>;
+                    util::in_in_result<Iter1, Iter2>, void, handler>;
 
                 return partitioner_type::call_with_index(
                     HPX_FORWARD(decltype(policy), policy),
@@ -755,6 +766,12 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename IterPair>
         struct mismatch : public algorithm<mismatch<IterPair>, IterPair>
         {
+            template <typename ExPolicy, typename Iter1, typename Sent,
+                typename Iter2, typename F>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_mismatch_t<policy_kind_t<ExPolicy>>, Iter1, Iter2,
+                F>;
+
             constexpr mismatch() noexcept
               : algorithm<mismatch, IterPair>("mismatch")
             {
@@ -830,8 +847,11 @@ namespace hpx::parallel {
                     return std::make_pair(first1, first2);
                 };
 
+                using handler = util::detail::handle_part_exceptions_t<
+                    policy_type,
+                    calls_with_packs<ExPolicy, FwdIter1, Sent, FwdIter2, F>>;
                 using partitioner_type =
-                    util::partitioner<policy_type, IterPair, void>;
+                    util::partitioner<policy_type, IterPair, void, handler>;
                 return partitioner_type::call_with_index(
                     HPX_FORWARD(decltype(policy), policy),
                     zip_iterator(first1, first2), count, 1,

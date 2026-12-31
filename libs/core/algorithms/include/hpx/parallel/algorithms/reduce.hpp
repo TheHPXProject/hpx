@@ -455,6 +455,11 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename T>
         struct reduce : public algorithm<reduce<T>, T>
         {
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename T_, typename Reduce>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_reduce_t<policy_kind_t<ExPolicy>>, Iter, T, Reduce>;
+
             constexpr reduce() noexcept
               : algorithm<reduce, T>("reduce")
             {
@@ -486,6 +491,9 @@ namespace hpx::parallel {
                     }
                 }
 
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, FwdIterB, FwdIterE, T_, Reduce>>;
+
                 if constexpr (std::is_convertible_v<
                                   std::iter_reference_t<FwdIterB>, T>)
                 {
@@ -503,7 +511,7 @@ namespace hpx::parallel {
                                 FwdIterB, T, reduce_type>,
                             r, first));
 
-                    return util::partitioner<ExPolicy, T>::call(
+                    return util::partitioner<ExPolicy, T, T, handler>::call(
                         HPX_FORWARD(ExPolicy, policy), first,
                         detail::distance(first, last), HPX_MOVE(f1),
                         hpx::unwrapping([init = HPX_FORWARD(T_, init),
@@ -561,8 +569,8 @@ namespace hpx::parallel {
                                 FwdIterB, T, Reduce>,
                             r, first));
 
-                    return util::partitioner<ExPolicy, T, part_result>::call(
-                        HPX_FORWARD(ExPolicy, policy), first,
+                    return util::partitioner<ExPolicy, T, part_result,
+                        handler>::call(HPX_FORWARD(ExPolicy, policy), first,
                         detail::distance(first, last), HPX_MOVE(f1),
                         hpx::unwrapping([init = HPX_FORWARD(T_, init),
                                             r = HPX_FORWARD(Reduce, r)](

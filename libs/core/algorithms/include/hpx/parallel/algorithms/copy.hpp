@@ -540,6 +540,12 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename IterPair>
         struct copy_if : public algorithm<copy_if<IterPair>, IterPair>
         {
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename OutIter, typename Pred, typename Proj = hpx::identity>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_copy_if_t<policy_kind_t<ExPolicy>>, Iter, Pred,
+                Proj>;
+
             constexpr copy_if() noexcept
               : algorithm<copy_if, IterPair>("copy_if")
             {
@@ -612,8 +618,12 @@ namespace hpx::parallel {
                     init.out = dest;
 
                 using hpx::get;
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, FwdIter1, FwdIter2, FwdIter3,
+                        Pred, Proj>>;
                 typedef util::scan_partitioner<ExPolicy,
-                    util::in_out_result<FwdIter1, FwdIter3>, scan_result>
+                    util::in_out_result<FwdIter1, FwdIter3>, scan_result, void,
+                    handler>
                     scan_partitioner_type;
 
                 // an iteration of step 1 has the size of the predicate called

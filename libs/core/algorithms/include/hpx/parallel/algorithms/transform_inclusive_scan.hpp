@@ -327,6 +327,7 @@ namespace hpx {
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <exception>
 #include <iterator>
 #include <optional>
 #include <type_traits>
@@ -346,6 +347,19 @@ namespace hpx::parallel {
         struct transform_inclusive_scan
           : public algorithm<transform_inclusive_scan<IterPair>, IterPair>
         {
+            // (without an initial value, T is the operation: the scan starts with
+            // the first converted element)
+            template <typename ExPolicy, typename InIter, typename Sent,
+                typename OutIter, typename Conv, typename T, typename Op = void>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_transform_inclusive_scan_n_t<
+                    policy_kind_no_unseq_t<ExPolicy>>,
+                InIter, OutIter,
+                typename std::conditional_t<std::is_void_v<Op>,
+                    std::invoke_result<Conv&, std::iter_reference_t<InIter>>,
+                    std::type_identity<T>>::type,
+                std::conditional_t<std::is_void_v<Op>, T, Op>, Conv>;
+
             constexpr transform_inclusive_scan() noexcept
               : algorithm<transform_inclusive_scan, IterPair>(
                     "transform_inclusive_scan")
@@ -462,9 +476,12 @@ namespace hpx::parallel {
                     sequential_scan_update_n<ExPolicy>(dst, part_size, val, op);
                 };
 
-                return util::scan_partitioner<ExPolicy, result_type, T>::call(
-                    HPX_FORWARD(ExPolicy, policy), zip_iterator(first, dest),
-                    count, init,
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, FwdIter1, Sent, FwdIter2, Conv,
+                        T, Op>>;
+                return util::scan_partitioner<ExPolicy, result_type, T, void,
+                    handler>::call(HPX_FORWARD(ExPolicy, policy),
+                    zip_iterator(first, dest), count, init,
                     // step 1 performs first part of scan algorithm
                     with_task_size(HPX_MOVE(f1), size1),
                     // step 2 propagates the partition results from left
@@ -563,8 +580,11 @@ namespace hpx::parallel {
                     sequential_scan_update_n<ExPolicy>(dst, part_size, val, op);
                 };
 
-                return util::scan_partitioner<ExPolicy, result_type,
-                    value_type>::
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, FwdIter1, Sent, FwdIter2, Conv,
+                        value_type, Op>>;
+                return util::scan_partitioner<ExPolicy, result_type, value_type,
+                    void, handler>::
                     call_with_initializer(
                         HPX_FORWARD(ExPolicy, policy),
                         zip_iterator(first, dest),
@@ -601,22 +621,42 @@ namespace hpx::parallel {
                         HPX_FORWARD(ExPolicy, policy), first, last, dest,
                         HPX_FORWARD(Conv, conv), HPX_FORWARD(Op, op));
                 }
-                else if (first != last)
-                {
-                    auto init = HPX_INVOKE(conv, *first);
-
-                    *dest++ = init;
-                    return parallel(HPX_FORWARD(ExPolicy, policy), ++first,
-                        last, dest, HPX_FORWARD(Conv, conv), HPX_MOVE(init),
-                        HPX_FORWARD(Op, op));
-                }
-
                 else
                 {
                     using result_type = util::in_out_result<FwdIter1, FwdIter2>;
                     using result =
                         util::detail::algorithm_result<ExPolicy, result_type>;
-                    return result::get(std::move(result_type{first, dest}));
+
+                    if (first == last)
+                    {
+                        return result::get(std::move(result_type{first, dest}));
+                    }
+
+                    // The first element is converted outside of the parts, an
+                    // exception has the effect of one thrown by a part.
+                    try
+                    {
+                        auto init = HPX_INVOKE(conv, *first);
+
+                        *dest++ = init;
+                        return parallel(HPX_FORWARD(ExPolicy, policy), ++first,
+                            last, dest, HPX_FORWARD(Conv, conv), HPX_MOVE(init),
+                            HPX_FORWARD(Op, op));
+                    }
+                    catch (...)
+                    {
+                        if constexpr (calls_with_packs<ExPolicy, FwdIter1, Sent,
+                                          FwdIter2, Conv, Op>)
+                        {
+                            exception_list_termination_handler();
+                        }
+                        else
+                        {
+                            return result::get(detail::handle_exception<
+                                ExPolicy,
+                                result_type>::call(std::current_exception()));
+                        }
+                    }
                 }
             }
         };

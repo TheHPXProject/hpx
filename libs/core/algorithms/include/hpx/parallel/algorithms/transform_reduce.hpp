@@ -458,6 +458,12 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename T>
         struct transform_reduce : public algorithm<transform_reduce<T>, T>
         {
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename T_, typename Reduce, typename Convert>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_reduce_t<policy_kind_t<ExPolicy>>, Iter, T, Reduce,
+                Convert>;
+
             constexpr transform_reduce() noexcept
               : algorithm<transform_reduce, T>("transform_reduce")
             {
@@ -505,7 +511,10 @@ namespace hpx::parallel {
                             T, reduce_type, convert_type>,
                         conv, first));
 
-                return util::partitioner<ExPolicy, T>::call(
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, Iter, Sent, T_, Reduce,
+                        Convert>>;
+                return util::partitioner<ExPolicy, T, T, handler>::call(
                     HPX_FORWARD(ExPolicy, policy), first,
                     detail::distance(first, last), HPX_MOVE(f1),
                     hpx::unwrapping([init = HPX_FORWARD(T_, init),
@@ -527,6 +536,12 @@ namespace hpx::parallel {
         struct transform_reduce_binary
           : public algorithm<transform_reduce_binary<T>, T>
         {
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename Iter2, typename T_, typename Op1, typename Op2>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_reduce_t<policy_kind_t<ExPolicy>>, Iter, Iter2, T,
+                Op1, Op2>;
+
             constexpr transform_reduce_binary() noexcept
               : algorithm<transform_reduce_binary, T>("transform_reduce_binary")
             {
@@ -581,7 +596,10 @@ namespace hpx::parallel {
                             Iter2, T, reduce_type, convert_type>,
                         op2, first1, first2));
 
-                return util::partitioner<ExPolicy, T>::call(
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, Iter, Sent, Iter2, T_, Op1,
+                        Op2>>;
+                return util::partitioner<ExPolicy, T, T, handler>::call(
                     HPX_FORWARD(ExPolicy, policy), zip_iterator(first1, first2),
                     count, HPX_MOVE(f1),
                     [init = HPX_FORWARD(T_, init), op1 = HPX_FORWARD(Op1, op1)](

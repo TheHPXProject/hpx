@@ -416,6 +416,31 @@ namespace hpx::parallel::detail {
             op, hpx::traits::identity_projection_for(conv));
     }
 
+    // (see parts_call_with_packs) The operation of a scan is one HPX knows,
+    // only the conversion can be a function of the user. The kernel may call it
+    // with the elements (see datapar_scan_conversion_kind).
+    template <typename ExPolicy, typename InIter, typename OutIter, typename T,
+        typename Op, typename Conv>
+        requires(
+            datapar_scan_conversion<ExPolicy, InIter, OutIter, T, Op, Conv>() ==
+            datapar_scan_conversion_kind::packs)
+    struct parts_call_with_packs<
+        sequential_transform_inclusive_scan_n_t<ExPolicy>, InIter, OutIter, T,
+        Op, Conv> : std::true_type
+    {
+    };
+
+    template <typename ExPolicy, typename InIter, typename OutIter, typename T,
+        typename Op, typename Conv>
+        requires(
+            datapar_scan_conversion<ExPolicy, InIter, OutIter, T, Op, Conv>() ==
+            datapar_scan_conversion_kind::packs)
+    struct parts_call_with_packs<
+        sequential_transform_exclusive_scan_n_t<ExPolicy>, InIter, OutIter, T,
+        Op, Conv> : std::true_type
+    {
+    };
+
     ///////////////////////////////////////////////////////////////////////////
     // Step 3 of the parallel scans: combines val with each of count elements
     // from dest (*dest = op(val, *dest)), whole packs of Packs, then the

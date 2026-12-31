@@ -577,6 +577,12 @@ namespace hpx::parallel {
             static constexpr written_elements writes =
                 written_elements::arguments;
 
+            template <typename ExPolicy, typename Iter_, typename Sent,
+                typename F, typename T, typename Proj>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_replace_if_t<policy_kind_t<ExPolicy>>, Iter_, F, T,
+                Proj>;
+
             constexpr replace_if() noexcept
               : algorithm<replace_if, Iter>("replace_if")
             {
@@ -616,7 +622,9 @@ namespace hpx::parallel {
 
                 auto const size = replace_if_task_size<std::decay_t<ExPolicy>,
                     FwdIter, iteration_type>::call(f1, first);
-                return util::foreach_partitioner<ExPolicy>::call(
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, FwdIter, Sent, F, T, Proj>>;
+                return util::foreach_partitioner<ExPolicy, void, handler>::call(
                     HPX_FORWARD(ExPolicy, policy), first, count,
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                     hpx::identity_v);
@@ -699,6 +707,12 @@ namespace hpx::parallel {
         struct replace_copy_if
           : public algorithm<replace_copy_if<IterPair>, IterPair>
         {
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename OutIter, typename F, typename T, typename Proj>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_replace_copy_if_t<policy_kind_t<ExPolicy>>, Iter,
+                OutIter, F, T, Proj>;
+
             constexpr replace_copy_if() noexcept
               : algorithm<replace_copy_if, IterPair>("replace_copy_if")
             {
@@ -743,8 +757,11 @@ namespace hpx::parallel {
 
                 auto const size = replace_if_task_size<std::decay_t<ExPolicy>,
                     zip_iterator, iteration_type>::call(f1, first);
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, FwdIter1, Sent, FwdIter2, F, T,
+                        Proj>>;
                 return util::detail::get_in_out_result(
-                    util::foreach_partitioner<ExPolicy>::call(
+                    util::foreach_partitioner<ExPolicy, void, handler>::call(
                         HPX_FORWARD(ExPolicy, policy),
                         zip_iterator(first, dest), count,
                         hpx::threads::detail::with_task_size(
