@@ -405,8 +405,8 @@ namespace hpx::threads::policies {
         struct due
         {
             scheduler_tuner_part* part;
-            std::uint32_t every;
-            std::uint32_t count;
+            std::uint64_t every;
+            std::uint64_t count;
         };
         std::vector<due> due_;
         std::chrono::milliseconds period_{0};
