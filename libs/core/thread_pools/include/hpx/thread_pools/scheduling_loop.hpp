@@ -225,6 +225,25 @@ namespace hpx::threads::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // Move the work left on the queues of workers that have left the scheduling
+    // loop to the queues of this worker, for a scheduler with work that
+    // stealing can't reach (e.g. queues only the worker that has left runs).
+    // Returns true if any work was moved.
+    template <typename SchedulingPolicy>
+    bool fetch_work_left(SchedulingPolicy& scheduler,
+        [[maybe_unused]] std::size_t const num_thread)
+    {
+        if constexpr (requires { scheduler.take_over_work(num_thread); })
+        {
+            return scheduler.take_over_work(num_thread);
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
     // A worker that took over (see scheduling_loop) calls this whenever it
     // finds no thread to run, instead of idling and of the checks for exiting
     // that the other workers do. Returns true if the worker has to leave the
@@ -244,13 +263,9 @@ namespace hpx::threads::detail {
             return true;
         }
 
-        // A scheduler with work stealing can't reach (e.g. queues only the
-        // worker that has left runs) moves it to this worker's queues in
-        // take_over_work.
-        if constexpr (requires { scheduler.take_over_work(num_thread); })
+        if (fetch_work_left(scheduler, num_thread))
         {
-            if (scheduler.take_over_work(num_thread))
-                return false;
+            return false;
         }
 
         // The work left may wait for the background work: a thread suspended
@@ -346,6 +361,10 @@ namespace hpx::threads::detail {
             return false;
         };
 
+        // Set once this worker has fetched work that was left on the queues of
+        // workers that have left the scheduling loop.
+        bool fetched_work_left = false;
+
         // A bound thread created on this worker runs only here: while one is
         // alive the worker must not leave, even if it is not queued yet (a
         // woken thread is marked pending before it is queued)
@@ -354,12 +373,50 @@ namespace hpx::threads::detail {
                               scheduler.has_live_bound_threads(num_thread);
                           })
             {
-                return scheduler.has_live_bound_threads(num_thread);
+                if (scheduler.has_live_bound_threads(num_thread))
+                    return true;
+
+                // A bound thread fetched from the queue of a worker that has
+                // left is bound to this worker now, but still belongs to the
+                // queue it was created on.
+                if (fetched_work_left)
+                {
+                    std::size_t const num_workers =
+                        scheduler.SchedulingPolicy::get_num_workers();
+                    for (std::size_t i = 0; i != num_workers; ++i)
+                    {
+                        if (scheduler.get_state(i).load(
+                                std::memory_order_relaxed) ==
+                                hpx::state::stopped &&
+                            scheduler.has_live_bound_threads(i))
+                        {
+                            return true;
+                        }
+                    }
+                }
             }
-            else
+            return false;
+        };
+
+        // The threads of this worker may wait for work that was put on the
+        // queues of a worker that has left already. Nobody else runs that work,
+        // and as this worker has to stay for its threads, it doesn't get to
+        // leave() to find it. Fetch it, but don't take over: other workers may
+        // still be in the loop, and this one goes on as before (polling,
+        // background work, backoff, exit checks). Only if the whole pool is
+        // stopping: if just this worker is removed, the others run the work.
+        // Returns true if any work was fetched.
+        auto const fetch_work_left_if_stopping = [&]() {
+            if (this_state.load(std::memory_order_relaxed) !=
+                    hpx::state::stopping ||
+                !scheduler.SchedulingPolicy::has_reached_state(
+                    hpx::state::stopping, std::memory_order_relaxed) ||
+                !fetch_work_left(scheduler, num_thread))
             {
                 return false;
             }
+            fetched_work_left = true;
+            return true;
         };
 
         // do background work in parcel layer and in agas
@@ -590,9 +647,21 @@ namespace hpx::threads::detail {
                             // Work-requesting schedulers still see an idle
                             // count of zero here.
                             bool steal = enable_stealing_staged;
-                            if (!steal && enable_stealing &&
+                            bool const stopping =
+                                this_state.load(std::memory_order_relaxed) ==
+                                hpx::state::stopping;
+                            bool const probe = !steal && enable_stealing;
+                            if ((probe || stopping) &&
                                 ++yields_without_work > steal_staged_threshold)
                             {
+                                yields_without_work = 0;
+
+                                // The thread may poll for something that only
+                                // work left on the queues of a stopped worker
+                                // does.
+                                if (stopping)
+                                    fetch_work_left_if_stopping();
+
                                 // Avoid scanning victims when a pending
                                 // thread in our own queue prevents stealing
                                 // staged work. has_work_for also sees pending
@@ -600,9 +669,11 @@ namespace hpx::threads::detail {
                                 // They do not prevent stealing, but a polling
                                 // worker never gets to them and skips this
                                 // probe while they remain pending.
-                                yields_without_work = 0;
-                                steal =
-                                    !scheduler.has_work_for(num_thread, false);
+                                if (probe)
+                                {
+                                    steal = !scheduler.has_work_for(
+                                        num_thread, false);
+                                }
                             }
                             scheduler.wait_or_add_new(num_thread, running,
                                 idle_loop_count, steal, added);
@@ -750,6 +821,12 @@ namespace hpx::threads::detail {
                                 thread_priority::default_, num_thread) == 0 &&
                             !has_live_bound_threads();
 
+                        if (!can_exit && !take_over &&
+                            fetch_work_left_if_stopping())
+                        {
+                            idle_loop_count = 0;
+                        }
+
                         if (can_exit)
                         {
                             if (!scheduler.has_scheduler_mode(
@@ -804,6 +881,10 @@ namespace hpx::threads::detail {
                     {
                         break;
                     }
+
+                    // the threads left may wait for something that only a
+                    // polling function completes (this skips the call below)
+                    scheduler.custom_polling_function();
                     continue;
                 }
 

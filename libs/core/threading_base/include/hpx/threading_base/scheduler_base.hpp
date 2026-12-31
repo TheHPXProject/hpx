@@ -543,6 +543,14 @@ namespace hpx::threads::policies {
         std::size_t select_active_pu(
             std::size_t num_thread, bool allow_fallback = false);
 
+        // The number of workers this scheduler was created for, also counting
+        // those that have left the scheduling loop
+        // (thread_pool_base::get_os_thread_count doesn't).
+        std::size_t get_num_workers() const noexcept
+        {
+            return states_.size();
+        }
+
         // allow to access/manipulate states
         std::atomic<hpx::state>& get_state(std::size_t num_thread);
         std::atomic<hpx::state> const& get_state(std::size_t num_thread) const;

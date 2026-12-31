@@ -213,7 +213,9 @@
 //    can run nowhere else. The last worker to leave takes over the work left
 //    on the queues of the workers that have left (take_over_work): stealing
 //    can't reach all of it (bound threads, victims limited to some NUMA
-//    domains, and low priority tasks converted by the last worker only).
+//    domains, and low priority tasks converted by the last worker only). A
+//    worker that has to stay for its own threads fetches that work as well,
+//    as its threads may wait for it.
 //
 // 8. Memory layout
 //
@@ -2460,32 +2462,20 @@ namespace hpx::threads::policies {
             return queues_[num_thread].bound_queue_->get_thread_count() != 0;
         }
 
-        // Called by the scheduling loop of the last worker to leave during
-        // shutdown while it takes over the work left (see scheduling_loop).
-        // Stealing can't reach all of it: the victims of a worker may not
-        // include the workers of other NUMA domains, nobody but its owner
-        // runs a worker's bound threads, and only the last worker converts the
-        // low priority threads. Move the work left on the queues of workers
-        // that have left their scheduling loop to the queues of this worker.
-        // This returns true if any work was moved.
+        // Called by the scheduling loop during shutdown, by the last worker to
+        // leave and by workers that have to stay for their own threads (several
+        // may call this at the same time, see scheduling_loop). Stealing can't
+        // reach all of it: the victims of a worker may not include the workers
+        // of other NUMA domains, nobody but its owner runs a worker's bound
+        // threads, and only the last worker converts the low priority threads.
+        // Move the work left on the queues of workers that have left their
+        // scheduling loop to the queues of this worker. This returns true if
+        // any work was moved.
         bool take_over_work(std::size_t num_thread)
         {
             HPX_ASSERT(num_thread < num_queues_);
 
             std::size_t added = 0;
-
-            // pending threads, without applying the stealing minimum
-            auto const move_pending = [&added](thread_queue_type* from,
-                                          thread_queue_type* to) {
-                while (true)
-                {
-                    thread_id_ref_type thrd;
-                    if (!from->get_next_thread(thrd, false, true))
-                        return;
-                    to->schedule_thread(HPX_MOVE(thrd), true);
-                    ++added;
-                }
-            };
 
             thread_queue_type* this_queue = queues_[num_thread].queue_;
             thread_queue_type* this_high_priority_queue =
@@ -2502,30 +2492,27 @@ namespace hpx::threads::policies {
                     continue;
                 }
 
-                // staged threads (running == false skips the minimum)
+                auto const& victim = queues_[i];
                 if (i < num_high_priority_queues_)
                 {
-                    thread_queue_type* q = queues_[i].high_priority_queue_;
-                    this_high_priority_queue->wait_or_add_new(
-                        false, added, q, true);
-                    move_pending(q, this_high_priority_queue);
+                    this_high_priority_queue->take_over_work(
+                        added, victim.high_priority_queue_);
                 }
 
                 // bound threads stay bound, to this worker now
-                thread_queue_type* this_bound_queue =
-                    queues_[num_thread].bound_queue_;
-                thread_queue_type* q = queues_[i].bound_queue_;
-                this_bound_queue->wait_or_add_new(false, added, q, true);
-                move_pending(q, this_bound_queue);
+                queues_[num_thread].bound_queue_->take_over_work(
+                    added, victim.bound_queue_);
+                this_queue->take_over_work(added, victim.queue_);
+            }
 
-                q = queues_[i].queue_;
-                this_queue->wait_or_add_new(false, added, q, true);
-                move_pending(q, this_queue);
-
-                if (i == num_queues_ - 1)
-                {
-                    low_priority_queue_.wait_or_add_new(true, added);
-                }
+            // Only the last worker converts the low priority threads, and no
+            // worker runs them while the pool is stopping (see
+            // get_next_thread).
+            if (num_thread == num_queues_ - 1 ||
+                this->get_state(num_queues_ - 1)
+                        .load(std::memory_order_relaxed) == hpx::state::stopped)
+            {
+                this_queue->take_over_work(added, &low_priority_queue_);
             }
             return added != 0;
         }

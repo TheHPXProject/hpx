@@ -1661,6 +1661,35 @@ namespace hpx::threads::policies {
         }
 
         ///////////////////////////////////////////////////////////////////////
+        // Move all threads, staged and pending, from the queue of a worker that
+        // has left the scheduling loop to this one, and count them in added.
+        // Unlike wait_or_add_new this applies no minimum, and it also converts
+        // staged threads if this queue has pending ones: those may be waiting
+        // (yielding) for exactly that work. If another worker holds the lock,
+        // the staged threads are left for the next call.
+        void take_over_work(std::size_t& added, thread_queue* from)
+        {
+            // mostly there is nothing to move, avoid locking then
+            if (from->get_queue_length() == 0)
+                return;
+
+            {
+                std::unique_lock<mutex_type> lk(mtx_, std::try_to_lock);
+                while (lk.owns_lock() && add_new_always(added, from, lk, true))
+                {
+                }
+            }
+
+            thread_id_ref_type thrd;
+            while (from->get_next_thread(thrd, false, true))
+            {
+                schedule_thread(HPX_MOVE(thrd), true);
+                ++added;
+                thrd = thread_id_ref_type();
+            }
+        }
+
+        ///////////////////////////////////////////////////////////////////////
         bool dump_suspended_threads(
             [[maybe_unused]] std::size_t const num_thread,
             [[maybe_unused]] std::int64_t& idle_loop_count,

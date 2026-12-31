@@ -618,12 +618,13 @@ namespace hpx::threads::policies {
                        ->get_live_bound_thread_count() != 0;
         }
 
-        // Called by the scheduling loop of the last worker to leave during
-        // shutdown while it takes over the work left (see scheduling_loop).
-        // Stealing never takes bound threads, only their owner runs them: move
-        // the bound threads left on the queues of workers that have left their
-        // scheduling loop to the bound queue of this worker. This returns true
-        // if any work was moved.
+        // Called by the scheduling loop during shutdown, by the last worker to
+        // leave and by workers that have to stay for their own threads (several
+        // may call this at the same time, see scheduling_loop). Stealing never
+        // takes bound threads, only their owner runs them: move the bound
+        // threads left on the queues of workers that have left their scheduling
+        // loop to the bound queue of this worker. This returns true if any work
+        // was moved.
         bool take_over_work(std::size_t num_thread)
         {
             HPX_ASSERT(num_thread < num_workers_);
@@ -671,18 +672,18 @@ namespace hpx::threads::policies {
         //
         // Note: this scheduler ignores the running and enable_stealing
         // arguments (here and in wait_or_add_new) and steals as the scheduler
-        // mode says, also while the pool is stopping. That is what lets it
-        // shut down cleanly when work is posted to the queue of a worker that
-        // has already left its scheduling loop: the remaining workers keep
-        // stealing and run it (except for bound threads, which are never
-        // stolen, see take_over_work). The other schedulers stop stealing once
-        // running is false and rely on the last worker to leave taking the
-        // work over (see scheduling_loop and leave_scheduling_loop). If this
-        // scheduler starts to honor running or enable_stealing, it has to
-        // handle that shutdown case differently: the last worker taking over
-        // calls it with running and enable_stealing set to true, and it has to
-        // reach the work on the queues of workers that have left then, or
-        // move it in take_over_work (see scheduling_loop and
+        // mode says, also while the pool is stopping. That is what lets it shut
+        // down cleanly when work is posted to the queue of a worker that has
+        // already left its scheduling loop: the remaining workers keep stealing
+        // and run it (except for bound threads, which are never stolen, see
+        // take_over_work). The other schedulers stop stealing once running is
+        // false and rely on the workers still in the scheduling loop taking the
+        // work over (see scheduling_loop, take_over_work and
+        // leave_scheduling_loop). If this scheduler starts to honor running or
+        // enable_stealing, it has to handle that shutdown case differently: the
+        // last worker taking over calls it with running and enable_stealing set
+        // to true, and it has to reach the work on the queues of workers that
+        // have left then, or move it in take_over_work (see scheduling_loop and
         // local_workrequesting_scheduler). The test shutdown_left_work checks
         // this case.
         bool get_next_thread(std::size_t thread_num, bool running,

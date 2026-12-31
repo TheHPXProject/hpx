@@ -870,12 +870,12 @@ namespace hpx::threads::policies {
             return result;
         }
 
-        // Called by the scheduling loop of the last worker to leave during
-        // shutdown while it takes over the work left (see scheduling_loop).
-        // Stealing may not reach the workers of other NUMA domains: move the
-        // work left on the queues of workers that have left their scheduling
-        // loop to the queue of this worker. This returns true if any work was
-        // moved.
+        // Called by the scheduling loop during shutdown, by the last worker to
+        // leave and by workers that have to stay for their own threads (several
+        // may call this at the same time, see scheduling_loop). Stealing may
+        // not reach the workers of other NUMA domains: move the work left on
+        // the queues of workers that have left their scheduling loop to the
+        // queue of this worker. This returns true if any work was moved.
         bool take_over_work(std::size_t num_thread)
         {
             HPX_ASSERT(num_thread < queues_.size());
@@ -891,19 +891,7 @@ namespace hpx::threads::policies {
                     continue;
                 }
 
-                // staged threads (running == false skips the minimum)
-                thread_queue_type* q = queues_[i];
-                this_queue->wait_or_add_new(false, added, q, true);
-
-                // pending threads
-                while (true)
-                {
-                    thread_id_ref_type thrd;
-                    if (!q->get_next_thread(thrd, false, true))
-                        break;
-                    this_queue->schedule_thread(HPX_MOVE(thrd), true);
-                    ++added;
-                }
+                this_queue->take_over_work(added, queues_[i]);
             }
             return added != 0;
         }
