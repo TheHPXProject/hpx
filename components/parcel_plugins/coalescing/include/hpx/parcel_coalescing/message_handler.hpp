@@ -34,8 +34,6 @@ namespace hpx::plugins::parcel {
 
     namespace detail {
 
-        class live_handlers;
-
         struct histogram_collector_base
         {
             virtual ~histogram_collector_base() {}
@@ -145,6 +143,9 @@ namespace hpx::plugins::parcel {
         // register the given action
         static void register_action(char const* action, error_code& ec);
 
+        // notify the handlers about changes of the configuration
+        static void register_config_callbacks();
+
     protected:
         // put_parcel without its guard: takes p and f by moving them out,
         // throws only while it hasn't
@@ -157,8 +158,6 @@ namespace hpx::plugins::parcel {
             bool stop_buffering, bool cancel_timer);
 
     private:
-        friend class detail::live_handlers;
-
         void update_num_messages();
         void update_interval();
 

@@ -22,10 +22,13 @@
 #include <hpx/include/runtime.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <iostream>
+#include <memory>
 #include <ranges>
 #include <string>
+#include <system_error>
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -50,6 +53,47 @@ hpx::parcelset::parcel make_parcel(hpx::id_type const& there)
     return p;
 }
 
+void remove_handlers(hpx::id_type const& there)
+{
+    hpx::parcelset::parcelhandler& ph =
+        hpx::get_runtime_distributed().get_parcel_handler();
+
+    auto const endpoints = hpx::agas::resolve_locality(there.get_gid());
+    for (auto const& endpoint : *endpoints | std::views::values)
+    {
+        ph.remove_handler(endpoint);
+    }
+}
+
+// A handler that is alive is notified about changes.
+void test_change_reaches_handler(hpx::id_type const& there)
+{
+    hpx::parcelset::parcelhandler& ph =
+        hpx::get_runtime_distributed().get_parcel_handler();
+
+    // The first parcel creates the handler, with the interval of 100 us. With
+    // an interval of 60 s the next one stays in the buffer.
+    ph.sync_put_parcel(make_parcel(there));
+    hpx::set_config_entry(
+        "hpx.plugins.coalescing_message_handler.interval", "60000000");
+
+    auto const sent = std::make_shared<hpx::promise<void>>();
+    hpx::future<void> f = sent->get_future();
+    ph.put_parcel(make_parcel(there),
+        [sent](std::error_code const&, hpx::parcelset::parcel const&) {
+            sent->set_value();
+        });
+    HPX_TEST(f.wait_for(std::chrono::milliseconds(200)) ==
+        hpx::future_status::timeout);
+
+    // The handler sends what is in its buffer when it goes away.
+    remove_handlers(there);
+    f.get();
+
+    hpx::set_config_entry(
+        "hpx.plugins.coalescing_message_handler.interval", "100");
+}
+
 void test_removed_handler_callbacks(hpx::id_type const& there)
 {
     using hpx::performance_counters::performance_counter;
@@ -70,11 +114,7 @@ void test_removed_handler_callbacks(hpx::id_type const& there)
     HPX_TEST_EQ(parcels.get_value<std::int64_t>(hpx::launch::sync), 1);
     histogram.get_counter_values_array(hpx::launch::sync, false);
 
-    auto const endpoints = hpx::agas::resolve_locality(there.get_gid());
-    for (auto const& endpoint : *endpoints | std::views::values)
-    {
-        ph.remove_handler(endpoint);
-    }
+    remove_handlers(there);
 
     // The counters refer to the removed handler, which has no values anymore.
     HPX_TEST_EQ(parcels.get_value<std::int64_t>(hpx::launch::sync), 0);
@@ -91,10 +131,7 @@ void test_removed_handler_callbacks(hpx::id_type const& there)
     for (int i = 0; i != 1000; ++i)
     {
         ph.sync_put_parcel(make_parcel(there));
-        for (auto const& endpoint : *endpoints | std::views::values)
-        {
-            ph.remove_handler(endpoint);
-        }
+        remove_handlers(there);
     }
     hpx::set_config_entry(
         "hpx.plugins.coalescing_message_handler.interval", "100");
@@ -111,6 +148,7 @@ int hpx_main()
     }
 
     test_removed_handler_callbacks(localities[0]);
+    test_change_reaches_handler(localities[0]);
 
     return hpx::finalize();
 }
@@ -118,7 +156,9 @@ int hpx_main()
 int main(int argc, char* argv[])
 {
     hpx::init_params init_args;
-    init_args.cfg = {"hpx.parcel.message_handlers=1"};
+    init_args.cfg = {"hpx.parcel.message_handlers=1",
+        "hpx.plugins.coalescing_message_handler.interval!=100",
+        "hpx.plugins.coalescing_message_handler.allow_background_flush!=0"};
 
     HPX_TEST_EQ(hpx::init(argc, argv, init_args), 0);
     return hpx::util::report_errors();

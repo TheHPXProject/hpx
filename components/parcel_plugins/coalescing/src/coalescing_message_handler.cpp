@@ -15,6 +15,7 @@
 #include <boost/accumulators/accumulators.hpp>
 
 #include <hpx/assert.hpp>
+#include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
@@ -126,76 +127,50 @@ namespace hpx::plugins::parcel {
     }}    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
-    // The handlers that are notified about changes of the configuration. The
-    // configuration can't unregister a callback, so there is only one for each
-    // parameter, not one for each handler.
-    class detail::live_handlers
-    {
-    public:
-        static live_handlers& instance()
-        {
-            static live_handlers handlers;
-            return handlers;
-        }
+    namespace detail {
 
-        void add(std::shared_ptr<callback_target> const& target)
+        // The handlers that are notified about changes of the configuration.
+        // It can't unregister a callback, so there is only one for each
+        // parameter, not one for each handler.
+        class live_handlers
         {
-            register_callbacks();
+        public:
+            static live_handlers& instance()
+            {
+                static live_handlers handlers;
+                return handlers;
+            }
 
-            std::scoped_lock<hpx::spinlock> l(mtx_);
-            targets_.push_back(target);
-        }
-
-        void remove(std::shared_ptr<callback_target> const& target)
-        {
-            std::scoped_lock<hpx::spinlock> l(mtx_);
-            std::erase(targets_, target);
-        }
-
-    private:
-        void register_callbacks()
-        {
-            // each runtime has its own configuration
-            std::size_t const runtime = hpx::get_runtime_instance_number();
+            void add(std::shared_ptr<callback_target> const& target)
             {
                 std::scoped_lock<hpx::spinlock> l(mtx_);
-                if (std::exchange(registered_for_, runtime) == runtime)
+                targets_.push_back(target);
+            }
+
+            void remove(std::shared_ptr<callback_target> const& target)
+            {
+                std::scoped_lock<hpx::spinlock> l(mtx_);
+                std::erase(targets_, target);
+            }
+
+            void notify(void (coalescing_message_handler::*f)())
+            {
+                std::vector<std::shared_ptr<callback_target>> targets;
                 {
-                    return;
+                    std::scoped_lock<hpx::spinlock> l(mtx_);
+                    targets = targets_;
+                }
+                for (auto const& target : targets)
+                {
+                    target->invoke(f);
                 }
             }
 
-            set_config_entry_callback(
-                "hpx.plugins.coalescing_message_handler.num_messages",
-                [](std::string const&, std::string const&) {
-                    instance().notify(
-                        &coalescing_message_handler::update_num_messages);
-                });
-            set_config_entry_callback(
-                "hpx.plugins.coalescing_message_handler.interval",
-                [](std::string const&, std::string const&) {
-                    instance().notify(
-                        &coalescing_message_handler::update_interval);
-                });
-        }
-
-        void notify(void (coalescing_message_handler::*f)())
-        {
-            std::vector<std::shared_ptr<callback_target>> targets;
-            {
-                std::scoped_lock<hpx::spinlock> l(mtx_);
-                targets = targets_;
-            }
-            for (auto const& target : targets)
-            {
-                target->invoke(f);
-            }
-        }
-
-        hpx::spinlock mtx_;
-        std::vector<std::shared_ptr<callback_target>> targets_;
-        std::size_t registered_for_ = static_cast<std::size_t>(-1);
-    };
+        private:
+            hpx::spinlock mtx_;
+            std::vector<std::shared_ptr<callback_target>> targets_;
+        };
+    }    // namespace detail
 
     detail::callback_registration::callback_registration(
         coalescing_message_handler* handler)
@@ -208,6 +183,23 @@ namespace hpx::plugins::parcel {
     {
         live_handlers::instance().remove(target_);
         target_->detach();
+    }
+
+    // Each runtime has its own configuration, this is called once for each.
+    void coalescing_message_handler::register_config_callbacks()
+    {
+        set_config_entry_callback(
+            "hpx.plugins.coalescing_message_handler.num_messages",
+            [](std::string const&, std::string const&) {
+                detail::live_handlers::instance().notify(
+                    &coalescing_message_handler::update_num_messages);
+            });
+        set_config_entry_callback(
+            "hpx.plugins.coalescing_message_handler.interval",
+            [](std::string const&, std::string const&) {
+                detail::live_handlers::instance().notify(
+                    &coalescing_message_handler::update_interval);
+            });
     }
 
     void coalescing_message_handler::update_num_messages()
@@ -605,6 +597,32 @@ namespace hpx::plugins::parcel {
         if (&ec != &throws)
             ec = make_success_code();
     }
+
+    ///////////////////////////////////////////////////////////////////////////
+    // This function will be registered as a startup function for HPX below.
+    //
+    // That means it will be executed in a HPX-thread before hpx_main, but after
+    // the runtime has been initialized and started.
+    void startup()
+    {
+        install_coalescing_counter_types();
+        coalescing_message_handler::register_config_callbacks();
+    }
+
+    bool get_startup(
+        hpx::startup_function_type& startup_func, bool& pre_startup)
+    {
+        startup_func = startup;    // function to run during startup
+        pre_startup = true;        // run 'startup' as pre-startup function
+        return true;
+    }
 }    // namespace hpx::plugins::parcel
+
+///////////////////////////////////////////////////////////////////////////////
+// Register a startup function which will be called as a HPX-thread during
+// runtime startup.
+//
+// Note that this macro can be used not more than once in one module.
+HPX_REGISTER_STARTUP_MODULE_DYNAMIC(hpx::plugins::parcel::get_startup)
 
 #endif
