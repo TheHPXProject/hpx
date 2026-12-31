@@ -84,7 +84,7 @@ namespace jacobi_smp {
 
         char* end = nullptr;
         value = std::strtod(token.c_str(), &end);
-        return *end == '\0';
+        return end == token.c_str() + token.size();
     }
 
     // read the next value, skipping white space and '%' comment lines
