@@ -361,6 +361,32 @@ namespace {
         });
     }
 
+    // The first elements run while the size of the chunks is measured, before
+    // any task is started.
+    template <typename Parameters>
+    void test_measuring_chunk_size(Parameters const& params)
+    {
+        auto const policy =
+            hpx::execution::par(hpx::execution::task).with(params);
+
+        test("reduce, measuring", policy, [](auto&& p, auto& v, auto&) {
+            return hpx::reduce(p, v.begin(), v.end(), 0, thrower{});
+        });
+
+        test("count_if, measuring", policy, [](auto&& p, auto& v, auto&) {
+            return hpx::count_if(p, v.begin(), v.end(), thrower{});
+        });
+
+        test("find_if, measuring", policy, [](auto&& p, auto& v, auto&) {
+            return hpx::find_if(p, v.begin(), v.end(), thrower{});
+        });
+
+        test("mismatch, measuring", policy, [](auto&& p, auto& v, auto& w) {
+            return hpx::mismatch(
+                p, v.begin(), v.end(), w.begin(), w.end(), thrower{});
+        });
+    }
+
     template <typename Executor>
     void test_executor(Executor const& exec)
     {
@@ -378,6 +404,14 @@ int hpx_main()
     test_executor(hpx::execution::parallel_executor());
     test_executor(
         hpx::execution::experimental::shared_suspending_fork_join_executor());
+
+    // auto_chunk_size runs the first elements through the executor, which may
+    // put the exception into a list already, persistent_auto_chunk_size calls
+    // the function directly
+    test_measuring_chunk_size(hpx::execution::experimental::auto_chunk_size());
+    test_measuring_chunk_size(
+        hpx::execution::experimental::persistent_auto_chunk_size());
+
     return hpx::local::finalize();
 }
 
