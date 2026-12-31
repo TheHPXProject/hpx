@@ -712,8 +712,16 @@ void test_calls()
 #endif
 }
 
-// an exception of the reduction reaches the caller, also if it is thrown when
-// the lanes of the last pack are combined
+struct terminated
+{
+};
+
+bool has_terminated = false;
+
+// An exception of a reduction called with packs terminates the program, also if
+// it is thrown when the lanes of the last pack are combined. Without the kernel
+// it reaches the caller. (The termination handler is replaced by one that
+// throws.)
 template <typename Reduce>
 void test_exception(Reduce const& r)
 {
@@ -721,6 +729,7 @@ void test_exception(Reduce const& r)
     {
         std::vector<double> const v(count, 1.0);
         bool caught = false;
+        has_terminated = false;
         try
         {
             hpx::reduce(hpx::execution::seq, v.begin(), v.end(), 0.0,
@@ -730,12 +739,23 @@ void test_exception(Reduce const& r)
         {
             caught = true;
         }
-        HPX_TEST(caught);
+        catch (terminated const&)
+        {
+            HPX_TEST(has_terminated);
+        }
+        // (the executor may put what the handler throws into a list)
+        HPX_TEST_EQ(has_terminated, takes_kernel);
+        HPX_TEST(caught || takes_kernel);
     }
 }
 
 void test_exceptions()
 {
+    hpx::parallel::detail::set_exception_list_termination_handler([] {
+        has_terminated = true;
+        throw terminated();
+    });
+
     test_exception(throwing_add());
     test_exception(throwing_for_mutable());
 }
