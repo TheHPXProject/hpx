@@ -13,9 +13,11 @@
 #include <hpx/init.hpp>
 #include <hpx/memory.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/thread.hpp>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <memory>
 #include <numeric>
@@ -30,6 +32,18 @@ constexpr std::size_t sizes[] = {1, 10, 1007, 100003};
 
 std::atomic<std::ptrdiff_t> alive(0);
 std::atomic<std::ptrdiff_t> until_throw(-1);
+
+// Whether the given number of objects is alive. A task may hold its copy of the
+// value to fill with for a moment after the algorithm has returned.
+bool is_alive(std::ptrdiff_t const expected)
+{
+    auto const end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (alive.load() != expected && std::chrono::steady_clock::now() < end)
+    {
+        hpx::this_thread::yield();
+    }
+    return alive.load() == expected;
+}
 
 void maybe_throw()
 {
@@ -195,8 +209,7 @@ void test_values(ExPolicy const& policy)
                          dest.begin()) == dest.end());
             if constexpr (!std::is_trivially_destructible_v<T>)
             {
-                HPX_TEST_EQ(
-                    alive.load(), before + static_cast<std::ptrdiff_t>(size));
+                HPX_TEST(is_alive(before + static_cast<std::ptrdiff_t>(size)));
             }
             std::size_t i = 0;
             HPX_TEST(std::all_of(dest.begin(), dest.end(),
@@ -231,7 +244,7 @@ void test_values(ExPolicy const& policy)
         std::ptrdiff_t const before = alive;
         HPX_TEST(hpx::experimental::uninitialized_relocate(policy, from.begin(),
                      from.end(), dest.begin()) == dest.end());
-        HPX_TEST_EQ(alive.load(), before);
+        HPX_TEST(is_alive(before));
         std::size_t i = 0;
         HPX_TEST(std::all_of(dest.begin(), dest.end(),
             [&](T const& v) { return get(v) == i++; }));
@@ -266,7 +279,7 @@ void test_throw(ExPolicy const& policy)
                 }
                 until_throw = -1;
                 HPX_TEST(caught);
-                HPX_TEST_EQ(alive.load(), before);
+                HPX_TEST(is_alive(before));
             });
     }
 }
@@ -373,7 +386,7 @@ void test_throwing_iterator(ExPolicy const& policy)
             caught = true;
         }
         HPX_TEST(caught);
-        HPX_TEST_EQ(alive.load(), before);
+        HPX_TEST(is_alive(before));
     }
 }
 
@@ -425,10 +438,13 @@ namespace hpx::execution::experimental {
     };
 }    // namespace hpx::execution::experimental
 
-// A few elements of a builtin type are constructed on one core, without tasks.
+// A few elements of a builtin type are constructed on one core, without tasks,
+// if the number of cores depends on the size of the loop.
 void test_one_core()
 {
-    auto const policy = hpx::execution::par.on(counting_executor());
+    auto const policy =
+        hpx::execution::par.on(counting_executor())
+            .with(hpx::execution::experimental::task_size_chunk_size());
     std::vector<std::size_t> source(10);
     std::iota(source.begin(), source.end(), std::size_t(0));
 
@@ -473,7 +489,7 @@ int hpx_main()
     test_throwing_iterator(par);
     test_one_core();
 
-    HPX_TEST_EQ(alive.load(), std::ptrdiff_t(0));
+    HPX_TEST(is_alive(0));
     return hpx::local::finalize();
 }
 
