@@ -14,15 +14,18 @@
 #include <hpx/modules/parcelport_mailbox.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <atomic>
 #endif
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <limits>
 #include <string>
+#include <vector>
 #endif
 
 #include <shmem.h>
@@ -223,6 +226,14 @@ namespace hpx::parcelset::policies::openshmem {
             consumed_beg_ = reinterpret_cast<std::uint32_t*>(
                 base + layout.consumed_offset());
 
+            // the heaps this PE reaches with loads and stores (the PEs on
+            // its node, if the library maps their memory), null for the
+            // others
+            peer_heaps_.resize(num_pes_);
+            std::ranges::generate(peer_heaps_, [this, pe = 0]() mutable {
+                return static_cast<unsigned char*>(shmem_ptr(heap_, pe++));
+            });
+
             // Publish the zeroed state to all PEs before any peer drives
             // progress against us.
             shmem_barrier_all();
@@ -293,24 +304,41 @@ namespace hpx::parcelset::policies::openshmem {
             batch(mailbox_transport& transport, std::size_t dst) noexcept
               : transport_(transport)
               , dst_(dst)
+              , peer_heap_(transport.peer_heaps_[dst])
             {
             }
 
             // n aligned words to the address to of a page. The words are in
             // the message or in the connection's word buffer, which is used
-            // again right after this returns: so a blocking put, which has
-            // read them when it returns. publish orders it before the counter.
+            // again right after this returns: so they are copied into the
+            // peer's heap if it is mapped here, put with the blocking
+            // shmem_putmem otherwise, which has read them when it returns.
+            // publish orders both before the counter.
             void put_words(std::size_t, unsigned char* const to,
                 std::uint64_t const* const words, std::size_t const n) noexcept
             {
-                shmem_putmem(to, words, n * sizeof(std::uint64_t),
-                    static_cast<int>(dst_));
+                std::size_t const bytes = n * sizeof(std::uint64_t);
+                if (peer_heap_ != nullptr)
+                {
+                    std::memcpy(peer_heap_ +
+                            (to -
+                                static_cast<unsigned char*>(transport_.heap_)),
+                        words, bytes);
+                    return;
+                }
+                shmem_putmem(to, words, bytes, static_cast<int>(dst_));
             }
 
             void publish(std::size_t, std::uint32_t* const counter,
                 std::uint32_t const value) noexcept
             {
-                // order all pages of the batch before the produced counter
+                // order all pages of the batch before the produced counter:
+                // the stores into a mapped heap with a fence of the CPU, the
+                // puts with shmem_fence
+                if (peer_heap_ != nullptr)
+                {
+                    std::atomic_thread_fence(std::memory_order_seq_cst);
+                }
                 shmem_fence();
                 shmem_uint32_atomic_set(counter, value, static_cast<int>(dst_));
                 shmem_fence();
@@ -324,6 +352,7 @@ namespace hpx::parcelset::policies::openshmem {
         private:
             mailbox_transport& transport_;
             std::size_t dst_;
+            unsigned char* peer_heap_;    // null: not mapped here
         };
 
         void put_credit(std::size_t const src, std::uint32_t* const counter,
@@ -383,6 +412,7 @@ namespace hpx::parcelset::policies::openshmem {
         }
 
         void* heap_ = nullptr;
+        std::vector<unsigned char*> peer_heaps_;    // see allocate()
         std::size_t num_pes_ = 0;
         std::size_t my_pe_ = 0;
         std::uint32_t* produced_beg_ = nullptr;
