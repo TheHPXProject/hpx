@@ -248,22 +248,106 @@ namespace hpx::traits {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-#if defined(HPX_MSVC) && defined(HPX_HAVE_CXX_MODULES)
-    // MSVC fails to properly implement the is_paren_constructible trait below
-    // if C++ modules are enabled.
+#if defined(HPX_MSVC) && !defined(HPX_CLANG_VERSION)
+    // MSVC doesn't initialize an aggregate from a parenthesized list of
+    // wildcards if one of its members is an aggregate itself. The traits below
+    // use braces instead to find out the same.
+    namespace detail {
+
+        // Same as wildcard, but converts to the base classes of S only.
+        template <typename S>
+        struct base_wildcard
+        {
+            template <typename T,
+                typename Enable = std::enable_if_t<std::is_base_of_v<T, S> &&
+                    !std::is_same_v<T, S>>>
+            operator T() const;
+        };
+
+        // Same as base_wildcard, but using the conversion is an error.
+        template <typename S>
+        struct deleted_base_wildcard
+        {
+            template <typename T,
+                typename Enable = std::enable_if_t<std::is_base_of_v<T, S> &&
+                    !std::is_same_v<T, S>>>
+            operator T() const = delete;
+        };
+
+        // Whether an initializer with braces of its own can replace the one
+        // that follows the first sizeof...(I) ones. Empty braces don't
+        // initialize a member that has an explicit default constructor, braces
+        // with a wildcard do.
+        template <typename T, std::size_t... I, std::size_t... J>
+        constexpr bool accepts_braces(
+            std::index_sequence<I...>, std::index_sequence<J...>) noexcept
+        {
+            return requires { T{_wildcard<I>..., {}, _wildcard<J>...}; } ||
+                requires {
+                    T{_wildcard<I>..., {_wildcard<>}, _wildcard<J>...};
+                };
+        }
+
+        // Whether each of the sizeof...(I) initializers belongs to a member of
+        // its own. Without braces, the elements of an array are initialized
+        // separately. An initializer with braces stands for the whole array,
+        // there are too many initializers then.
+        template <typename T, std::size_t... I>
+        constexpr bool has_one_initializer_per_member(
+            std::index_sequence<I...>) noexcept
+        {
+            return (accepts_braces<T>(std::make_index_sequence<I>{},
+                        std::make_index_sequence<sizeof...(I) - 1 - I>{}) &&
+                ...);
+        }
+
+        template <typename T, std::size_t... I>
+        constexpr bool is_paren_constructible(
+            std::index_sequence<I...>) noexcept
+        {
+            if constexpr (std::is_constructible_v<T, decltype(_wildcard<I>)...>)
+            {
+                return true;
+            }
+            else if constexpr (std::is_aggregate_v<T> &&
+                traits::is_brace_constructible<T, sizeof...(I)>())
+            {
+                return has_one_initializer_per_member<T>(
+                    std::index_sequence<I...>{});
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        // Whether the first initializer of T is used for a base class. A member
+        // that can be created from any type accepts base_wildcard as well, but
+        // it doesn't use the conversion, so it accepts deleted_base_wildcard,
+        // too.
+        template <typename T>
+        constexpr bool has_base_initializer() noexcept
+        {
+            return requires { T{base_wildcard<T>{}}; } &&
+                !requires { T{deleted_base_wildcard<T>{}}; };
+        }
+    }    // namespace detail
+
     HPX_CXX_CORE_EXPORT template <typename T, std::size_t N>
     constexpr auto is_paren_constructible() noexcept
     {
-        // assume the struct is paren-constructible if it is brace-initializable
-        return is_brace_constructible<T, N>();
+        return std::bool_constant<detail::is_paren_constructible<T>(
+            std::make_index_sequence<N>{})>();
     }
 
+    // See below.
     HPX_CXX_CORE_EXPORT template <typename T>
     constexpr auto has_single_member() noexcept
     {
         return std::bool_constant<std::is_aggregate_v<T> &&
             !std::is_empty_v<T> && is_brace_constructible<T, 1>() &&
-            !is_brace_constructible<T, 2>()>();
+            !is_brace_constructible<T, 2>() &&
+            !detail::has_base_initializer<T>()>();
     }
 #else
     namespace detail {
