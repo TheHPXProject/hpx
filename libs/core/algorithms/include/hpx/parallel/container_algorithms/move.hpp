@@ -192,17 +192,45 @@ namespace hpx { namespace ranges {
     move(Rng&& rng, Iter2 dest);
     // clang-format on
     /// Move up to the shorter of the input and output sequences.
-    /// \returns The input and output positions immediately after the transfer.
+    ///
+    /// \tparam ExPolicy Execution policy.
+    /// \tparam I Random-access input iterator.
+    /// \tparam S Sized sentinel for I.
+    /// \tparam O Random-access output iterator.
+    /// \tparam OutS Sized sentinel for O.
+    /// \param policy Execution policy for the transfer.
+    /// \param first First input element.
+    /// \param last End of the input.
+    /// \param dest First output position.
+    /// \param dest_last End of the output.
+    ///
+    /// \returns The input and output positions after the transfer. Task
+    /// policies return a future or, with a scheduler executor, a sender.
     template <typename ExPolicy, std::random_access_iterator I,
         std::sized_sentinel_for<I> S, std::random_access_iterator O,
         std::sized_sentinel_for<O> OutS>
-    auto move(ExPolicy&& policy, I first, S last, O dest, OutS dest_last);
+    typename parallel::util::detail::algorithm_result<ExPolicy,
+        move_result<I, O>>::type
+    move(ExPolicy&& policy, I first, S last, O dest, OutS dest_last);
 
-    /// Move between sized random-access ranges. Each result position
-    /// uses the borrowed iterator type of its range. For asynchronous policies
-    /// the underlying storage must remain valid until the operation completes.
+    /// Move between sized random-access ranges.
+    ///
+    /// \tparam ExPolicy Execution policy.
+    /// \tparam R Sized random-access input range.
+    /// \tparam Out Sized random-access output range.
+    /// \param policy Execution policy for the transfer.
+    /// \param input Source range.
+    /// \param output Destination range. A C array bounds the transfer
+    ///               by its extent.
+    ///
+    /// \returns The input and output positions after the transfer. Task
+    /// policies return a future or, with a scheduler executor, a sender.
+    /// Keep the input and output storage alive until completion.
     template <typename ExPolicy, typename R, typename Out>
-    auto move(ExPolicy&& policy, R&& input, Out&& output);
+    typename parallel::util::detail::algorithm_result<ExPolicy,
+        move_result<std::ranges::borrowed_iterator_t<R>,
+            std::ranges::borrowed_iterator_t<Out>>>::type
+    move(ExPolicy&& policy, R&& input, Out&& output);
 }}    // namespace hpx::ranges
 
 #else    // DOXYGEN

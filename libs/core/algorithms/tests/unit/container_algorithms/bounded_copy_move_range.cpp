@@ -10,10 +10,12 @@
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <forward_list>
 #include <memory>
+#include <numeric>
 #include <ranges>
 #include <span>
 #include <tuple>
@@ -53,10 +55,40 @@ namespace {
         }
     };
 
+    template <typename Algorithm, typename Policy>
+    void test_large_transfer(Algorithm algorithm, Policy policy,
+        std::size_t input_size, std::size_t output_size)
+    {
+        std::vector<int> input(input_size);
+        std::iota(input.begin(), input.end(), 0);
+        std::vector<int> output(output_size + 1, -1);
+        auto result =
+            algorithm(policy, input, std::span(output).first(output_size));
+        auto end = [&]() {
+            if constexpr (hpx::is_async_execution_policy_v<Policy>)
+                return result.get();
+            else
+                return result;
+        }();
+        auto const count = (std::min) (input_size, output_size);
+        HPX_TEST(end.in == input.begin() + static_cast<std::ptrdiff_t>(count));
+        HPX_TEST(end.out ==
+            std::span(output).begin() + static_cast<std::ptrdiff_t>(count));
+        for (std::size_t i = 0; i != count; ++i)
+            HPX_TEST_EQ(output[i], static_cast<int>(i));
+        HPX_TEST(
+            std::all_of(output.begin() + static_cast<std::ptrdiff_t>(count),
+                output.end(), [](int value) { return value == -1; }));
+    }
+
     template <typename Algorithm>
     void test_bounds(Algorithm algorithm)
     {
         using namespace hpx::execution;
+        test_large_transfer(algorithm, par, 4097, 8193);
+        test_large_transfer(algorithm, par, 8193, 4097);
+        test_large_transfer(algorithm, par(task), 4097, 8193);
+        test_large_transfer(algorithm, par(task), 8193, 4097);
         int in[]{1, 2, 3};
         int out[]{0, 0, 0, 99};
         auto short_output = algorithm(par, in, in + 3, out, sentinel{out + 2});
