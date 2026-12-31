@@ -37,6 +37,7 @@ set(tests
     ends_with
     equal
     equal_binary
+    exception_list_elements
     exclusive_scan
     exclusive_scan2
     exclusive_scan_exception
@@ -99,11 +100,13 @@ set(tests
     move_only_elements
     nth_element
     none_of
+    one_core_results
     parallel_sort
     partial_sort
     partial_sort_copy
     partition
     partition_copy
+    partition_sizes
     proxy_inputs
     radix_sort
     reduce_
@@ -125,10 +128,12 @@ set(tests
     reverse_copy
     rotate
     rotate_copy
+    rotate_parts
     search
     search_n
     set_difference
     set_intersection
+    set_operations_chunks
     set_symmetric_difference
     set_union
     shared_elements
@@ -143,6 +148,7 @@ set(tests
     stable_sort_exceptions
     starts_with
     swapranges
+    task_executors
     transform
     transform_binary
     transform_binary2

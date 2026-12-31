@@ -550,9 +550,16 @@ namespace hpx::threads::policies {
         void set_all_states_at_least(hpx::state s);
 
         // return whether all states are at least at the given one
-        bool has_reached_state(hpx::state s) const;
-        bool is_state(hpx::state s) const;
-        std::pair<hpx::state, hpx::state> get_minmax_state() const;
+        //
+        // This and the two functions below read the state of each worker with
+        // the given memory order. Use acquire to also see what the workers did
+        // before they changed their state.
+        bool has_reached_state(hpx::state s,
+            std::memory_order order = std::memory_order_relaxed) const;
+        bool is_state(hpx::state s,
+            std::memory_order order = std::memory_order_relaxed) const;
+        std::pair<hpx::state, hpx::state> get_minmax_state(
+            std::memory_order order = std::memory_order_relaxed) const;
 
         ///////////////////////////////////////////////////////////////////////
         // get/set scheduler mode

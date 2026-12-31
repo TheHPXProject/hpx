@@ -2209,24 +2209,29 @@ struct concurrency_probe
     }
 
     std::size_t const num_workers;
-    hpx::mutex mtx;
-    std::set<std::size_t> workers;
+    std::atomic<std::size_t> first_worker{static_cast<std::size_t>(-1)};
     std::atomic<int> active{0};
     std::atomic<bool> overlapped{false};
     std::atomic<bool> multiple_workers{false};
     std::chrono::steady_clock::time_point const deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(10);
 
+    // An element that yields may continue on another worker, so record the
+    // worker again after each yield.
+    void record_worker()
+    {
+        std::size_t const worker = hpx::get_worker_thread_num();
+        auto expected = static_cast<std::size_t>(-1);
+        if (!first_worker.compare_exchange_strong(expected, worker) &&
+            expected != worker)
+        {
+            multiple_workers = true;
+        }
+    }
+
     void element()
     {
-        {
-            std::lock_guard<hpx::mutex> l(mtx);
-            workers.insert(hpx::get_worker_thread_num());
-            if (workers.size() > 1)
-            {
-                multiple_workers = true;
-            }
-        }
+        record_worker();
         if (++active > 1)
         {
             overlapped = true;
@@ -2235,6 +2240,7 @@ struct concurrency_probe
             std::chrono::steady_clock::now() < deadline)
         {
             hpx::this_thread::yield();
+            record_worker();
         }
         --active;
     }

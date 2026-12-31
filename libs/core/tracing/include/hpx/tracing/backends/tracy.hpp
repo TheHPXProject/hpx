@@ -51,6 +51,29 @@ namespace hpx::tracing {
     }    // namespace detail
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Whether HPX records anything while a profiler is connected (the
+    /// default): zones, messages, fibers and values. While it is disabled, a
+    /// zone or a message only costs the test of a flag, without asking Tracy.
+    /// Each start of the runtime sets it to the value of hpx.tracing.enabled.
+    /// After that it can be called at any time, for instance to leave out how a
+    /// program starts. What has begun is recorded to its end: a zone that is
+    /// open, a task that has a fiber (its suspensions), and a lock that was
+    /// created while enabled. What begins while disabled isn't recorded, except
+    /// that a task gets its fiber when it runs again after enabling. This holds
+    /// for the task that enables it, too: its own zones are recorded once it
+    /// has yielded or was suspended.
+    HPX_CXX_CORE_EXPORT inline void enable_tracing(bool const enable) noexcept
+    {
+        hpx::tracy::enable(enable);
+    }
+
+    /// The value last given to enable_tracing.
+    HPX_CXX_CORE_EXPORT [[nodiscard]] inline bool is_tracing_enabled() noexcept
+    {
+        return hpx::tracy::is_enabled();
+    }
+
+    ////////////////////////////////////////////////////////////////////////////
     /// Initialization data for a tracing region.
     HPX_CXX_CORE_EXPORT struct region_init_data
     {
@@ -97,11 +120,14 @@ namespace hpx::tracing {
 
     ////////////////////////////////////////////////////////////////////////////
     /// Marks a named Tracy event.
-    HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT mark_event
+    // Everything is inline, so that one that isn't recorded needs no calls.
+    HPX_CXX_CORE_EXPORT struct mark_event
     {
         /// Marks the event with the given name.
-        explicit mark_event(char const* name) noexcept;
-        ~mark_event();
+        explicit mark_event(char const* name) noexcept
+          : impl(name, detail::is_profiler_connected())
+        {
+        }
 
     private:
         hpx::tracy::mark_event impl;
@@ -206,12 +232,13 @@ namespace hpx::tracing {
     // for the life of the process, even when no profiler ever connects.
 #if defined(HPX_HAVE_TRACING_LOCK_EVENTS)
     ////////////////////////////////////////////////////////////////////////////
-    // lock_context: TracyCLockAnnounce / TracyCLockTerminate in ctor/dtor
-    // are safe whether Tracy is connected or not, so we gate only the four
-    // take/release member functions. The ctor snapshots the connected state
-    // so that a lock announced while disconnected keeps skipping its
-    // per-cycle events even if a client connects mid-lifetime -- announce
-    // and per-cycle events stay consistent.
+    // lock_context: TracyCLockAnnounce / TracyCLockTerminate in ctor/dtor are
+    // safe whether Tracy is connected or not, so only the four take/release
+    // member functions depend on the connection. The ctor snapshots the
+    // connected state so that a lock announced while disconnected keeps
+    // skipping its per-cycle events even if a client connects mid-lifetime --
+    // announce and per-cycle events stay consistent. A lock created while
+    // tracing is disabled isn't announced at all, and has no context.
     /// \cond NOINTERNAL
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] lock_context
     {
@@ -232,8 +259,8 @@ namespace hpx::tracing {
         HPX_CORE_EXPORT void after_unlock() const noexcept;
 
     private:
-        bool active_;
         hpx::tracy::lock_data impl;
+        bool active_;    // depends on impl
     };
     /// \endcond
 #endif    // HPX_HAVE_TRACING_LOCK_EVENTS

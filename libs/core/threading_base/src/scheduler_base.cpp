@@ -686,27 +686,30 @@ namespace hpx::threads::policies {
     }
 
     // return whether all states are at least at the given one
-    bool scheduler_base::has_reached_state(hpx::state s) const
+    bool scheduler_base::has_reached_state(
+        hpx::state s, std::memory_order const order) const
     {
         for (auto const& state : states_)
         {
-            if (state.data_.load(std::memory_order_relaxed) < s)
+            if (state.data_.load(order) < s)
                 return false;
         }
         return true;
     }
 
-    bool scheduler_base::is_state(hpx::state s) const
+    bool scheduler_base::is_state(
+        hpx::state s, std::memory_order const order) const
     {
         for (auto const& state : states_)
         {
-            if (state.data_.load(std::memory_order_relaxed) != s)
+            if (state.data_.load(order) != s)
                 return false;
         }
         return true;
     }
 
-    std::pair<hpx::state, hpx::state> scheduler_base::get_minmax_state() const
+    std::pair<hpx::state, hpx::state> scheduler_base::get_minmax_state(
+        std::memory_order const order) const
     {
         std::pair<hpx::state, hpx::state> result(
             hpx::state::last_valid_runtime_state,
@@ -714,7 +717,7 @@ namespace hpx::threads::policies {
 
         for (auto const& state_iter : states_)
         {
-            hpx::state s = state_iter.data_.load(std::memory_order_relaxed);
+            hpx::state s = state_iter.data_.load(order);
             result.first = (std::min) (result.first, s);
             result.second = (std::max) (result.second, s);
         }

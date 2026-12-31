@@ -120,6 +120,8 @@ def read_timeline(path):
     for row in read_timeline_rows(path):
         try:
             median = float(row['median'])
+            if not math.isfinite(median):
+                continue
             when = datetime.datetime.fromisoformat(row['commit_date'])
             count = int(row['first_parent_count'])
         except (KeyError, ValueError):
@@ -885,6 +887,8 @@ def main():
         parser.error('--threshold must be a finite number of at least 0')
 
     benchmarks, commits = read_timeline(args.timeline)
+    if not commits:
+        parser.error("no valid measurements in the time line")
     os.makedirs(args.output_dir, exist_ok=True)
     # The commits in the order of the master branch, evenly spaced
     ordered = sorted(commits, key=lambda commit: commits[commit][:2])

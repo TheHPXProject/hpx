@@ -8,7 +8,7 @@
 #include <hpx/config.hpp>
 #include <hpx/components_base/agas_interface.hpp>
 #include <hpx/components_base/generate_unique_ids.hpp>
-#include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/threading_base.hpp>
 
 #include <algorithm>
 #include <cstddef>

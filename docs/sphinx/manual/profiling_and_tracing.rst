@@ -210,6 +210,21 @@ trace. Task zones that started before the connection are not recorded, and
 locks that were created before it record no lock events (lock events also need
 :option:`HPX_WITH_TRACING_LOCK_EVENTS`).
 
+To leave out a part of a program, for example a long startup, start it with
+``--hpx:ini=hpx.tracing.enabled=0`` and call
+``hpx::tracing::enable_tracing(true)`` where the recording should begin. The
+profiler can already be connected before. While tracing is disabled, a zone costs
+only the test of a flag, less than one without a connected profiler. The same as
+above holds for task zones and locks from before the call. A task that is
+running at the time of the call gets its fiber, and its zones, the next time a
+worker switches to it. If the task that makes the call opens zones itself, let
+it yield first:
+
+.. code-block:: c++
+
+   hpx::tracing::enable_tracing(true);
+   hpx::this_thread::yield();
+
 To record a short program from its start, type the address and click
 *Connect* before you start the program. The profiler keeps trying to connect
 until the program is running. Also set ``TRACY_NO_EXIT=1`` for such programs:
@@ -490,7 +505,8 @@ profiler is connected. With :option:`HPX_WITH_TRACING_LOCK_EVENTS` set to
 ``ON``, creating or destroying an ``hpx::mutex``, ``hpx::spinlock`` or
 ``hpx::util::spinlock`` registers it with Tracy. Every future holds a lock, so
 this costs time for every future, and the memory used grows with the number of
-locks created.
+locks created. Locks created while tracing is disabled (see
+:ref:`tracy_capturing`) are not registered.
 
 Instead of turning lifecycle events off, you can sample them.
 :option:`HPX_WITH_TRACING_SAMPLE_RATE` sets the default rate: with a rate of N,

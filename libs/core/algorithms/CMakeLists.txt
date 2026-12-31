@@ -24,7 +24,6 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/advance_and_get_distance.hpp
     hpx/parallel/algorithms/detail/advance_to_sentinel.hpp
     hpx/parallel/algorithms/detail/algorithm_value.hpp
-    hpx/parallel/algorithms/detail/contains.hpp
     hpx/parallel/algorithms/detail/copy_if.hpp
     hpx/parallel/algorithms/detail/count.hpp
     hpx/parallel/algorithms/detail/dispatch.hpp
@@ -288,6 +287,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/partition_copy.hpp
       hpx/parallel/datapar/predicates.hpp
       hpx/parallel/datapar/reduce.hpp
+      hpx/parallel/datapar/reduce_deterministic.hpp
       hpx/parallel/datapar/remove.hpp
       hpx/parallel/datapar/replace.hpp
       hpx/parallel/datapar/reverse.hpp

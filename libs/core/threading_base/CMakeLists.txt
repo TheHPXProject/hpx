@@ -55,6 +55,7 @@ set(threading_base_headers
     hpx/threading_base/tuners/adaptive_spin_tuner.hpp
     hpx/threading_base/tuners/polling_rule_tuner.hpp
     hpx/threading_base/tuners/record_tuner.hpp
+    hpx/threading_base/unlock_guard.hpp
     hpx/threading_base/with_annotations.hpp
 )
 
@@ -82,6 +83,7 @@ set(threading_base_compat_headers
     hpx/util/annotated_function.hpp => hpx/modules/threading_base.hpp
     hpx/util/external_timer.hpp => hpx/modules/threading_base.hpp
     hpx/util/thread_description.hpp => hpx/modules/threading_base.hpp
+    hpx/util/unlock_guard.hpp => hpx/modules/threading_base.hpp
 )
 # cmake-format: on
 

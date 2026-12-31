@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/synchronization.hpp>
 
 #include <hpx/performance_counters/performance_counter_set.hpp>
 #include <hpx/performance_counters/server/base_performance_counter.hpp>
@@ -60,6 +61,14 @@ namespace hpx::performance_counters::server {
     private:
         // base counters to be queried
         performance_counter_set counters_;
+
+        // The scaling of all results, that of the first valid value ever seen,
+        // 0 before. Counters on top of this one rely on it to stay the same,
+        // also if the base counter it comes from has no valid value for a
+        // while.
+        hpx::spinlock mtx_;
+        std::int64_t scaling_ = 0;
+        bool scale_inverse_ = false;
     };
 }    // namespace hpx::performance_counters::server
 
