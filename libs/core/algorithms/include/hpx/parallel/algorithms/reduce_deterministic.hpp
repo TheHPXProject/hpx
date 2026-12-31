@@ -392,21 +392,6 @@ namespace hpx::parallel {
 
         /// \cond NOINTERNAL
 
-        // The iterations of a chunk of a parallel reduce_deterministic: a
-        // named type, as the ones of the other algorithms.
-        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename T>
-        struct reduce_deterministic_iteration
-        {
-            template <typename Iter>
-            HPX_HOST_DEVICE HPX_FORCEINLINE constexpr rfa::
-                reproducible_floating_accumulator<T>
-                operator()(Iter part_begin, std::size_t part_size) const
-            {
-                return detail::sequential_reduce_deterministic_rfa<ExPolicy>(
-                    part_begin, part_size, T(0));
-            }
-        };
-
         HPX_CXX_CORE_EXPORT template <typename T>
         struct reduce_deterministic
           : public algorithm<reduce_deterministic<T>, T>
@@ -419,10 +404,14 @@ namespace hpx::parallel {
             template <typename ExPolicy, typename InIterB, typename InIterE,
                 typename T_, typename Reduce>
             static constexpr T sequential(
-                ExPolicy&&, InIterB first, InIterE last, T_&& init, Reduce&& r)
+                ExPolicy&&, InIterB first, InIterE last, T_&& init, Reduce&&)
             {
-                return detail::sequential_reduce_deterministic<ExPolicy>(first,
-                    last, T(HPX_FORWARD(T_, init)), HPX_FORWARD(Reduce, r));
+                /// TODO: Put constraint on Reduce to be a binary plus operator
+                // (the operation isn't called: the elements are always added
+                // up)
+                return detail::sequential_reduce_deterministic<ExPolicy>(
+                    first, last, T(HPX_FORWARD(T_, init)))
+                    .conv();
             }
 
             template <typename ExPolicy, typename FwdIterB, typename FwdIterE,
@@ -444,8 +433,11 @@ namespace hpx::parallel {
                     reduce_deterministic_iteration<ExPolicy, T>{},
                     task_size_of_iteration<ExPolicy, T const&,
                         std::iter_reference_t<FwdIterB>>(
-                        iteration_factors::reduce_deterministic, std::plus<>{},
-                        first));
+                        parts_iteration_cost_v<
+                            sequential_reduce_deterministic_t<
+                                policy_kind_t<ExPolicy>>,
+                            FwdIterB, T>,
+                        std::plus<>{}, first));
 
                 return util::partitioner<ExPolicy, T, accumulator>::call(
                     HPX_FORWARD(ExPolicy, policy), first,
