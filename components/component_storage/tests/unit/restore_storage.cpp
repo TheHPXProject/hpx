@@ -244,6 +244,7 @@ void wait_until_stored(component_storage const& storage, std::size_t expected)
                     return;
                 }
             }
+            // NOLINTNEXTLINE(bugprone-empty-catch)
             catch (hpx::exception const&)
             {
                 // restored components that are not bound yet are still there
