@@ -25,6 +25,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
+#include <string_view>
 
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF) &&                           \
     defined(HPX_HAVE_NETWORKING)
@@ -58,14 +60,20 @@ namespace {
     std::atomic<std::uint32_t> long_sentinel_periods{0};
 
     // changes nothing, only reads the counters
-    struct reading_tuner final : hpx::threads::policies::scheduler_tuner
+    struct reading_tuner final : hpx::threads::policies::scheduler_tuner_part
     {
-        void attach(
-            hpx::threads::policies::scheduler_tuning_parameters&) override
+        [[nodiscard]] std::string_view name() const noexcept override
         {
+            return "reading";
         }
 
-        [[nodiscard]] std::chrono::milliseconds update_period() const override
+        [[nodiscard]] std::span<std::string_view const> settings()
+            const noexcept override
+        {
+            return {};
+        }
+
+        [[nodiscard]] std::chrono::milliseconds period() const override
         {
             return std::chrono::milliseconds(5);
         }
@@ -203,6 +211,10 @@ int main(int argc, char* argv[])
         "hpx.max_idle_backoff_time=100000"};
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF) &&                           \
     defined(HPX_HAVE_NETWORKING)
+    hpx::threads::policies::register_scheduler_tuner_part(
+        "reading", [](hpx::threads::policies::scheduler_tuner_context const&) {
+            return std::make_unique<reading_tuner>();
+        });
     init_args.rp_callback = [](hpx::resource::partitioner& rp,
                                 hpx::program_options::variables_map const&) {
         rp.create_thread_pool("default",
@@ -216,10 +228,6 @@ int main(int argc, char* argv[])
 
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF) &&                           \
     defined(HPX_HAVE_NETWORKING)
-    hpx::threads::policies::register_scheduler_tuner(
-        "reading", [](hpx::threads::policies::scheduler_tuner_context const&) {
-            return std::make_unique<reading_tuner>();
-        });
     init_args.cfg.emplace_back("hpx.scheduler_tuner=reading");
     init_args.rp_callback = [](hpx::resource::partitioner& rp,
                                 hpx::program_options::variables_map const&) {
