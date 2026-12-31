@@ -3251,9 +3251,46 @@ system and application performance.
        it in ``power1_input`` or ``power1_average``. How often the value changes
        and what it covers depend on the device.
        Each query reads the sensor once. If the device doesn't answer within
-       100 ms, the value is reported as invalid. The settings in the
-       :ref:`hpx.sensors <ini_hpx_sensors>` section change where the sensors are
-       looked for, and when a counter gives up. This counter is available on
+       100 ms, the value is reported as invalid. A device can have a limit
+       above which its values can't be right (see
+       :ref:`hpx.sensors <ini_hpx_sensors>`). An unknown device is an error. If
+       the sensor is there, but may not be read, all values are invalid, and
+       the log of |hpx| tells the reason (level ``warning``). This counter is
+       available on Linux only.
+
+.. _energy_sensor_counter:
+
+.. list-table:: General performance counter ``/sensors/energy``
+   :widths: 20 80
+
+   * * Counter type
+     * ``/sensors/energy``
+   * * Counter instance formatting
+     * ``locality#*/total``
+
+       where:
+
+       ``*`` is the :term:`locality` id of the :term:`locality` whose machine is
+       meant. The :term:`locality` id is a (zero based) number identifying the
+       :term:`locality`.
+   * * Parameters
+     * The part of the processors: ``pkg`` (the whole processors, the default),
+       ``cores``, ``gpu`` (the one in the processor), ``ram``, or ``psys`` (the
+       whole platform). Which of them there are depends on the processor.
+   * * Description
+     * Returns the energy (in microjoules) that all processors of the machine
+       have used since the counter was created or reset. The difference of two
+       values divided by the time between them is the average power, and nothing
+       that happens between two queries is missed. |hpx| keeps the counter under
+       its name, so everybody who uses this name gets the same counter, and a
+       reset is seen by all of them. The processors count the
+       energy of everything that runs on the machine, so if several localities
+       share a machine, only one of them should be asked.
+       The values come from the ``power`` events of Linux' perf, which exist for
+       x86 processors. Reading them needs a value of 0 or less in
+       ``/proc/sys/kernel/perf_event_paranoid``, or root. Where the events are
+       missing or not allowed, all values are invalid, and the log of |hpx|
+       tells the reason once (level ``warning``). This counter is available on
        Linux only.
 
 .. list-table:: General performance counter ``/runtime/io/read_bytes_issued``
