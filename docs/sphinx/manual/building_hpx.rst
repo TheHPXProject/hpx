@@ -699,3 +699,50 @@ settings go into a ``CMakeUserPresets.json`` next to it, for example:
            }
        ]
    }
+
+Cross-compiling for iOS
+-----------------------
+
+|hpx| provides ``cmake/toolchains/iOS.cmake`` for cross-compiling to iOS and the
+iOS Simulator on macOS. By default, it targets the ``arm64`` iOS Simulator with
+a minimum deployment target of iOS 16.4 (``HPX_IOS_SIMULATOR=ON``). To target a
+physical iOS device instead, pass ``-DHPX_IOS_SIMULATOR=OFF``.
+
+.. code-block:: sh
+
+   cmake -B build_ios_sim -G Ninja \
+       -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/iOS.cmake \
+       -DHPX_WITH_NETWORKING=OFF \
+       -DHPX_WITH_EXAMPLES=OFF \
+       -DHPX_WITH_TESTS=OFF \
+       -DHPX_WITH_MALLOC=system \
+       -DHPX_WITH_FETCH_BOOST=ON \
+       -DHPX_WITH_FETCH_ASIO=ON \
+       -DHPX_WITH_FETCH_HWLOC=ON
+   cmake --build build_ios_sim -j8
+
+If you use pre-installed dependencies instead of fetching them, add their
+installation prefixes to ``CMAKE_FIND_ROOT_PATH`` so CMake can locate them under
+the toolchain's ``ONLY`` root-path search mode.
+
+.. note::
+
+   The iOS Simulator build (``HPX_IOS_SIMULATOR=ON``) has been verified to
+   compile, link, and run unit tests (``futures.future`` and
+   ``threading.thread``) in the simulator via ``xcrun simctl spawn`` (with
+   ``CMAKE_MACOSX_BUNDLE=OFF``). Building for a physical device
+   (``HPX_IOS_SIMULATOR=OFF``) has not yet been tested.
+
+To build and run the standalone iOS UIKit demo app in
+``examples/ios_hello_world/``, install |hpx| to a prefix and point
+``CMAKE_FIND_ROOT_PATH`` to that prefix:
+
+.. code-block:: sh
+
+   cmake --install build_ios_sim --prefix build_ios_sim_install
+   cmake -S examples/ios_hello_world -B build_ios_demo -G Ninja \
+       -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/iOS.cmake \
+       -DCMAKE_FIND_ROOT_PATH=$PWD/build_ios_sim_install
+   cmake --build build_ios_demo
+   xcrun simctl install booted build_ios_demo/HPXiOSDemo.app
+   xcrun simctl launch booted org.stellar-group.hpx.ios-demo
