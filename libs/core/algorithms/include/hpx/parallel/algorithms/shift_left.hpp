@@ -285,15 +285,23 @@ namespace hpx::parallel {
                         FwdIter2 fin = first;
                         auto const dist = static_cast<std::size_t>(
                             detail::advance_and_get_distance(fin, last));
-                        if (std::cmp_greater(+n, 0) &&
-                            std::cmp_less(+n, dist) &&
-                            parallel_shift<true, std::decay_t<ExPolicy>>(policy,
-                                first, dist, static_cast<std::size_t>(n)))
+                        if (std::cmp_less_equal(+n, 0) ||
+                            std::cmp_greater_equal(+n, dist))
                         {
-                            return result_type::get(fin - n);
+                            // nothing moves
+                            return result_type::get(sequential(
+                                hpx::execution::seq, first, last, n));
                         }
-                        return result_type::get(
-                            sequential(hpx::execution::seq, first, last, n));
+                        if (!parallel_shift<true, std::decay_t<ExPolicy>>(
+                                policy, first, dist,
+                                static_cast<std::size_t>(n)))
+                        {
+                            run_on_one_core(policy, [=] {
+                                detail::sequential_shift_left(
+                                    first, last, n, dist);
+                            });
+                        }
+                        return result_type::get(fin - n);
                     }
                     catch (...)
                     {

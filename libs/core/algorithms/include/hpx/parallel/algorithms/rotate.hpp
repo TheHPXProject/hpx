@@ -487,7 +487,9 @@ namespace hpx::parallel {
 
                 if ((std::max) (cores_parts, cores_buffer) <= 1)
                 {
-                    sequential_rotate_helper(first, new_first, last);
+                    run_on_one_core(policy, [=] {
+                        sequential_rotate_helper(first, new_first, last);
+                    });
                     return;
                 }
 

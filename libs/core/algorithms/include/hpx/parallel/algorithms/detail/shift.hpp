@@ -51,6 +51,14 @@ namespace hpx::parallel::detail {
                 policy.parameters(), policy.executor(), duration, groups));
     }
 
+    // Runs f, which returns nothing, on one core: through the executor, as the
+    // partitioners run such loops.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F>
+    void run_on_one_core(ExPolicy const& policy, F&& f)
+    {
+        execution::sync_execute(policy.executor(), HPX_FORWARD(F, f));
+    }
+
     // Shifts the elements of a range of size elements by n to the front
     // (Left) or to the back. The elements i, i + n, i + 2n, ... (counted from
     // the end they are shifted to) move by one place each: they are one

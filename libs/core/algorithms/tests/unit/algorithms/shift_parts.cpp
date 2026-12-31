@@ -15,11 +15,14 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <deque>
 #include <iterator>
+#include <numeric>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 // elements too large for the buffers
@@ -132,6 +135,67 @@ void test_shift_parts(ExPolicy policy)
         policy, [](std::size_t const i) { return std::to_string(i); });
 }
 
+std::atomic<std::size_t> sync_calls(0);
+
+// Counts what runs through sync_execute.
+struct counting_executor : hpx::execution::parallel_executor
+{
+    using base_type = hpx::execution::parallel_executor;
+
+    template <typename F, typename... Ts>
+    decltype(auto) sync_execute(F&& f, Ts&&... ts) const
+    {
+        ++sync_calls;
+        return base_type::sync_execute(
+            std::forward<F>(f), std::forward<Ts>(ts)...);
+    }
+};
+
+namespace hpx::execution::experimental {
+
+    template <>
+    struct is_one_way_executor<counting_executor> : std::true_type
+    {
+    };
+
+    template <>
+    struct is_two_way_executor<counting_executor> : std::true_type
+    {
+    };
+
+    template <>
+    struct is_bulk_one_way_executor<counting_executor> : std::true_type
+    {
+    };
+
+    template <>
+    struct is_bulk_two_way_executor<counting_executor> : std::true_type
+    {
+    };
+}    // namespace hpx::execution::experimental
+
+// Ranges too small for more than one core are moved through the executor, too.
+void test_one_core()
+{
+    auto const policy = hpx::execution::par.on(counting_executor());
+    std::vector<int> v(10);
+    auto const test_moved = [&](auto&& f, std::vector<int> const& expected) {
+        std::iota(v.begin(), v.end(), 0);
+        sync_calls = 0;
+        f();
+        HPX_TEST_EQ(sync_calls.load(), std::size_t(1));
+        // (the elements a shift leaves behind have no specified value)
+        HPX_TEST(std::search(v.begin(), v.end(), expected.begin(),
+                     expected.end()) != v.end());
+    };
+    test_moved(
+        [&] { hpx::shift_left(policy, v.begin(), v.end(), 7); }, {7, 8, 9});
+    test_moved(
+        [&] { hpx::shift_right(policy, v.begin(), v.end(), 7); }, {0, 1, 2});
+    test_moved([&] { hpx::rotate(policy, v.begin(), v.begin() + 7, v.end()); },
+        {7, 8, 9, 0, 1, 2, 3, 4, 5, 6});
+}
+
 int hpx_main()
 {
     using namespace hpx::execution;
@@ -143,6 +207,10 @@ int hpx_main()
     test_shift_parts(par.on(
         hpx::execution::experimental::shared_suspending_fork_join_executor()));
     test_shift_parts(par.on(hpx::execution::parallel_executor()));
+    test_shift_parts(
+        par.on(hpx::execution::experimental::fork_join_executor()));
+
+    test_one_core();
 
     return hpx::local::finalize();
 }
