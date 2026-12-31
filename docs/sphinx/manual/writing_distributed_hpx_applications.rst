@@ -1292,6 +1292,10 @@ Task policies return a future for the result.
   owning localities. The source and destination can have different partition
   layouts.
 
+* ``hpx::remove`` compacts the retained values into the original segmented
+  range. Elements between the returned iterator and the old end have
+  unspecified values.
+
 .. _partitioned_vector_views:
 
 Using views
