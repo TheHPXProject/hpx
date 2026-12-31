@@ -45,7 +45,7 @@ struct large
 // trivially copyable, but can only be moved
 struct movable
 {
-    std::size_t value = 0;
+    std::size_t value;
 
     movable() = default;
     explicit movable(std::size_t const v)
@@ -58,7 +58,8 @@ struct movable
     movable& operator=(movable&&) = default;
     ~movable() = default;
 };
-static_assert(std::is_trivially_copyable_v<movable>);
+static_assert(std::is_trivially_copyable_v<movable> &&
+    std::is_trivially_default_constructible_v<movable>);
 
 template <typename ExPolicy>
 void test_rotate_movable(ExPolicy policy)
