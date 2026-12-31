@@ -942,6 +942,25 @@ namespace hpx::parallel::util::detail {
                 combine_partition_items(HPX_MOVE(items)), HPX_FORWARD(F, f));
         }
 
+        // Calls f with the results of the parts. An exception thrown by it is
+        // handled as those of the parts: f may call the functions of the
+        // algorithm as well. (Not inlined, as it runs only once for a call of an
+        // algorithm.)
+        template <typename F, typename Items>
+        HPX_NOINLINE static R finish(F& f, Items&& items)
+        {
+            handle_local_exceptions::call(items);
+            try
+            {
+                return hpx::util::void_guard<R>(),
+                       invoke_with_results(f, HPX_FORWARD(Items, items));
+            }
+            catch (...)
+            {
+                handle_local_exceptions::call(std::current_exception());
+            }
+        }
+
         template <typename Items, typename F,
             typename Enable =
                 std::enable_if_t<!hpx::traits::is_pair_v<std::decay_t<Items>>>>
@@ -961,10 +980,7 @@ namespace hpx::parallel::util::detail {
                     f = HPX_FORWARD(F, f)](auto&& r) mutable -> R {
                     HPX_UNUSED(scoped_params);
 
-                    handle_local_exceptions::call(r);
-
-                    return hpx::util::void_guard<R>(),
-                           invoke_with_results(f, HPX_FORWARD(decltype(r), r));
+                    return finish(f, HPX_FORWARD(decltype(r), r));
                 },
                 HPX_FORWARD(Items, workitems));
 #endif
