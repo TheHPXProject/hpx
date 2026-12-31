@@ -39,7 +39,7 @@ namespace hpx::parallel::detail {
                 std::remove_reference_t<std::iter_reference_t<I2>>> &&
             util::detail::iterator_datapar_compatible_v<I1, backend> &&
             util::detail::iterator_datapar_compatible_v<I2, backend> &&
-            is_vectorizable_value_type_v<value_type, backend> &&
+            datapar_kernel_value_type_v<value_type, backend> &&
             datapar_order_v<std::decay_t<Comp>, value_type> ==
                 datapar_order::ascending &&
             datapar_identity_v<std::decay_t<P1>> &&
