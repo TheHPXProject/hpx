@@ -936,8 +936,18 @@ namespace hpx::parallel::util::detail {
 
                     handle_local_exceptions::call(r);
 
-                    return hpx::util::void_guard<R>(),
-                           invoke_with_results(f, HPX_FORWARD(decltype(r), r));
+                    // combining the results of the tasks may call functions
+                    // of the user as well
+                    try
+                    {
+                        return hpx::util::void_guard<R>(),
+                               invoke_with_results(
+                                   f, HPX_FORWARD(decltype(r), r));
+                    }
+                    catch (...)
+                    {
+                        handle_local_exceptions::call(std::current_exception());
+                    }
                 },
                 HPX_FORWARD(Items, workitems));
 #endif
