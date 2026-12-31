@@ -272,7 +272,7 @@ void test_applies()
                 detail::sequential_reduce_deterministic_t<seq_kind>, iterator,
                 T>
                 .bytes_factor.value() ==
-            detail::iteration_factors::reduce_deterministic_kernel
+            hpx::experimental::iteration_factors::reduce_deterministic_kernel
                 .bytes_factor.value());
     }
 }
