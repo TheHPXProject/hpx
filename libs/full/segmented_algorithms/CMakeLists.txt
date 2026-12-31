@@ -21,6 +21,7 @@ set(segmented_algorithms_headers
     hpx/parallel/segmented_algorithms/detail/is_partitioned.hpp
     hpx/parallel/segmented_algorithms/detail/reduce.hpp
     hpx/parallel/segmented_algorithms/detail/scan.hpp
+    hpx/parallel/segmented_algorithms/detail/selection.hpp
     hpx/parallel/segmented_algorithms/detail/transfer.hpp
     hpx/parallel/segmented_algorithms/equal.hpp
     hpx/parallel/segmented_algorithms/exclusive_scan.hpp
@@ -35,6 +36,7 @@ set(segmented_algorithms_headers
     hpx/parallel/segmented_algorithms/merge.hpp
     hpx/parallel/segmented_algorithms/minmax.hpp
     hpx/parallel/segmented_algorithms/mismatch.hpp
+    hpx/parallel/segmented_algorithms/partition_copy.hpp
     hpx/parallel/segmented_algorithms/reduce.hpp
     hpx/parallel/segmented_algorithms/replace.hpp
     hpx/parallel/segmented_algorithms/replace_copy.hpp

@@ -37,6 +37,7 @@ set(tests
     partitioned_vector_minmax_element2
     partitioned_vector_mismatch
     partitioned_vector_move
+    partitioned_vector_partition_copy
     partitioned_vector_target
     partitioned_vector_transform1
     partitioned_vector_transform2
