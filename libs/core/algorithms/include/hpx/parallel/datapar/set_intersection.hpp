@@ -36,19 +36,21 @@ namespace hpx::parallel::detail {
             !std::is_volatile_v<
                 std::remove_reference_t<std::iter_reference_t<I1>>> &&
             !std::is_volatile_v<
-                std::remove_reference_t<std::iter_reference_t<I2>>> &&
-            util::detail::iterator_datapar_compatible_v<I1, backend> &&
-            util::detail::iterator_datapar_compatible_v<I2, backend> &&
-            datapar_kernel_value_type_v<value_type, backend> &&
-            datapar_order_v<std::decay_t<Comp>, value_type> ==
-                datapar_order::ascending &&
-            datapar_identity_v<std::decay_t<P1>> &&
-            datapar_identity_v<std::decay_t<P2>>)
+                std::remove_reference_t<std::iter_reference_t<I2>>>)
         {
-            using pack =
-                traits::datapar_pack_t<traits::policy_datapar_packs_t<Policy>,
-                    value_type>;
-            return traits::vector_pack_size_v<pack> > 1;
+            if constexpr (util::detail::iterator_datapar_compatible_v<I1,
+                              backend> &&
+                util::detail::iterator_datapar_compatible_v<I2, backend> &&
+                datapar_kernel_value_type_v<value_type, backend> &&
+                datapar_order_v<std::decay_t<Comp>, value_type> ==
+                    datapar_order::ascending &&
+                datapar_identity_v<std::decay_t<P1>> &&
+                datapar_identity_v<std::decay_t<P2>>)
+            {
+                using pack = traits::datapar_pack_t<
+                    traits::policy_datapar_packs_t<Policy>, value_type>;
+                return traits::vector_pack_size_v<pack> > 1;
+            }
         }
         return false;
     }
