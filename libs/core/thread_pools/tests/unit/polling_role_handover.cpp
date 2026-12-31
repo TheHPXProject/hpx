@@ -55,6 +55,7 @@ namespace {
 
         std::size_t const n = hpx::get_num_worker_threads();
         std::size_t const asked = (std::min) (n, std::size_t(3));
+        std::size_t const holders = (std::min) (n, std::size_t(2));
         std::ranges::for_each(std::views::iota(std::size_t(0), asked),
             [&](std::size_t const worker) {
                 scheduler.set_background_phase(
@@ -62,12 +63,11 @@ namespace {
             });
         std::ranges::for_each(std::views::iota(std::size_t(0), asked),
             [&](std::size_t const worker) {
-                HPX_TEST_EQ(scheduler.may_poll_network(worker), worker < 2);
+                HPX_TEST_EQ(
+                    scheduler.may_poll_network(worker), worker < holders);
             });
-        HPX_TEST_EQ(scheduler.get_polling_role_holder_count(),
-            (std::min) (n, std::size_t(2)));
-        std::ranges::for_each(
-            std::views::iota(std::size_t(0), (std::min) (n, std::size_t(2))),
+        HPX_TEST_EQ(scheduler.get_polling_role_holder_count(), holders);
+        std::ranges::for_each(std::views::iota(std::size_t(0), holders),
             [&](std::size_t const worker) {
                 scheduler.release_polling_role(worker);
             });

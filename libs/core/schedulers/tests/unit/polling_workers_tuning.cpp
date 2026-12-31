@@ -147,22 +147,26 @@ namespace {
         HPX_TEST_EQ(hpx::local::init(hpx_main, argc_, argv_, init_args), 0);
     }
 
+    // at most as many holders as there are workers (the tests may run on
+    // fewer than they ask for)
+    std::size_t at_most_workers(std::size_t const holders)
+    {
+        return (std::min) (holders, hpx::get_os_thread_count());
+    }
+
     // load=2 starts the setting at 2; the tuner moves it to all and back to
-    // load with 3 holders; both at most as many as there are workers (the
-    // tests may run on fewer than they ask for)
+    // load with 3 holders
     int test_load()
     {
-        std::size_t const two =
-            (std::min) (std::size_t(2), hpx::get_os_thread_count());
-        HPX_TEST_EQ(attached_value.load(), static_cast<std::uint32_t>(two));
-        test_choice(polling_workers::load, two);
+        HPX_TEST_EQ(attached_value.load(),
+            static_cast<std::uint32_t>(at_most_workers(2)));
+        test_choice(polling_workers::load, at_most_workers(2));
 
         set_by_update(0);
         test_choice(polling_workers::all, 0);
 
         set_by_update(3);
-        test_choice(polling_workers::load,
-            (std::min) (std::size_t(3), hpx::get_os_thread_count()));
+        test_choice(polling_workers::load, at_most_workers(3));
 
         return hpx::local::finalize();
     }
@@ -178,8 +182,7 @@ namespace {
         test_choice(polling_workers::fixed, 1);
 
         set_by_update(2);
-        test_choice(polling_workers::load,
-            (std::min) (std::size_t(2), hpx::get_os_thread_count()));
+        test_choice(polling_workers::load, at_most_workers(2));
 
         return hpx::local::finalize();
     }
