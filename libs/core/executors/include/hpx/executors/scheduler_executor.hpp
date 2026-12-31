@@ -300,12 +300,15 @@ namespace hpx::execution::experimental {
             using result_type =
                 hpx::util::detail::invoke_deferred_result_t<F, Ts...>;
 
-            return hpx::util::void_guard<result_type>(),
-                   // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
-                   *hpx::this_thread::experimental::sync_wait(
-                       then(schedule(sched_),
-                           hpx::util::deferred_call(
-                               HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...)));
+            auto result =
+                hpx::this_thread::experimental::sync_wait(then(schedule(sched_),
+                    hpx::util::deferred_call(
+                        HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...)));
+            if constexpr (!std::is_void_v<result_type>)
+            {
+                // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+                return hpx::get<0>(HPX_MOVE(*result));
+            }
         }
 
         // TwoWayExecutor interface

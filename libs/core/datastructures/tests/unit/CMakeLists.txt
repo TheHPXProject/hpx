@@ -13,6 +13,7 @@ set(tests
     dynamic_bitset3
     dynamic_bitset4
     dynamic_bitset5
+    dynamic_bitset_hash
     flat_map
     flat_set
     forward_list

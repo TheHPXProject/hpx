@@ -19,6 +19,7 @@
 #include <array>
 #include <atomic>
 #include <bit>
+#include <chrono>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -159,6 +160,14 @@ namespace hpx::parallel::execution::detail {
     // packed apart from padding between workers. Each bit in ready_mask_ marks
     // an entry whose node has all predecessors finished; bits are set before
     // waking workers and cleared with fetch_and when an entry is found empty.
+    //
+    // A node with a part on every worker (a wide node) has a single bit in
+    // wide_ready_ instead, for all of its entries: releasing it takes one
+    // write, not one for each worker, before the thread that released it goes
+    // on with its own part. A graph that has such nodes below its roots often
+    // is a sequence of steps that all workers take part in, where a search
+    // over all workers takes longer than a step. The layout keeps track of the
+    // progress of such a graph (see progress), to end a search early.
     template <typename Graph>
     class dependent_jobs_layout
     {
@@ -375,6 +384,21 @@ namespace hpx::parallel::execution::detail {
                 return;
             }
 
+            if (wide_ready_ != nullptr && owners_[node] == all_workers)
+            {
+                // (stays set if the thread that released the node is only
+                // about to set it, the entries are found empty then)
+                std::uint32_t const wide = node_entry_[node];
+                wide_ready_[wide >> 6].fetch_and(
+                    ~(std::uint64_t(1) << (wide & 63)),
+                    std::memory_order_relaxed);
+            }
+
+            if (tracks_progress())
+            {
+                finish_node(node);
+            }
+
             for (std::uint32_t const successor : graph_.successors(node))
             {
                 // seq_cst, see ready
@@ -394,22 +418,51 @@ namespace hpx::parallel::execution::detail {
                     wake(owner);
                     continue;
                 }
-                std::uint32_t const* local_entries = nullptr;
-                if (ready_mask_ != nullptr)
+                if (wide_ready_ != nullptr)
                 {
-                    local_entries = wide_entries_ +
-                        static_cast<std::size_t>(node_entry_[successor]) *
-                            workers_;
+                    std::uint32_t const wide = node_entry_[successor];
+                    wide_ready_[wide >> 6].fetch_or(
+                        std::uint64_t(1) << (wide & 63),
+                        std::memory_order_seq_cst);
                 }
+                progress_->wide_left.fetch_sub(1, std::memory_order_seq_cst);
+
                 for (std::uint32_t w = 0; w != workers_; ++w)
                 {
-                    if (local_entries != nullptr)
-                    {
-                        set_ready_bit(w, local_entries[w]);
-                    }
                     wake(w);
                 }
             }
+        }
+
+        // The number of wide nodes that were not released yet. While there
+        // are any, a worker that finds nothing will probably get a part of the
+        // next one soon.
+        std::uint32_t wide_nodes_left() const noexcept
+        {
+            return progress_ == nullptr ?
+                0 :
+                progress_->wide_left.load(std::memory_order_seq_cst);
+        }
+
+        // Spin until another wide node was released since wide_nodes_left()
+        // returned the given value, at most for the given time. Returns
+        // whether one was.
+        bool wait_for_wide_node(std::uint32_t const wide_left,
+            std::chrono::nanoseconds const time) const noexcept
+        {
+            auto const end = std::chrono::steady_clock::now() + time;
+            do
+            {
+                for (int i = 0; i != 32; ++i)
+                {
+                    if (wide_nodes_left() != wide_left)
+                    {
+                        return true;
+                    }
+                    HPX_SMT_PAUSE;
+                }
+            } while (std::chrono::steady_clock::now() < end);
+            return false;
         }
 
     private:
@@ -434,6 +487,59 @@ namespace hpx::parallel::execution::detail {
             std::atomic<bool> active;
         };
         using padded_worker_data = hpx::util::cache_aligned_data<worker_data>;
+
+        // How far a graph with wide nodes below its roots has come: the wide
+        // nodes not released yet, and the lowest level that has unfinished
+        // nodes. A ready entry of that level can be taken without looking for
+        // a better one. (The level read may be too low, never too high.)
+        struct progress
+        {
+            std::atomic<std::uint32_t> wide_left;
+            std::atomic<std::uint32_t> lowest_level;
+        };
+
+        bool tracks_progress() const noexcept
+        {
+            if constexpr (one_node_per_worker)
+            {
+                return false;
+            }
+            else
+            {
+                return level_left_ != nullptr;
+            }
+        }
+
+        bool is_lowest_level(std::uint32_t const level) const noexcept
+        {
+            return tracks_progress() &&
+                level <=
+                progress_->lowest_level.load(std::memory_order_relaxed);
+        }
+
+        // Count a finished node of its level, move lowest_level on after the
+        // last one. (seq_cst: of two threads that finish neighboring levels at
+        // the same time, one has to see both.)
+        void finish_node(std::uint32_t const node) noexcept
+        {
+            if (level_left_[graph_.level(node)].fetch_sub(
+                    1, std::memory_order_seq_cst) != 1)
+            {
+                return;
+            }
+
+            auto& lowest = progress_->lowest_level;
+            std::uint32_t level = lowest.load(std::memory_order_seq_cst);
+            while (level != graph_.levels() &&
+                level_left_[level].load(std::memory_order_seq_cst) == 0)
+            {
+                if (lowest.compare_exchange_strong(
+                        level, level + 1, std::memory_order_seq_cst))
+                {
+                    ++level;
+                }
+            }
+        }
 
         // An entry of a root is always ready: it doesn't need to read the
         // counters, which other workers update.
@@ -463,13 +569,19 @@ namespace hpx::parallel::execution::detail {
         }
 
         // The first entry of a worker that may still have jobs; moves its
-        // cursor past the empty ones.
-        std::uint32_t first_entry(std::uint32_t worker) noexcept;
+        // cursor past the empty ones. Other threads move it only past several
+        // at once: the worker is about to do that itself.
+        std::uint32_t first_entry(
+            std::uint32_t worker, bool is_owner = true) noexcept;
 
         // Find the lowest-level ready non-empty entry in worker's block with
         // level < max_level, or no_entry if none exists.
-        std::uint32_t find_in_worker(
-            std::uint32_t worker, std::uint32_t max_level) noexcept;
+        std::uint32_t find_in_worker(std::uint32_t worker,
+            std::uint32_t max_level, bool is_owner = true) noexcept;
+
+        // The same among the entries of the wide nodes, from entry first on.
+        std::uint32_t find_wide_in_worker(std::uint32_t worker,
+            std::uint32_t first, std::uint32_t max_level) const noexcept;
 
         void init_ready_bit(
             std::uint32_t worker, std::uint32_t local_entry) noexcept
@@ -497,9 +609,10 @@ namespace hpx::parallel::execution::detail {
             std::uint32_t const* order, std::uint32_t const* level_start);
 
         // Allocate the arrays: the entries of the workers, given the number
-        // of entries of each worker in counts and the number of wide nodes.
+        // of entries of each worker in counts, the number of wide nodes, and
+        // whether there are any below the roots (track_progress).
         void allocate(std::uint32_t const* counts, std::uint32_t wide_nodes,
-            std::uint32_t min_mask_entries);
+            std::uint32_t min_mask_entries, bool track_progress);
 
         Graph const& graph_;
         std::uint32_t workers_ = 0;
@@ -516,6 +629,22 @@ namespace hpx::parallel::execution::detail {
         std::size_t* mask_start_ = nullptr;
         std::uint32_t* node_entry_ = nullptr;
         std::uint32_t* wide_entries_ = nullptr;
+
+        // The wide nodes are numbered in level order. Whether each is ready,
+        // and the number of the first one of each level or a later one
+        // (nullptr if there is no ready_mask_, or no wide node).
+        std::atomic<std::uint64_t>* wide_ready_ = nullptr;
+        std::uint32_t* wide_start_ = nullptr;
+        std::uint32_t wide_nodes_ = 0;
+
+        // nullptr if there are no wide nodes below the roots
+        progress* progress_ = nullptr;
+
+        // The unfinished nodes of each level. (nullptr if there is no
+        // progress_, and for a few workers: searching them all takes less time
+        // than counting.)
+        std::atomic<std::uint32_t>* level_left_ = nullptr;
+
         padded_worker_data* workers_data_ = nullptr;
         node_counters* counters_ = nullptr;
 
@@ -529,12 +658,13 @@ namespace hpx::parallel::execution::detail {
 
     template <typename Graph>
     std::uint32_t dependent_jobs_layout<Graph>::find_in_worker(
-        std::uint32_t const worker, std::uint32_t const max_level) noexcept
+        std::uint32_t const worker, std::uint32_t max_level,
+        bool const is_owner) noexcept
     {
         if (ready_mask_ == nullptr)
         {
             std::uint32_t const end = entry_end_[worker];
-            for (std::uint32_t i = first_entry(worker);
+            for (std::uint32_t i = first_entry(worker, is_owner);
                 i != end && entries_[i].level < max_level; ++i)
             {
                 entry const& e = entries_[i];
@@ -546,7 +676,7 @@ namespace hpx::parallel::execution::detail {
             return no_entry;
         }
 
-        std::uint32_t const first = first_entry(worker);
+        std::uint32_t const first = first_entry(worker, is_owner);
         std::uint32_t const end = entry_end_[worker];
         if (first == end)
         {
@@ -560,6 +690,13 @@ namespace hpx::parallel::execution::detail {
         if (!first_e.range.empty() && entry_ready(first_e))
         {
             return first;
+        }
+
+        std::uint32_t const wide =
+            find_wide_in_worker(worker, first, max_level);
+        if (wide != no_entry)
+        {
+            max_level = entries_[wide].level;
         }
 
         std::uint32_t const start = entry_start_[worker];
@@ -585,7 +722,7 @@ namespace hpx::parallel::execution::detail {
                 entry const& e = entries_[i];
                 if (e.level >= max_level)
                 {
-                    return no_entry;
+                    return wide;
                 }
                 if (!e.range.empty())
                 {
@@ -597,6 +734,45 @@ namespace hpx::parallel::execution::detail {
                 word &= word - 1;
             }
         }
+        return wide;
+    }
+
+    template <typename Graph>
+    std::uint32_t dependent_jobs_layout<Graph>::find_wide_in_worker(
+        std::uint32_t const worker, std::uint32_t const first,
+        std::uint32_t const max_level) const noexcept
+    {
+        if (wide_ready_ == nullptr)
+        {
+            return no_entry;
+        }
+
+        std::uint32_t const from = wide_start_[entries_[first].level];
+        std::uint32_t const words = (wide_nodes_ + 63) >> 6;
+        std::uint64_t low_mask = ~std::uint64_t(0) << (from & 63);
+        for (std::uint32_t w = from >> 6; w < words; ++w)
+        {
+            std::uint64_t word =
+                wide_ready_[w].load(std::memory_order_seq_cst) & low_mask;
+            low_mask = ~std::uint64_t(0);
+            for (/**/; word != 0; word &= word - 1)
+            {
+                std::size_t const wide = (static_cast<std::size_t>(w) << 6) +
+                    static_cast<std::size_t>(std::countr_zero(word));
+                std::uint32_t const i = entry_start_[worker] +
+                    wide_entries_[wide * workers_ + worker];
+                entry const& e = entries_[i];
+                if (e.level >= max_level)
+                {
+                    return no_entry;
+                }
+                if (i >= first && !e.range.empty())
+                {
+                    HPX_ASSERT(entry_ready(e));
+                    return i;
+                }
+            }
+        }
         return no_entry;
     }
 
@@ -605,6 +781,7 @@ namespace hpx::parallel::execution::detail {
     dependent_jobs_layout<Graph>::find_entry(std::uint32_t const self,
         bool const steal, std::atomic<bool> const* const stop) noexcept
     {
+        std::uint32_t wide_left = tracks_progress() ? wide_nodes_left() : 0;
         std::uint32_t best = no_entry;
         std::uint32_t best_level = no_entry;
 
@@ -618,8 +795,10 @@ namespace hpx::parallel::execution::detail {
         }
         bool own = best != no_entry;
 
-        // nothing beats a ready root
-        if (steal && best_level != 0 && (lowest_level_first || !own))
+        // nothing beats a ready root, or an entry of the lowest level that has
+        // any left
+        if (steal && best_level != 0 && (lowest_level_first || !own) &&
+            !(own && is_lowest_level(best_level)))
         {
             std::uint32_t const start = self == no_entry ? 0 : self;
             for (std::uint32_t offset = 1; offset <= workers_; ++offset)
@@ -635,17 +814,35 @@ namespace hpx::parallel::execution::detail {
                     return {};
                 }
 
+                // a wide node released meanwhile has a part for this worker
+                if (wide_left != 0 && best == no_entry && self != no_entry &&
+                    wide_nodes_left() != wide_left)
+                {
+                    wide_left = wide_nodes_left();
+                    best = find_in_worker(self, no_entry);
+                    if (best != no_entry)
+                    {
+                        best_level = entries_[best].level;
+                        own = true;
+                        if (is_lowest_level(best_level))
+                        {
+                            break;
+                        }
+                    }
+                }
+
                 // Entries are ordered by level, so nothing at or beyond
                 // the best level can improve the current result.
                 std::uint32_t const candidate =
-                    find_in_worker(worker, best_level);
+                    find_in_worker(worker, best_level, false);
                 if (candidate != no_entry)
                 {
                     best = candidate;
                     best_level = entries_[candidate].level;
                     own = false;
                 }
-                if (best_level == 0)
+                if (best_level == 0 ||
+                    (best != no_entry && is_lowest_level(best_level)))
                 {
                     break;
                 }
@@ -674,7 +871,7 @@ namespace hpx::parallel::execution::detail {
 
     template <typename Graph>
     std::uint32_t dependent_jobs_layout<Graph>::first_entry(
-        std::uint32_t const worker) noexcept
+        std::uint32_t const worker, bool const is_owner) noexcept
     {
         // a worker has a single entry: the cursor would only cost a load of
         // another cache line
@@ -691,6 +888,13 @@ namespace hpx::parallel::execution::detail {
         while (first != end && entries_[first].range.empty())
         {
             ++first;
+        }
+
+        // other threads leave a few empty entries to the owner
+        constexpr std::uint32_t few_entries = 4;
+        if (!is_owner && first - expected < few_entries)
+        {
+            return first;
         }
 
         while (expected < first &&
@@ -766,10 +970,12 @@ namespace hpx::parallel::execution::detail {
 
     template <typename Graph>
     void dependent_jobs_layout<Graph>::allocate(std::uint32_t const* counts,
-        std::uint32_t const wide_nodes, std::uint32_t const min_mask_entries)
+        std::uint32_t const wide_nodes, std::uint32_t const min_mask_entries,
+        bool const track_progress)
     {
         static_assert(std::is_trivially_destructible_v<entry> &&
             std::is_trivially_destructible_v<padded_worker_data> &&
+            std::is_trivially_destructible_v<progress> &&
             std::is_trivially_destructible_v<node_counters> &&
             std::is_trivially_destructible_v<std::atomic<std::uint64_t>>);
 
@@ -845,11 +1051,31 @@ namespace hpx::parallel::execution::detail {
             0 :
             place(alignof(std::uint32_t),
                 std::uint64_t(sizeof(std::uint32_t)) * wide_nodes * workers);
-        std::uint64_t const starts_at = place(alignof(std::size_t),
-            2 * std::uint64_t(sizeof(std::uint32_t)) * workers +
-                (mask_words == 0 ?
-                        0 :
-                        std::uint64_t(sizeof(std::size_t)) * workers));
+        bool const use_wide_mask = use_mask && wide_nodes != 0;
+        std::uint64_t const wide_words = (std::uint64_t(wide_nodes) + 63) / 64;
+        std::uint64_t const wide_ready_at = !use_wide_mask ?
+            0 :
+            place(line,
+                std::uint64_t(sizeof(std::atomic<std::uint64_t>)) * wide_words);
+        std::uint64_t const wide_start_at = !use_wide_mask ?
+            0 :
+            place(line, std::uint64_t(sizeof(std::uint32_t)) * graph_.levels());
+        std::uint64_t const progress_at =
+            !track_progress ? 0 : place(line, sizeof(progress));
+        constexpr std::uint32_t few_workers = 8;
+        bool const count_levels = track_progress && workers >= few_workers;
+        std::uint64_t const level_left_at = !count_levels ?
+            0 :
+            place(line,
+                std::uint64_t(sizeof(std::atomic<std::uint32_t>)) *
+                    graph_.levels());
+        // (read by every search, not on a line of the counts above)
+        std::uint64_t const starts_at =
+            place(track_progress ? line : alignof(std::size_t),
+                2 * std::uint64_t(sizeof(std::uint32_t)) * workers +
+                    (mask_words == 0 ?
+                            0 :
+                            std::uint64_t(sizeof(std::size_t)) * workers));
         if (total > (std::numeric_limits<std::size_t>::max)() - (line - 1))
         {
             HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
@@ -913,13 +1139,42 @@ namespace hpx::parallel::execution::detail {
             {
                 wide_entries_ =
                     static_cast<std::uint32_t*>(array_at(wide_entries_at));
+                wide_start_ =
+                    static_cast<std::uint32_t*>(array_at(wide_start_at));
+                wide_ready_ = static_cast<std::atomic<std::uint64_t>*>(
+                    array_at(wide_ready_at));
+                for (std::uint64_t i = 0; i != wide_words; ++i)
+                {
+                    ::new (static_cast<void*>(wide_ready_ + i))
+                        std::atomic<std::uint64_t>(0);
+                }
+            }
+        }
+        if (track_progress)
+        {
+            progress_ = ::new (array_at(progress_at)) progress{};
+        }
+        if (count_levels)
+        {
+            level_left_ = static_cast<std::atomic<std::uint32_t>*>(
+                array_at(level_left_at));
+            for (std::uint32_t level = 0; level != graph_.levels(); ++level)
+            {
+                ::new (static_cast<void*>(level_left_ + level))
+                    std::atomic<std::uint32_t>(0);
+            }
+            for (std::uint32_t node = 0; node != nodes; ++node)
+            {
+                level_left_[graph_.level(node)].fetch_add(
+                    1, std::memory_order_relaxed);
             }
         }
         entry_start_ = static_cast<std::uint32_t*>(array_at(starts_at));
         entry_end_ = entry_start_ + workers;
         if (mask_words != 0)
         {
-            mask_start_ = reinterpret_cast<std::size_t*>(entry_end_ + workers);
+            mask_start_ = static_cast<std::size_t*>(
+                array_at(starts_at + 2 * sizeof(std::uint32_t) * workers));
         }
 
         // Each worker's entry and ready_mask_ blocks start on cache lines of
@@ -1008,11 +1263,16 @@ namespace hpx::parallel::execution::detail {
         // the entries of each worker: one for a node it owns, one for each
         // wide node
         std::uint32_t wide_nodes = 0;
+        std::uint32_t wide_roots = 0;
         std::vector<std::uint32_t> counts(workers, 0);
         for (std::uint32_t node = 0; node != nodes; ++node)
         {
             if (owners[node] == all_workers)
+            {
                 ++wide_nodes;
+                if (graph_.level(node) == 0)
+                    ++wide_roots;
+            }
             else
                 ++counts[owners[node]];
         }
@@ -1021,11 +1281,19 @@ namespace hpx::parallel::execution::detail {
             count += wide_nodes;
         }
 
-        allocate(counts.data(), wide_nodes, min_mask_entries);
+        wide_nodes_ = wide_nodes;
+        allocate(counts.data(), wide_nodes, min_mask_entries,
+            wide_nodes != wide_roots);
+        if (progress_ != nullptr)
+        {
+            progress_->wide_left.store(
+                wide_nodes - wide_roots, std::memory_order_relaxed);
+        }
         std::copy_n(owners, nodes, owners_);
 
         // the entries, in level order
         std::uint32_t wide_idx = 0;
+        std::uint32_t next_level = 0;
         auto const add_entries = [&](std::uint32_t const node) {
             std::uint32_t const first = graph_.first_job(node);
             std::uint32_t const level = graph_.level(node);
@@ -1053,6 +1321,16 @@ namespace hpx::parallel::execution::detail {
             if (ready_mask_ != nullptr)
             {
                 node_entry_[node] = wide_idx;
+                if (level == 0)
+                {
+                    wide_ready_[wide_idx >> 6].fetch_or(
+                        std::uint64_t(1) << (wide_idx & 63),
+                        std::memory_order_relaxed);
+                }
+                while (next_level <= level)
+                {
+                    wide_start_[next_level++] = wide_idx;
+                }
             }
             // Worker w gets the jobs from first + w * size / workers on,
             // without a division per worker (they dominate the layout of a
@@ -1086,10 +1364,6 @@ namespace hpx::parallel::execution::detail {
                         global_idx - entry_start_[w];
                     wide_entries_[static_cast<std::size_t>(wide_idx) * workers +
                         w] = local_idx;
-                    if (level == 0)
-                    {
-                        init_ready_bit(w, local_idx);
-                    }
                 }
             }
             if (ready_mask_ != nullptr)
@@ -1100,6 +1374,11 @@ namespace hpx::parallel::execution::detail {
         for (std::uint32_t i = 0; i != nodes; ++i)
         {
             add_entries(order ? order[i] : i);
+        }
+        if (wide_start_ != nullptr)
+        {
+            std::fill(
+                wide_start_ + next_level, wide_start_ + levels, wide_nodes);
         }
 
         for (std::uint32_t w = 0; w != workers; ++w)

@@ -24,6 +24,7 @@ add_hpx_module(
     hpx_serialization
     hpx_string_util
     hpx_thread_support
+    hpx_threading_base
     hpx_concurrency
     hpx_functional
     hpx_util

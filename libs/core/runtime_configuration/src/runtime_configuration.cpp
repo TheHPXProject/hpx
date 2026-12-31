@@ -228,6 +228,10 @@ namespace hpx::util {
             "[hpx.tracing]",
             "sample_rate = ${HPX_TRACING_SAMPLE_RATE:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_TRACING_SAMPLE_RATE)) "}",
+            // Whether anything is recorded while a profiler is connected.
+            "enabled = ${HPX_TRACING_ENABLED:1}",
+            // Whether each round of background work is recorded.
+            "background_work = ${HPX_TRACING_BACKGROUND_WORK:1}",
 #endif
 
 #if defined(HPX_HAVE_THRUST)

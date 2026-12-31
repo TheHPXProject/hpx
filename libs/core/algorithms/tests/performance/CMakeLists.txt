@@ -186,6 +186,7 @@ set(task_size_single_loop_SOURCES
     task_size_single_loop/reverse.cpp
     task_size_single_loop/rotate.cpp
     task_size_single_loop/scan.cpp
+    task_size_single_loop/set_operations.cpp
     task_size_single_loop/swap_ranges.cpp
     task_size_single_loop/sweep.cpp
     task_size_single_loop/transform.cpp

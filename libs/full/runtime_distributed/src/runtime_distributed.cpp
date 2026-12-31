@@ -1554,6 +1554,17 @@ namespace hpx {
                 &performance_counters::detail::statistics_counter_creator,
                 &performance_counters::default_counter_discoverer, ""},
 
+            // percentile counter
+            {"/statistics/percentile",
+                performance_counters::counter_type::aggregating,
+                "returns a percentile of the values of its base counter over "
+                "an arbitrary time line, for instance the 99th, which one "
+                "percent of them exceed; pass required base counter as the "
+                "instance name: /statistics{<base_counter_name>}/percentile",
+                performance_counters::HPX_PERFORMANCE_COUNTER_V1,
+                &performance_counters::detail::statistics_counter_creator,
+                &performance_counters::default_counter_discoverer, ""},
+
             // max counter
             {"/statistics/max", performance_counters::counter_type::aggregating,
                 "returns the maximum value of its base counter over "

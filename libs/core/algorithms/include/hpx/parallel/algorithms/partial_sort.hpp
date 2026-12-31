@@ -125,6 +125,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/sort.hpp>
 #include <hpx/parallel/util/compare_projected.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
+#include <hpx/parallel/util/detail/handle_remote_exceptions.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 
 #include <cstddef>
@@ -415,9 +416,17 @@ namespace hpx::parallel {
                         {
                             std::list<std::exception_ptr> errors;
                             if (leftf.has_exception())
-                                errors.push_back(leftf.get_exception_ptr());
+                            {
+                                util::detail::handle_remote_exceptions<
+                                    ExPolicy>::call(leftf.get_exception_ptr(),
+                                    errors);
+                            }
                             if (rightf.has_exception())
-                                errors.push_back(rightf.get_exception_ptr());
+                            {
+                                util::detail::handle_remote_exceptions<
+                                    ExPolicy>::call(rightf.get_exception_ptr(),
+                                    errors);
+                            }
 
                             throw exception_list(HPX_MOVE(errors));
                         }
