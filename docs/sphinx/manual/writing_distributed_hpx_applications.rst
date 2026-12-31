@@ -1279,7 +1279,7 @@ Which is equivalent to::
     }
 
 Selection algorithms on partitioned vectors
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Include ``<hpx/modules/segmented_algorithms.hpp>`` to use these overloads.
 Task policies return a future for the result.
