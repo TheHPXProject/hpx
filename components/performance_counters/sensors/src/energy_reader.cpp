@@ -214,6 +214,7 @@ namespace hpx::performance_counters::sensors {
             ssize_t bytes = 0;
             do
             {
+                // flawfinder: ignore
                 bytes = ::read(e.fd, &e.current, sizeof(e.current));
             } while (bytes < 0 && errno == EINTR);
 
