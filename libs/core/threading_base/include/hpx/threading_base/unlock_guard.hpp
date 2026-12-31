@@ -13,8 +13,46 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/threading_base/thread_data.hpp>
 
 namespace hpx {
+
+    namespace detail {
+
+        // Takes the lock without reporting an interruption, for places that
+        // must not throw one: the lock has to be owned afterwards, or the
+        // thread is in a destructor. Taking a lock may yield or suspend the
+        // thread, where it can be interrupted. The interruption is requested
+        // again once the lock was taken, the thread sees it at its next
+        // interruption point.
+        HPX_CXX_CORE_EXPORT template <typename Lock>
+        void lock_uninterrupted(Lock& l)
+        {
+            // If the thread is interrupted, lock() throws without owning the
+            // lock. It is called again only after the handler was left, a
+            // thread must not be suspended inside of it.
+            bool interrupted = false;
+            bool owned = false;
+            while (!owned)
+            {
+                try
+                {
+                    l.lock();
+                    owned = true;
+                }
+                catch (hpx::thread_interrupted const&)
+                {
+                    interrupted = true;
+                }
+            }
+
+            if (interrupted)
+            {
+                threads::get_self_id_data()->interrupt();
+            }
+        }
+    }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
     // These are a helper structures to make sure a lock gets unlocked and
@@ -39,6 +77,10 @@ namespace hpx {
     /// in the destructor, so that one can have an unlocked section within a
     /// locked one.
     ///
+    /// If the thread is interrupted while it waits for the mutex in the
+    /// destructor, the mutex is locked nevertheless. The thread sees the
+    /// interruption at its next interruption point.
+    ///
     /// \tparam Lock The type of the lockable object managed by the
     ///              \c unlock_guard.
     ///
@@ -60,7 +102,7 @@ namespace hpx {
 
         ~unlock_guard()
         {
-            l_.lock();
+            detail::lock_uninterrupted(l_);
         }
 
     private:
@@ -94,7 +136,7 @@ namespace hpx {
         explicit relock_guard(unlock_guard<Lock>& ul) noexcept
           : ul_(ul)
         {
-            ul_.l_.lock();
+            detail::lock_uninterrupted(ul_.l_);
         }
 
         relock_guard(relock_guard const&) = delete;

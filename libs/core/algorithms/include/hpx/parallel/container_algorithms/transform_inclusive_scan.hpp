@@ -942,8 +942,9 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::transform_inclusive_scan<
                 result_type>()
-                .call(hpx::execution::seq, std::begin(rng), std::end(rng), dest,
-                    HPX_MOVE(unary_op), HPX_MOVE(binary_op));
+                .call(hpx::execution::seq, std::ranges::begin(rng),
+                    std::ranges::end(rng), dest, HPX_MOVE(unary_op),
+                    HPX_MOVE(binary_op));
         }
 
         template <typename ExPolicy, typename Rng, typename O, typename BinOp,
@@ -976,8 +977,8 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::transform_inclusive_scan<
                 result_type>()
-                .call(HPX_FORWARD(ExPolicy, policy), std::begin(rng),
-                    std::end(rng), dest, HPX_MOVE(unary_op),
+                .call(HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng),
+                    std::ranges::end(rng), dest, HPX_MOVE(unary_op),
                     HPX_MOVE(binary_op));
         }
 
@@ -1085,8 +1086,9 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::transform_inclusive_scan<
                 result_type>()
-                .call(hpx::execution::seq, std::begin(rng), std::end(rng), dest,
-                    HPX_MOVE(unary_op), HPX_MOVE(init), HPX_MOVE(binary_op));
+                .call(hpx::execution::seq, std::ranges::begin(rng),
+                    std::ranges::end(rng), dest, HPX_MOVE(unary_op),
+                    HPX_MOVE(init), HPX_MOVE(binary_op));
         }
 
         template <typename ExPolicy, typename Rng, typename O, typename BinOp,
@@ -1121,9 +1123,9 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::transform_inclusive_scan<
                 result_type>()
-                .call(HPX_FORWARD(ExPolicy, policy), std::begin(rng),
-                    std::end(rng), dest, HPX_MOVE(unary_op), HPX_MOVE(init),
-                    HPX_MOVE(binary_op));
+                .call(HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng),
+                    std::ranges::end(rng), dest, HPX_MOVE(unary_op),
+                    HPX_MOVE(init), HPX_MOVE(binary_op));
         }
     } transform_inclusive_scan{};
 }    // namespace hpx::ranges

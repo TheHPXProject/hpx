@@ -83,7 +83,6 @@ namespace hpx::threads::detail {
       : thread_pool_base(init)
       , sched_(HPX_MOVE(sched))
       , thread_count_(0)
-      , tasks_scheduled_(0)
       , network_background_callback_(init.network_background_callback_)
       , max_background_threads_(init.max_background_threads_)
       , max_idle_loop_count_(init.max_idle_loop_count_)
@@ -166,17 +165,22 @@ namespace hpx::threads::detail {
         // os executors
         if (thread_count_ != 0)
         {
-            std::size_t const num_thread = detail::get_local_thread_num_tss();
+            detail::thread_nums const nums = detail::get_thread_nums_tss();
 
             // Local thread number may be valid, but the thread may not yet be
-            // up.
-            if (num_thread != static_cast<std::size_t>(-1) &&
-                num_thread < static_cast<std::size_t>(thread_count_))
+            // up. The number may also be that of a worker of another pool.
+            if (nums.local_thread_num != static_cast<std::size_t>(-1) &&
+                nums.local_thread_num <
+                    static_cast<std::size_t>(thread_count_) &&
+                nums.thread_pool_num == id_.index())
             {
-                return get_state(num_thread);
+                return get_state(nums.local_thread_num);
             }
         }
-        return sched_->Scheduler::get_minmax_state().second;
+
+        // Acquire, as whoever sees the pool running creates new HPX threads
+        return sched_->Scheduler::get_minmax_state(std::memory_order_acquire)
+            .second;
     }
 
     template <typename Scheduler>
@@ -385,8 +389,16 @@ namespace hpx::threads::detail {
             // wait for all threads to have started up
             startup->ready.wait();
 
-            HPX_ASSERT(
-                pool_threads == static_cast<std::size_t>(thread_count_.load()));
+            // All workers have created their queues, and wait. From here on the
+            // pool is running, for all workers at once: other threads (such as
+            // those of the parcelports) create HPX threads as soon as they see
+            // that, and those may go to any of the queues.
+            HPX_ASSERT(thread_count_.load(std::memory_order_relaxed) == 0 &&
+                sched_->Scheduler::has_reached_state(
+                    hpx::state::starting, std::memory_order_acquire));
+            thread_count_.store(
+                static_cast<long>(pool_threads), std::memory_order_release);
+            sched_->Scheduler::set_all_states_at_least(hpx::state::running);
             startup->release.count_down();
         }
         catch (std::exception const& e)
@@ -550,20 +562,17 @@ namespace hpx::threads::detail {
         init_tss_helper<Scheduler> tss_helper(
             *this, thread_num, global_thread_num);
 
-        ++thread_count_;
-
-        // set state to running
+        // This worker is ready, run() sets the state to running once all are
         std::atomic<hpx::state>& state =
             sched_->Scheduler::get_state(thread_num);
         [[maybe_unused]] hpx::state const oldstate =
-            state.exchange(hpx::state::running);
-        HPX_ASSERT(oldstate <= hpx::state::running);
+            state.exchange(hpx::state::starting);
+        HPX_ASSERT(oldstate <= hpx::state::starting);
 
         startup->ready.count_down();
         startup->release.wait();
         if (startup->cancelled)
         {
-            --thread_count_;
             state.store(hpx::state::stopped);
             return;
         }
@@ -614,15 +623,25 @@ namespace hpx::threads::detail {
                         thread_num) &&
                     network_background_callback_)
                 {
+                    // whether the worker may poll the network is asked
+                    // anew for each call (see
+                    // policies::scheduler_base::may_poll_network)
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
-                    callbacks.background_ = util::deferred_call(    //-V107
-                        network_background_callback_, global_thread_num,
-                        std::ref(counter_data.background_send_duration_),
-                        std::ref(counter_data.background_receive_duration_));
+                    callbacks.background_ = [this, thread_num,
+                                                global_thread_num,
+                                                &counter_data]() {
+                        return network_background_callback_(global_thread_num,
+                            sched_->may_poll_network(thread_num),
+                            counter_data.background_send_duration_,
+                            counter_data.background_receive_duration_);
+                    };
 #else
-                    callbacks.background_ = util::deferred_call(    //-V107
-                        network_background_callback_, global_thread_num);
+                    callbacks.background_ = [this, thread_num,
+                                                global_thread_num]() {
+                        return network_background_callback_(global_thread_num,
+                            sched_->may_poll_network(thread_num));
+                    };
 #endif
                 }
 
@@ -699,7 +718,8 @@ namespace hpx::threads::detail {
                 return;
             }
 
-            if (!sched_->Scheduler::is_state(hpx::state::running))
+            if (!sched_->Scheduler::is_state(
+                    hpx::state::running, std::memory_order_acquire))
             {
                 // thread-manager is not currently running
                 HPX_THROWS_IF(ec, hpx::error::invalid_status,
@@ -735,9 +755,6 @@ namespace hpx::threads::detail {
         }
 
         detail::create_thread(sched_.get(), data, id, ec);    //-V601
-
-        // update statistics
-        ++tasks_scheduled_;
     }
 
     template <typename Scheduler>
@@ -757,7 +774,8 @@ namespace hpx::threads::detail {
                 return invalid_thread_id;
             }
 
-            if (!sched_->Scheduler::is_state(hpx::state::running))
+            if (!sched_->Scheduler::is_state(
+                    hpx::state::running, std::memory_order_acquire))
             {
                 // thread-manager is not currently running
                 HPX_THROWS_IF(ec, hpx::error::invalid_status,
@@ -794,9 +812,6 @@ namespace hpx::threads::detail {
 
         thread_id_ref_type id =
             detail::create_work(sched_.get(), data, ec);    //-V601
-
-        // update statistics
-        ++tasks_scheduled_;
 
         return id;
     }

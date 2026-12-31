@@ -4,8 +4,14 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests async_connect async_connect_runtime close_on_exec locality_addresses
-          refused_connect zero_copy_null_chunk
+set(tests
+    async_connect
+    async_connect_runtime
+    close_on_exec
+    flush_timeout
+    locality_addresses
+    refused_connect
+    zero_copy_null_chunk
 )
 set(async_connect_PARAMETERS TIMEOUT 30)
 set(async_connect_runtime_PARAMETERS
@@ -21,7 +27,7 @@ set(async_connect_runtime_PARAMETERS
 
 # two localities that are connected with each other through TCP only
 set(close_on_exec_PARAMETERS LOCALITIES 2 PARCELPORTS tcp TIMEOUT 120)
-
+set(flush_timeout_PARAMETERS TIMEOUT 30)
 set(zero_copy_null_chunk_PARAMETERS TIMEOUT 30)
 
 # two localities, so that the TCP parcelport runs, and with that parcelport

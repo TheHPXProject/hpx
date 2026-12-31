@@ -77,6 +77,7 @@ if(HPX_WITH_DATAPAR)
       order_kernel_datapar_uint8
       partition_copy_datapar
       reduce_datapar
+      reduce_deterministic_kernel_datapar
       reduce_kernel_datapar
       remove_datapar
       remove_if_datapar

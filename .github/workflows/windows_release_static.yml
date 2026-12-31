@@ -46,6 +46,9 @@ jobs:
           cmake --build build --config Release \
           --target ALL_BUILD \
           -- -maxcpucount:2 -verbosity:minimal -nologo
+          cmake --build build --config Release \
+              --target tests.unit.build.static_module_linking tests.unit.build.static_object_module_linking \
+              -- -maxcpucount:2 -verbosity:minimal -nologo
     - name: Install
       shell: bash
       run: |

@@ -10,7 +10,7 @@
 #include <hpx/threading_base/detail/get_default_io_service.hpp>
 #include <hpx/threading_base/scheduler_tuning.hpp>
 #include <hpx/threading_base/scheduler_tuning_counters.hpp>
-#include <hpx/threading_base/tuners/recording_tuner.hpp>
+#include <hpx/threading_base/tuners/record_tuner.hpp>
 
 #include <asio/io_context.hpp>
 #include <asio/post.hpp>
@@ -72,7 +72,7 @@ namespace hpx::threads::policies {
                 // the logging allocates, and may throw too
                 try
                 {
-                    LTM_(error).format("recording_tuner: writing the rows "
+                    LTM_(error).format("record_tuner: writing the rows "
                                        "failed, no more rows are written: {}",
                         hpx::get_error_what(std::current_exception()));
                 }
@@ -353,16 +353,42 @@ namespace hpx::threads::policies {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    recording_file::recording_file(std::string const& file_name)
-      : file_(file_name, std::ios::out | std::ios::trunc)
-    {
-        // fail when the scheduler is created rather than on the first update
-        if (!file_)
+    namespace {
+
+        std::unique_ptr<std::ofstream> open_record_file(
+            std::string const& file_name)
         {
-            HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "recording_file",
-                "can't open {} (see hpx.scheduler_tuner.file and "
-                "hpx.scheduler_tuner.record)",
-                file_name);
+            auto file = std::make_unique<std::ofstream>(
+                file_name, std::ios::out | std::ios::trunc);
+
+            // fail when the scheduler is created rather than on the first
+            // update
+            if (!*file)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "record_tuner",
+                    "can't open {} (see hpx.scheduler_tuner.record)",
+                    file_name);
+            }
+            return file;
         }
+    }    // namespace
+
+    record_tuner::record_tuner(std::ostream& out,
+        std::chrono::milliseconds const period, bool const totals,
+        std::string pool_name)
+      : recorder_(out, totals, HPX_MOVE(pool_name))
+      , period_(period)
+    {
     }
+
+    record_tuner::record_tuner(std::string const& file_name,
+        std::chrono::milliseconds const period, bool const totals,
+        std::string pool_name)
+      : file_(open_record_file(file_name))
+      , recorder_(*file_, totals, HPX_MOVE(pool_name))
+      , period_(period)
+    {
+    }
+
+    record_tuner::~record_tuner() = default;
 }    // namespace hpx::threads::policies

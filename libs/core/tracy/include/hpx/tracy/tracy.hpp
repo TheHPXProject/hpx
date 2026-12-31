@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <string>
 #endif
 
@@ -24,7 +25,33 @@ namespace hpx::tracy {
 
     // Wrappers so the tracing backend header needs no Tracy headers, and
     // so these are exported from hpx_core on Windows.
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT bool is_profiler_connected() noexcept;
+    namespace detail {
+
+        // Set by enable. A variable, not a function, so that a zone that isn't
+        // recorded costs a load and a branch where it is, and no call.
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT extern std::atomic<bool> enabled;
+
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT bool
+        is_profiler_connected() noexcept;
+    }    // namespace detail
+
+    // Whether to record now: nothing is while recording is disabled, connected
+    // or not. relaxed: nothing else depends on when a thread sees the change.
+    HPX_CXX_CORE_EXPORT inline bool is_profiler_connected() noexcept
+    {
+        return detail::enabled.load(std::memory_order_relaxed) &&
+            detail::is_profiler_connected();
+    }
+
+    HPX_CXX_CORE_EXPORT inline void enable(bool const value) noexcept
+    {
+        detail::enabled.store(value, std::memory_order_relaxed);
+    }
+
+    HPX_CXX_CORE_EXPORT [[nodiscard]] inline bool is_enabled() noexcept
+    {
+        return detail::enabled.load(std::memory_order_relaxed);
+    }
 
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void emit_appinfo(
         char const* text, std::size_t size) noexcept;
@@ -133,6 +160,31 @@ namespace hpx::tracy {
     /// \param name Optional name for the named frame boundary.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void frame_mark(
         char const* name = nullptr) noexcept;
+
+    // A timeline of its own for a device, what Tracy calls a GPU context. The
+    // times are nanoseconds of std::chrono::steady_clock, converted by the
+    // caller from the device's clock. Zones must come in the order of their
+    // times, and from one thread at a time.
+    HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT device_timeline
+    {
+        explicit device_timeline(char const* name) noexcept;
+
+        device_timeline(device_timeline const&) = delete;
+        device_timeline(device_timeline&&) = delete;
+        device_timeline& operator=(device_timeline const&) = delete;
+        device_timeline& operator=(device_timeline&&) = delete;
+
+        // Tracy can't end a context, it stays in the recording
+        ~device_timeline() = default;
+
+        void zone(
+            char const* name, std::uint64_t begin, std::uint64_t end) noexcept;
+
+    private:
+        // only pairs an event with its time, so it may start again at 0
+        std::uint16_t next_query = 0;
+        std::uint8_t context;
+    };
 
 }    // namespace hpx::tracy
 

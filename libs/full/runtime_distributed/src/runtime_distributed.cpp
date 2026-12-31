@@ -98,6 +98,20 @@ namespace hpx {
         }
 #endif
 
+#if defined(HPX_HAVE_NETWORKING)
+        // the mode of the parcelports' background work for a worker that may
+        // poll the network now or not (hpx.polling_workers): without it, they
+        // only flush their buffers
+        constexpr parcelset::parcelport_background_mode with_poll(
+            parcelset::parcelport_background_mode const mode,
+            bool const may_poll) noexcept
+        {
+            return may_poll ?
+                mode :
+                mode | parcelset::parcelport_background_mode::no_poll;
+        }
+#endif
+
         // Sends the collected requests to give credits back. This runs as
         // background work on a scheduler thread: an exception leaving it ends
         // the scheduling loop of that thread. A locality with a single worker
@@ -122,6 +136,7 @@ namespace hpx {
     defined(HPX_HAVE_THREAD_IDLE_RATES)
         bool network_background_callback(
             [[maybe_unused]] runtime_distributed* rt, std::size_t num_thread,
+            [[maybe_unused]] bool const may_poll,
             threads::detail::single_writer_counter&
                 background_work_exec_time_send,
             threads::detail::single_writer_counter&
@@ -138,7 +153,9 @@ namespace hpx {
                     bg_send_duration);
 
                 if (rt->get_parcel_handler().do_background_work(num_thread,
-                        false, parcelset::parcelport_background_mode::send))
+                        false,
+                        with_poll(parcelset::parcelport_background_mode::send,
+                            may_poll)))
                 {
                     result = true;
                 }
@@ -151,7 +168,10 @@ namespace hpx {
                     bg_receive_duration);
 
                 if (rt->get_parcel_handler().do_background_work(num_thread,
-                        false, parcelset::parcelport_background_mode::receive))
+                        false,
+                        with_poll(
+                            parcelset::parcelport_background_mode::receive,
+                            may_poll)))
                 {
                     result = true;
                 }
@@ -166,13 +186,15 @@ namespace hpx {
         }
 #else
         bool network_background_callback(
-            [[maybe_unused]] runtime_distributed* rt, std::size_t num_thread)
+            [[maybe_unused]] runtime_distributed* rt, std::size_t num_thread,
+            [[maybe_unused]] bool const may_poll)
         {
             bool result = false;
 
 #if defined(HPX_HAVE_NETWORKING)
             if (rt->get_parcel_handler().do_background_work(num_thread, false,
-                    parcelset::parcelport_background_mode::all))
+                    with_poll(
+                        parcelset::parcelport_background_mode::all, may_poll)))
             {
                 result = true;
             }
@@ -1550,6 +1572,17 @@ namespace hpx {
                 "returns the median value of its base counter over "
                 "an arbitrary time line; pass required base counter as the "
                 "instance name: /statistics{<base_counter_name>}/median",
+                performance_counters::HPX_PERFORMANCE_COUNTER_V1,
+                &performance_counters::detail::statistics_counter_creator,
+                &performance_counters::default_counter_discoverer, ""},
+
+            // percentile counter
+            {"/statistics/percentile",
+                performance_counters::counter_type::aggregating,
+                "returns a percentile of the values of its base counter over "
+                "an arbitrary time line, for instance the 99th, which one "
+                "percent of them exceed; pass required base counter as the "
+                "instance name: /statistics{<base_counter_name>}/percentile",
                 performance_counters::HPX_PERFORMANCE_COUNTER_V1,
                 &performance_counters::detail::statistics_counter_creator,
                 &performance_counters::default_counter_discoverer, ""},

@@ -172,6 +172,8 @@ namespace hpx::util {
             "loopback_network = 0",
             "max_background_threads = "
             "${HPX_MAX_BACKGROUND_THREADS:$[hpx.os_threads]}",
+            "polling_workers = ${HPX_POLLING_WORKERS:all}",
+            "polling_refused_rounds = ${HPX_POLLING_REFUSED_ROUNDS:4}",
             "max_idle_loop_count = ${HPX_MAX_IDLE_LOOP_COUNT:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_IDLE_LOOP_COUNT_MAX)) "}",
             "max_busy_loop_count = ${HPX_MAX_BUSY_LOOP_COUNT:" HPX_PP_STRINGIZE(
@@ -228,6 +230,10 @@ namespace hpx::util {
             "[hpx.tracing]",
             "sample_rate = ${HPX_TRACING_SAMPLE_RATE:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_TRACING_SAMPLE_RATE)) "}",
+            // Whether anything is recorded while a profiler is connected.
+            "enabled = ${HPX_TRACING_ENABLED:1}",
+            // Whether each round of background work is recorded.
+            "background_work = ${HPX_TRACING_BACKGROUND_WORK:1}",
 #endif
 
 #if defined(HPX_HAVE_THRUST)
@@ -325,32 +331,56 @@ namespace hpx::util {
             "free_pass_after_wake = "
             "${HPX_SCHEDULER_POLICY_FREE_PASS_AFTER_WAKE:1}",
 
-            // the entries of the "recording" tuner (see hpx.scheduler_tuner
-            // and hpx::threads::policies::file_recording_tuner): the ms
-            // between its rows, its file (empty: scheduler-tuning-<pool>.csv),
-            // and whether it writes the counts since the last row (deltas) or
-            // since the start (totals); record: if set, the rows of what the
-            // scheduler counted and what the selected tuner decided are
-            // written after each of its updates to <record>-<pool>.csv (see
-            // hpx::threads::policies::recorded); the "adaptive-spin" tuner
-            // (see hpx::threads::policies::adaptive_spin_tuner) uses the
-            // period too, and the us it takes to wake up a sleeping worker
-            // (empty: the configured spin time) and the weight of a us of
-            // spinning against one of waking up, and the ms a worker collects
-            // new idle periods at most before its counts are halved (0: at
-            // every update); a tuner of its own adds
-            // entries here with a '!' after the key
-            // (hpx.scheduler_tuner.<key>!=<value>)
+            // the entries of the tuner parts (see hpx.scheduler_tuner and
+            // hpx::threads::policies::scheduler_tuner_part): the ms between
+            // updates of "adaptive-spin", and between the rows of "record" if
+            // no other part updates more often; whether "record" writes the
+            // counts since the last row (deltas) or since the start
+            // (totals); record: the prefix of the file of "record",
+            // <record>-<pool>.csv, which, if set, adds "record" to any tuner
+            // (see hpx::threads::policies::record_tuner); a part with
+            // entries of its own has a section of its own below, named after
+            // the part; a part registered by an application adds its entries
+            // with a '!' after the key
+            // (hpx.scheduler_tuner.<part>.<key>!=<value>)
             "[hpx.scheduler_tuner]",
             "period = ${HPX_SCHEDULER_TUNER_PERIOD:100}",
-            "file = ${HPX_SCHEDULER_TUNER_FILE}",
             "columns = ${HPX_SCHEDULER_TUNER_COLUMNS:deltas}",
             "record = ${HPX_SCHEDULER_TUNER_RECORD}",
-            "wake_cost = ${HPX_SCHEDULER_TUNER_WAKE_COST}",
-            "spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:" HPX_PP_STRINGIZE(
+
+            // the entries of "adaptive-spin" (see
+            // hpx::threads::policies::adaptive_spin_tuner): the us it takes
+            // to wake up a sleeping worker (empty: the configured spin time),
+            // the weight of a us of spinning against one of waking up, the ms
+            // a worker collects new idle periods at most before its counts
+            // are halved (0: at every update), and whether it chooses
+            // hpx.idle_backoff_rounds_scale too
+            "[hpx.scheduler_tuner.adaptive-spin]",
+            "wake_cost = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_WAKE_COST}",
+            "spin_weight = "
+            "${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_SPIN_WEIGHT:" HPX_PP_STRINGIZE(
                 HPX_PP_EXPAND(HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT)) "}",
-            "max_age = ${HPX_SCHEDULER_TUNER_MAX_AGE:0}",
-            "tune_rounds_scale = ${HPX_SCHEDULER_TUNER_TUNE_ROUNDS_SCALE:0}",
+            "max_age = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_MAX_AGE:0}",
+            "tune_rounds_scale = "
+            "${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_TUNE_ROUNDS_SCALE:0}",
+
+            // the entries of "polling-rule" (see
+            // hpx::threads::policies::polling_rule_tuner): the ms between its
+            // updates, the updates per decision, the polls per holder (in a
+            // free holder's polls) below which the holders' tasks keep them
+            // from polling and from which they wait for the network, how
+            // often the holders together poll at least (in a free holder's
+            // polls), the most holders it chooses (0: the workers that do
+            // background work), and the windows in a row that ask for fewer
+            // holders before it lowers them
+            "[hpx.scheduler_tuner.polling-rule]",
+            "period = ${HPX_SCHEDULER_TUNER_POLLING_RULE_PERIOD:10}",
+            "window = ${HPX_SCHEDULER_TUNER_POLLING_RULE_WINDOW:4}",
+            "busy = ${HPX_SCHEDULER_TUNER_POLLING_RULE_BUSY:0.75}",
+            "free = ${HPX_SCHEDULER_TUNER_POLLING_RULE_FREE:0.9}",
+            "target = ${HPX_SCHEDULER_TUNER_POLLING_RULE_TARGET:2}",
+            "max = ${HPX_SCHEDULER_TUNER_POLLING_RULE_MAX:0}",
+            "lower_after = ${HPX_SCHEDULER_TUNER_POLLING_RULE_LOWER_AFTER:4}",
 
             // the startup check of the fingerprint of tuned settings (see
             // hpx_tune), registered so that --hpx:ini can turn it off

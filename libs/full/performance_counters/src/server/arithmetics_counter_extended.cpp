@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -134,30 +135,56 @@ namespace hpx::performance_counters::server {
         using accumulator_type = boost::accumulators::accumulator_set<double,
             boost::accumulators::stats<Statistic>>;
 
+        // values that are invalid are left out
         accumulator_type accum;
+        counter_value result;
+        result.status_ = counter_status::invalid_data;
         for (counter_value const& base_value : base_values)
         {
+            if (!status_is_valid(base_value.status_))
+                continue;
+
+            if (!status_is_valid(result.status_))
+                result = base_value;
+
             accum(base_value.get_value<double>());
         }
-        double value = detail::statistic_get_value<Statistic>::call(accum);
 
-        if (base_values[0].scale_inverse_ &&
-            static_cast<double>(base_values[0].scaling_) != 1.0)    //-V550
+        if (status_is_valid(result.status_))
         {
-            base_values[0].value_ = static_cast<std::int64_t>(
-                value * static_cast<double>(base_values[0].scaling_));
-        }
-        else
-        {
-            base_values[0].value_ = static_cast<std::int64_t>(
-                value / static_cast<double>(base_values[0].scaling_));
+            {
+                std::lock_guard<hpx::spinlock> l(mtx_);
+                if (scaling_ == 0)
+                {
+                    // a number of values has no unit
+                    constexpr bool is_count = std::is_same_v<Statistic,
+                        boost::accumulators::tag::count>;
+                    scaling_ = is_count ? 1 : result.scaling_;
+                    scale_inverse_ = !is_count && result.scale_inverse_;
+                }
+                result.scaling_ = scaling_;
+                result.scale_inverse_ = scale_inverse_;
+            }
+
+            double value = detail::statistic_get_value<Statistic>::call(accum);
+            if (result.scale_inverse_)
+                value *= static_cast<double>(result.scaling_);
+            else
+                value /= static_cast<double>(result.scaling_);
+
+            // A large value may not fit with the scaling of another counter.
+            // 2^63 is the first one that is too large. NaN fails as well.
+            constexpr double limit = 9223372036854775808.0;
+            if (value >= -limit && value < limit)
+                result.value_ = static_cast<std::int64_t>(value);
+            else
+                result.status_ = counter_status::invalid_data;
         }
 
-        base_values[0].time_ =
-            static_cast<std::int64_t>(hpx::get_system_uptime());
-        base_values[0].count_ = counters_.get_invocation_count();
+        result.time_ = static_cast<std::int64_t>(hpx::get_system_uptime());
+        result.count_ = counters_.get_invocation_count();
 
-        return base_values[0];
+        return result;
     }
 
     template <typename Statistic>

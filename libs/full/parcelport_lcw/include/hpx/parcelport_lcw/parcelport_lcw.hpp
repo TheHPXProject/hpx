@@ -27,6 +27,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <type_traits>
 #include <vector>
 #endif
@@ -109,6 +110,15 @@ namespace hpx::parcelset {
                 parcelset::locality const& dest,
                 sender_base::parcel_buffer_type buffer,
                 sender_base::callback_fn_type&& callbackFn);
+
+            // Don't wait for the pending messages any longer (see
+            // parcelport_impl::flush_parcels_for_shutdown).
+            void abort_outgoing_connections(std::error_code const& reason);
+
+            sender_base& get_sender() noexcept
+            {
+                return *sender_p;
+            }
 
         private:
             using mutex_type = hpx::spinlock;
@@ -256,6 +266,8 @@ namespace hpx::traits {
 #endif
                 "max_connections = "
                 "${HPX_HAVE_PARCELPORT_LCW_MAX_CONNECTIONS:8192}\n"
+                "flush_timeout = "
+                "${HPX_HAVE_PARCELPORT_LCW_FLUSH_TIMEOUT:30000}\n"
                 "log_level = none\n"
                 "log_outfile = stderr\n"
                 "sendimm = 1\n"

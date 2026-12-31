@@ -175,6 +175,10 @@ Breaking changes
   ``hpx::threads::thread_state`` stays in ``coroutines``. Code that included
   ``hpx/coroutines/thread_enums.hpp`` directly for the enumerations has to
   include ``hpx/modules/thread_support.hpp`` instead.
+- ``hpx.max_background_threads=0`` now means all worker threads, as the
+  default does. Before, no worker thread did background work: with
+  networking, the parcelports polled by it made no progress, and without
+  networking, AGAS did no garbage collection.
 - ``hpx::optional`` and ``hpx::variant`` are now always ``std::optional`` and
   ``std::variant``. |hpx| doesn't have its own implementations anymore. The
   configuration tests ``HPX_WITH_CXX17_COPY_ELISION`` and

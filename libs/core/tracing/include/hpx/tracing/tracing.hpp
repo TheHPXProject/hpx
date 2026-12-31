@@ -58,6 +58,8 @@
 /// - \b mark_event: Low-level type marking an event.
 /// - \b HPX_TRACING_MARK_EVENT: Macro to safely emit distinct events in time.
 /// - \b rename_region: Dynamically renames the current active region.
+/// - \b device_timeline: Shows when something ran on a device, on a timeline of
+///   its own.
 ///
 /// \b Synchronization \b & \b Threading:
 /// - \b lock_context: Annotates the acquisition and release of locks.
@@ -149,6 +151,40 @@ namespace hpx::tracing {
 #endif
 
 namespace hpx::tracing {
+
+#if !defined(HPX_HAVE_TRACY)
+    // Only the Tracy backend can leave these out of a recording (see
+    // backends/tracy.hpp). With the others the calls compile and do nothing.
+    HPX_CXX_CORE_EXPORT constexpr void enable_tracing(bool) noexcept {}
+
+    HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr bool
+    is_tracing_enabled() noexcept
+    {
+        return true;
+    }
+
+    HPX_CXX_CORE_EXPORT constexpr void trace_background_work(bool) noexcept {}
+
+    HPX_CXX_CORE_EXPORT constexpr bool is_background_work_traced() noexcept
+    {
+        return true;
+    }
+#endif
+
+    namespace detail {
+
+        // The background thread of a worker yields with this description after
+        // each round of polling. It is recognized by its address, a yield in
+        // the middle of the work has another one.
+        HPX_CXX_CORE_EXPORT inline constexpr char background_work_round[] =
+            "background_work";
+
+        // Whether the rounds of background work are left out of a recording.
+        HPX_CXX_CORE_EXPORT inline bool omit_background_rounds() noexcept
+        {
+            return !is_background_work_traced();
+        }
+    }    // namespace detail
 
     template <typename ThreadData>
     constexpr void task_created([[maybe_unused]] ThreadData* thrdptr,

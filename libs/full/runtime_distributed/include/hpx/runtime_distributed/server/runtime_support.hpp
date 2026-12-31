@@ -567,6 +567,17 @@ namespace hpx::components::server {
             std::chrono::milliseconds send_timeout, bool dijkstra_token,
             bool send_timed_out);
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // Asks the localities in \a ring that connected late whether they can
+        // still be reached, waiting at most \a timeout, and removes those that
+        // refuse parcels now and are in \a suspects, i.e. did so the previous
+        // time as well. On return, \a suspects holds those that refuse them
+        // now. Call this on the console only, it is the one that can remove
+        // localities.
+        void remove_lost_localities(std::vector<std::uint32_t> const& ring,
+            std::vector<std::uint32_t>& suspects,
+            std::chrono::milliseconds timeout);
+#endif
 #endif
 
     private:

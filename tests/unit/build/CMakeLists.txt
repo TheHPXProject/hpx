@@ -270,6 +270,17 @@ endif()
 
 function(create_standalone_build_test name test_dir)
   set(build_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+  set(generator_options)
+  if(CMAKE_GENERATOR_PLATFORM)
+    list(APPEND generator_options --build-generator-platform
+         "${CMAKE_GENERATOR_PLATFORM}"
+    )
+  endif()
+  if(CMAKE_GENERATOR_TOOLSET)
+    list(APPEND generator_options --build-generator-toolset
+         "${CMAKE_GENERATOR_TOOLSET}"
+    )
+  endif()
   set(cmake_options)
   if(CMAKE_CONFIGURATION_TYPES)
     string(REPLACE ";" "\;" configuration_types "${CMAKE_CONFIGURATION_TYPES}")
@@ -282,8 +293,8 @@ function(create_standalone_build_test name test_dir)
     COMMAND
       "${CMAKE_CTEST_COMMAND}" --build-and-test
       "${PROJECT_SOURCE_DIR}/${test_dir}" "${build_dir}" --build-generator
-      "${CMAKE_GENERATOR}" --build-config $<CONFIGURATION> --build-noclean
-      --build-options -DHPX_SOURCE_DIR=${PROJECT_SOURCE_DIR}
+      "${CMAKE_GENERATOR}" ${generator_options} --build-config $<CONFIGURATION>
+      --build-noclean --build-options -DHPX_SOURCE_DIR=${PROJECT_SOURCE_DIR}
       -DCMAKE_BUILD_TYPE=$<CONFIGURATION> ${cmake_options} ${ARGN}
       --test-command "${CMAKE_CTEST_COMMAND}" -C $<CONFIGURATION>
       --output-on-failure
@@ -307,7 +318,10 @@ endif()
 
 if((CMAKE_SYSTEM_NAME STREQUAL "Linux"
     OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD"
-    OR MINGW)
+    OR MINGW
+    OR APPLE
+    OR WIN32
+   )
    AND NOT CMAKE_CROSSCOMPILING
 )
   create_standalone_build_test(

@@ -106,7 +106,7 @@ namespace {
                 &count_loops, &replace_loops, &remove_loops, &unique_loops,
                 &swap_ranges_loops, &reverse_loops, &rotate_loops,
                 &partition_loops, &scan_loops, &adjacent_difference_loops,
-                &neighbours_loops})
+                &neighbours_loops, &set_operation_loops})
         {
             std::ranges::copy(family(), std::back_inserter(all));
         }

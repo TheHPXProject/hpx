@@ -68,5 +68,7 @@ if(HPX_WITH_THREAD_MANAGER_IDLE_BACKOFF)
             "HPX_TUNE_TEST_DIRECTORY=\"${CMAKE_CURRENT_BINARY_DIR}\""
   )
 
-  add_hpx_unit_test("tools.tuners" hpx_tune_idle_effect_end_to_end)
+  # alone: tests that ctest runs alongside lengthen the idle periods for real,
+  # and the adaptive tuner then rightly stops spinning on many workers (part 4)
+  add_hpx_unit_test("tools.tuners" hpx_tune_idle_effect_end_to_end RUN_SERIAL)
 endif()

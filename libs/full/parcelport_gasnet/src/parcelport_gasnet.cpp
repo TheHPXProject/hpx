@@ -294,6 +294,9 @@ struct hpx::traits::plugin_config_data<
                // An empty that keeps transferring pages waits as long as it
                // needs; only a genuine stall terminates early.
                "stop_timeout = 30\n"
+               // Milliseconds without a completed send until stopping the
+               // parcelport gives up on the parcels not sent yet (0: never).
+               "flush_timeout = 30000\n"
                // 1: the HPX worker threads progress the transport from their
                // background work (default), N>1: worker threads 0..N-1 only,
                // 0: dedicated io drivers instead (io_pool_size of them).

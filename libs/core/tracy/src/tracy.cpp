@@ -11,6 +11,8 @@
 #include <hpx/tracy/tracy.hpp>
 #include <hpx/tracy/tracy_tls.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -50,10 +52,16 @@ namespace hpx::tracy {
         ::tracy::SetThreadName(name);
     }
 
-    bool is_profiler_connected() noexcept
-    {
-        return ___tracy_connected() != 0;
-    }
+    namespace detail {
+
+        // constinit: zones can be opened before main, by other static objects
+        constinit std::atomic<bool> enabled{true};
+
+        bool is_profiler_connected() noexcept
+        {
+            return ___tracy_connected() != 0;
+        }
+    }    // namespace detail
 
     void emit_appinfo(char const* text, std::size_t size) noexcept
     {
@@ -129,8 +137,9 @@ namespace hpx::tracy {
             // Switch Tracy's zone stack to this fiber. Tracy drops the event
             // if the profiler has disconnected meanwhile. The fiber counts as
             // recorded only if the same connection was there before and after.
+            // This isn't about hpx::tracy::enable, which could change between.
             auto const connection = []() noexcept -> std::uint64_t {
-                return is_profiler_connected() ?
+                return detail::is_profiler_connected() ?
                     ::tracy::GetProfiler().ConnectionId() :
                     0;
             };
@@ -278,6 +287,57 @@ namespace hpx::tracy {
         {
             TracyCFrameMark;
         }
+    }
+
+    // All of a timeline goes through Tracy's serial queue: the one of a thread
+    // would allow for zones to overtake the creation of their context.
+    device_timeline::device_timeline(char const* name) noexcept
+      : context(static_cast<std::uint8_t>(::tracy::GetGpuCtxCounter().fetch_add(
+            1, std::memory_order_relaxed)))
+    {
+        // Tracy adds its own time when it gets this: from here on it knows how
+        // the two clocks relate
+        auto const now = std::chrono::steady_clock::now().time_since_epoch();
+        ___tracy_gpu_new_context_data data = {};
+        data.gpuTime =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(now).count();
+        data.period = 1.0f;    // nanoseconds for a tick
+        data.context = context;
+        data.type = static_cast<std::uint8_t>(::tracy::GpuContextType::Custom);
+        ___tracy_emit_gpu_new_context_serial(data);
+
+        ___tracy_gpu_context_name_data name_data = {};
+        name_data.context = context;
+        name_data.name = name;
+        name_data.len = static_cast<std::uint16_t>(std::strlen(name));
+        ___tracy_emit_gpu_context_name_serial(name_data);
+    }
+
+    void device_timeline::zone(char const* name, std::uint64_t const begin,
+        std::uint64_t const end) noexcept
+    {
+        auto const time = [this](std::uint64_t const t) noexcept {
+            ___tracy_gpu_time_data data = {};
+            data.gpuTime = static_cast<std::int64_t>(t);
+            data.queryId = next_query++;
+            data.context = context;
+            ___tracy_emit_gpu_time_serial(data);
+        };
+
+        std::size_t const size = std::strlen(name);
+        ___tracy_gpu_zone_begin_data begin_data = {};
+        begin_data.srcloc = ___tracy_alloc_srcloc_name(
+            0, "device", 6, name, size, name, size, 0);
+        begin_data.queryId = next_query;
+        begin_data.context = context;
+        ___tracy_emit_gpu_zone_begin_alloc_serial(begin_data);
+        time(begin);
+
+        ___tracy_gpu_zone_end_data end_data = {};
+        end_data.queryId = next_query;
+        end_data.context = context;
+        ___tracy_emit_gpu_zone_end_serial(end_data);
+        time(end);
     }
 }    // namespace hpx::tracy
 
