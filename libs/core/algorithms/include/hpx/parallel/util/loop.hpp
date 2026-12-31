@@ -1419,8 +1419,8 @@ namespace hpx::parallel::util {
     }
 #endif
 
-    // As loop_idx_n, for the algorithms that only read the elements: the
-    // vectorpack loops don't store the packs back.
+    // As loop_idx_n, for the algorithms that only read the elements: loops
+    // that work on copies of the elements don't store them back.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct const_loop_idx_n_t final
       : hpx::detail::tag_dispatch<const_loop_idx_n_t<ExPolicy>,
@@ -1471,10 +1471,10 @@ namespace hpx::parallel::util {
 #endif
 
     // Calls f with the elements of [it, it + count) in order until f finds
-    // one: f returns whether it finds its argument, the vectorpack policies
-    // call it with packs and it returns the mask of the lanes it finds.
-    // Returns the position of the first element found relative to it, count
-    // if f found none. The elements are only read.
+    // one: f returns whether it finds its argument (for each of them, if the
+    // loop of the policy calls it with several elements at once). Returns the
+    // position of the first element found relative to it, count if f found
+    // none. The elements are only read.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct const_loop_find_n_t final
       : hpx::detail::tag_dispatch<const_loop_find_n_t<ExPolicy>,

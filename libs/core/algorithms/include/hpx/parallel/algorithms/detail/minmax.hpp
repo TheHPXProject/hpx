@@ -124,8 +124,7 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // The sequential min_element, for a whole range and for a part of a
-    // partitioned call. The datapar overloads (datapar/minmax.hpp) take the
-    // calls they can vectorize.
+    // partitioned call.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_min_element_t final
       : hpx::detail::tag_dispatch<sequential_min_element_t<ExPolicy>,
@@ -191,8 +190,7 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // The sequential max_element, for a whole range and for a part of a
-    // partitioned call. The datapar overloads (datapar/minmax.hpp) take the
-    // calls they can vectorize.
+    // partitioned call.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_max_element_t final
       : hpx::detail::tag_dispatch<sequential_max_element_t<ExPolicy>,
@@ -260,9 +258,7 @@ namespace hpx::parallel::detail {
     // The sequential minmax_element, for a whole range and for a part of a
     // partitioned call: the first smallest and the last largest element. The
     // elements are taken in pairs; the smaller one of a pair is compared with
-    // the smallest element so far, the other one with the largest. The
-    // datapar overloads (datapar/minmax.hpp) take the calls they can
-    // vectorize.
+    // the smallest element so far, the other one with the largest.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_minmax_element_t final
       : hpx::detail::tag_dispatch<sequential_minmax_element_t<ExPolicy>,

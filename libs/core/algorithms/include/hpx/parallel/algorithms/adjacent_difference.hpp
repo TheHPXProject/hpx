@@ -353,7 +353,7 @@ namespace hpx::parallel {
                 // adjacent elements; its bytes are those of one element read
                 // and one written: the other element it reads is the one the
                 // previous iteration read, so only first is passed. Both the
-                // element-wise loop and the datapar kernel a part may take run
+                // element-wise loop and an overload a part may take run
                 // in the time of these bytes (measured on one core: 0.95 to
                 // 1.1 and 1.1 to 1.16 times), so the iteration is memory bound
                 auto const size = task_size_of_iteration<ExPolicy,
@@ -363,8 +363,8 @@ namespace hpx::parallel {
                                                policy_kind_t<ExPolicy>>,
                         FwdIter1, FwdIter2, Op>,
                     op, first, detail::writes(dest));
-                // (a part takes the datapar kernel where the sequential
-                // algorithm does, see datapar/adjacent_difference.hpp)
+                // (a part runs through the dispatch point of the sequential
+                // algorithm, so it takes an overload of it where that does)
                 auto f1 = adjacent_difference_iteration<std::decay_t<ExPolicy>,
                     zip_iterator, std::decay_t<Op>>{HPX_FORWARD(Op, op)};
 

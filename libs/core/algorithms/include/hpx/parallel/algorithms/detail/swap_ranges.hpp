@@ -36,8 +36,7 @@ namespace hpx::parallel::detail {
         return {first1, first2};
     }
 
-    // The dispatch point of the loop over count elements, which the datapar
-    // kernel overloads (see hpx/parallel/datapar/swap_ranges.hpp).
+    // The dispatch point of the loop over count elements.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_swap_ranges_n_t final
       : hpx::detail::tag_dispatch<sequential_swap_ranges_n_t<ExPolicy>,

@@ -206,7 +206,7 @@ namespace hpx::experimental::iteration_factors {
     // is kept. The branch on the comparison mispredicts on unordered data,
     // and the position of the next write depends on it: 4 is between the
     // factors for such data (5 to 8) and for data none of which is removed (1
-    // to 2). (The datapar kernel has its own factor.)
+    // to 2). (Other implementations have their own factors.)
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost remove{
         .bytes_factor = detail::factor_or("remove", {4, 1})};
 
@@ -326,7 +326,7 @@ namespace hpx::parallel::detail {
     // types, specializes this for them with its own cost, next to its overload
     // of the dispatch point and under the same condition, so that the cost
     // describes the loop that runs. A backend names its kind of policy in Tag
-    // (policy_kind<Vectorpack, Unsequenced, Lanes, its backend>) and the Args
+    // (policy_kind with its Backend) and the Args
     // one by one: such a specialization is preferred over ours. One that only
     // has a condition on the kind is ambiguous with one of our kernels'
     // wherever both apply.
