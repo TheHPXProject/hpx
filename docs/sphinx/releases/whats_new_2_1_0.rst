@@ -168,7 +168,8 @@ Breaking changes
   With the other policies it depends on the types: an exception terminates the
   program if the algorithm has a vectorized implementation for these types that
   calls a function marked with ``hpx::simd_safe``, even if a particular call
-  gets by without packs. Before, the algorithms reported an
+  gets by without packs. Marking an operation that HPX knows, for instance
+  ``std::equal_to<>``, makes no difference. Before, the algorithms reported an
   ``hpx::exception_list``, as they still do in all other cases. Algorithms that
   run on a scheduler executor report errors through their sender, as before.
 - The task size facilities (``hpx::threads::task_size``,

@@ -367,13 +367,13 @@ namespace hpx::parallel::detail {
         using type = std::conditional_t<std::is_class_v<T>, void, T>;
     };
 
-    HPX_CXX_CORE_EXPORT template <typename T, typename... Ts>
+    template <typename T, typename... Ts>
     struct argument_element<hpx::tuple<T, Ts...>>
     {
         using type = std::remove_cvref_t<T>;
     };
 
-    HPX_CXX_CORE_EXPORT template <typename Iter>
+    template <typename Iter>
         requires requires { typename std::iter_value_t<Iter>; }
     struct argument_element<Iter> : argument_element<std::iter_value_t<Iter>>
     {
@@ -386,12 +386,12 @@ namespace hpx::parallel::detail {
         using type = F;
     };
 
-    HPX_CXX_CORE_EXPORT template <typename F>
+    template <typename F>
     struct argument_function<std::reference_wrapper<F>> : argument_function<F>
     {
     };
 
-    HPX_CXX_CORE_EXPORT template <typename Pred, typename Proj>
+    template <typename Pred, typename Proj>
     struct argument_function<util::invoke_projected<Pred, Proj>>
       : argument_function<std::decay_t<Pred>>
     {
@@ -410,7 +410,7 @@ namespace hpx::parallel::detail {
             hpx::traits::comparison_kind::none &&
         !hpx::traits::is_identity_projection_v<F>;
 
-    HPX_CXX_CORE_EXPORT template <typename F>
+    template <typename F>
     inline constexpr bool is_marked_function_v<F, void> = false;
 
     // Whether one of the Args is such a function for the elements of any of
