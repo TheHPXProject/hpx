@@ -565,22 +565,14 @@ namespace hpx::threads::policies {
         void reset_idle_backoff(
             [[maybe_unused]] std::size_t num_thread) noexcept
         {
-#if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
+#if defined(HPX_HAVE_NETWORKING)
+            reset_idle_backoff(num_thread, is_polling_sentinel(num_thread));
+#elif defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
             auto& count = wait_count_data_[num_thread].data_.wait_count;
             if (count.load(std::memory_order_relaxed) != 0)
             {
                 count.store(0, std::memory_order_relaxed);
             }
-
-#if defined(HPX_HAVE_NETWORKING)
-            // A worker that kept the sentinel role while it polled
-            // background work gives it up once it has work again (only
-            // workers with background work can hold the role this way).
-            if (wait_count_data_[num_thread].data_.polling_sentinel)
-            {
-                release_idle_sentinel(num_thread);
-            }
-#endif
 #endif
         }
 
