@@ -362,6 +362,291 @@ void test_when_all_vector_stopped_propagation()
     }
 }
 
+// Regression tests for:
+// 1. Unregistering on_stop_ before invoking receiver completion CPOs
+// 2. Delivering set_error (instead of std::terminate) if moving results into
+//    the output vector throws inside finish()
+// 3. Requesting stop on sibling senders if storing a value in set_value throws
+namespace {
+
+    struct tracking_stop_token
+    {
+        int* active_callbacks = nullptr;
+        bool pre_stopped = false;
+
+        template <typename Callback>
+        struct callback_type
+        {
+            int* active_callbacks;
+
+            callback_type(tracking_stop_token token, Callback cb) noexcept
+              : active_callbacks(token.active_callbacks)
+            {
+                ++(*active_callbacks);
+                if (token.pre_stopped)
+                {
+                    cb();
+                }
+            }
+
+            ~callback_type() noexcept
+            {
+                --(*active_callbacks);
+            }
+
+            callback_type(callback_type const&) = delete;
+            callback_type(callback_type&&) = delete;
+            callback_type& operator=(callback_type const&) = delete;
+            callback_type& operator=(callback_type&&) = delete;
+        };
+
+        bool stop_requested() const noexcept
+        {
+            return pre_stopped;
+        }
+
+        bool stop_possible() const noexcept
+        {
+            return true;
+        }
+
+        friend bool operator==(tracking_stop_token const&,
+            tracking_stop_token const&) noexcept = default;
+    };
+
+    struct stop_tracking_receiver
+    {
+        using receiver_concept = ex::receiver_t;
+
+        tracking_stop_token token;
+        bool& completed;
+        bool& stopped;
+        int& callbacks_at_completion;
+
+        auto get_env() const noexcept
+        {
+            return ex::prop(ex::get_stop_token, token);
+        }
+
+        template <typename... Ts>
+        void set_value(Ts&&...) && noexcept
+        {
+            callbacks_at_completion = *token.active_callbacks;
+            completed = true;
+        }
+
+        template <typename E>
+        void set_error(E&&) && noexcept
+        {
+            callbacks_at_completion = *token.active_callbacks;
+            HPX_TEST(false);
+        }
+
+        void set_stopped() && noexcept
+        {
+            callbacks_at_completion = *token.active_callbacks;
+            stopped = true;
+        }
+    };
+
+    struct throw_on_move
+    {
+        int moves_before_throw = 0;
+
+        explicit throw_on_move(int n) noexcept
+          : moves_before_throw(n)
+        {
+        }
+
+        throw_on_move(throw_on_move&& other)
+          : moves_before_throw(other.moves_before_throw)
+        {
+            if (moves_before_throw == 0)
+            {
+                throw std::runtime_error("error");
+            }
+            --moves_before_throw;
+        }
+
+        throw_on_move(throw_on_move const& other)
+          : moves_before_throw(other.moves_before_throw)
+        {
+            if (moves_before_throw == 0)
+            {
+                throw std::runtime_error("error");
+            }
+            --moves_before_throw;
+        }
+
+        throw_on_move& operator=(throw_on_move&&) = default;
+        throw_on_move& operator=(throw_on_move const&) = default;
+    };
+
+    struct throw_move_sender
+    {
+        using sender_concept = ex::sender_t;
+        using completion_signatures =
+            ex::completion_signatures<ex::set_value_t(throw_on_move),
+                ex::set_error_t(std::exception_ptr), ex::set_stopped_t()>;
+
+        int moves_before_throw = 0;
+        bool check_stop = false;
+        bool* saw_stop = nullptr;
+
+        template <typename Receiver>
+        struct op_state
+        {
+            using operation_state_concept = ex::operation_state_t;
+
+            std::decay_t<Receiver> receiver;
+            int moves_before_throw;
+            bool check_stop;
+            bool* saw_stop;
+
+            void start() & noexcept
+            {
+                if (check_stop)
+                {
+                    auto st = ex::get_stop_token(ex::get_env(receiver));
+                    if (saw_stop != nullptr)
+                    {
+                        *saw_stop = st.stop_requested();
+                    }
+                    ex::set_stopped(std::move(receiver));
+                }
+                else
+                {
+                    ex::set_value(
+                        std::move(receiver), throw_on_move{moves_before_throw});
+                }
+            }
+        };
+
+        template <typename Receiver>
+        op_state<Receiver> connect(Receiver&& r) &&
+        {
+            return {std::forward<Receiver>(r), moves_before_throw, check_stop,
+                saw_stop};
+        }
+
+        template <typename Receiver>
+        op_state<Receiver> connect(Receiver&& r) const&
+        {
+            return {std::forward<Receiver>(r), moves_before_throw, check_stop,
+                saw_stop};
+        }
+    };
+
+    void test_when_all_vector_regressions()
+    {
+        // 1a. Normal completion: on_stop_ must be unregistered before set_value
+        {
+            int active_callbacks = 0;
+            int callbacks_at_completion = -1;
+            bool completed = false;
+            bool stopped = false;
+
+            std::vector<decltype(ex::just(1))> senders;
+            senders.emplace_back(ex::just(1));
+            senders.emplace_back(ex::just(2));
+
+            auto os = ex::connect(ex::when_all_vector(std::move(senders)),
+                stop_tracking_receiver{
+                    tracking_stop_token{&active_callbacks, false}, completed,
+                    stopped, callbacks_at_completion});
+            ex::start(os);
+
+            HPX_TEST(completed);
+            HPX_TEST(!stopped);
+            HPX_TEST_EQ(callbacks_at_completion, 0);
+            HPX_TEST_EQ(active_callbacks, 0);
+        }
+
+        // 1b. Empty vector: on_stop_ must be unregistered before set_value
+        {
+            int active_callbacks = 0;
+            int callbacks_at_completion = -1;
+            bool completed = false;
+            bool stopped = false;
+
+            std::vector<decltype(ex::just(1))> senders;
+            auto os = ex::connect(ex::when_all_vector(std::move(senders)),
+                stop_tracking_receiver{
+                    tracking_stop_token{&active_callbacks, false}, completed,
+                    stopped, callbacks_at_completion});
+            ex::start(os);
+
+            HPX_TEST(completed);
+            HPX_TEST(!stopped);
+            HPX_TEST_EQ(callbacks_at_completion, 0);
+            HPX_TEST_EQ(active_callbacks, 0);
+        }
+
+        // 1c. Pre-stopped start(): on_stop_ must be unregistered before
+        //     set_stopped
+        {
+            int active_callbacks = 0;
+            int callbacks_at_completion = -1;
+            bool completed = false;
+            bool stopped = false;
+
+            std::vector<decltype(ex::just(1))> senders;
+            senders.emplace_back(ex::just(1));
+
+            auto os = ex::connect(ex::when_all_vector(std::move(senders)),
+                stop_tracking_receiver{
+                    tracking_stop_token{&active_callbacks, true}, completed,
+                    stopped, callbacks_at_completion});
+            ex::start(os);
+
+            HPX_TEST(!completed);
+            HPX_TEST(stopped);
+            HPX_TEST_EQ(callbacks_at_completion, 0);
+            HPX_TEST_EQ(active_callbacks, 0);
+        }
+
+        // 2. Throwing move inside finish() must deliver set_error instead of
+        //    calling std::terminate()
+        {
+            std::atomic<bool> set_error_called{false};
+            std::vector<throw_move_sender> senders;
+            // 1 move succeeds (into ts[0]), 2nd move (into values in finish())
+            // throws
+            senders.push_back(throw_move_sender{1, false, nullptr});
+
+            auto r = error_callback_receiver<check_exception_ptr>{
+                check_exception_ptr{}, set_error_called};
+            auto os = ex::connect(
+                ex::when_all_vector(std::move(senders)), std::move(r));
+            ex::start(os);
+
+            HPX_TEST(set_error_called);
+        }
+
+        // 3. Throwing while storing a value in set_value() must request stop
+        //    on sibling predecessors
+        {
+            std::atomic<bool> set_error_called{false};
+            bool sibling_saw_stop = false;
+
+            std::vector<throw_move_sender> senders;
+            // 0 moves allowed -> throws immediately in ts[0].emplace(...)
+            senders.push_back(throw_move_sender{0, false, nullptr});
+            // Sibling observes stop_requested() when started next
+            senders.push_back(throw_move_sender{1, true, &sibling_saw_stop});
+
+            auto r = error_callback_receiver<check_exception_ptr>{
+                check_exception_ptr{}, set_error_called};
+            auto os = ex::connect(
+                ex::when_all_vector(std::move(senders)), std::move(r));
+            ex::start(os);
+
+            HPX_TEST(sibling_saw_stop);
+            HPX_TEST(set_error_called);
+        }
+    }
+}    // namespace
+
 int main()
 {
     // Success path
@@ -859,6 +1144,10 @@ int main()
     test_when_all_vector_lifecycle();
     test_when_all_vector_lvalue_connect();
     test_when_all_vector_stopped_propagation();
+    test_when_all_vector_lifecycle();
+    test_when_all_vector_lvalue_connect();
+    test_when_all_vector_stopped_propagation();
+    test_when_all_vector_regressions();
 
     return hpx::util::report_errors();
 }
