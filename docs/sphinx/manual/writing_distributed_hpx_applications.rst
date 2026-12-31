@@ -1278,6 +1278,17 @@ Which is equivalent to::
         *it = count;
     }
 
+Selection algorithms on partitioned vectors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Include ``<hpx/modules/segmented_algorithms.hpp>`` to use these overloads.
+Task policies return a future for the result.
+
+* ``hpx::copy_if`` evaluates its predicate on each input partition's owner.
+  A parallel policy can use multiple workers within a partition. The output
+  preserves input order and may use a different partition layout. When both
+  partitions share an owner, the selected elements are copied on that owner.
+
 .. _partitioned_vector_views:
 
 Using views

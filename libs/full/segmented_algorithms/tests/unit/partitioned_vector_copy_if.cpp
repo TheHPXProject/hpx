@@ -12,6 +12,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/segmented_algorithms.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <atomic>
@@ -48,88 +49,57 @@ struct on_owner
 
 struct fail_on_three
 {
+    bool allocation = false;
+
     bool operator()(int value) const
     {
         if (value == 3)
+        {
+            if (allocation)
+                throw std::bad_alloc();
             throw std::runtime_error("copy_if predicate");
+        }
         return true;
     }
 };
 
-// A different process owns the input. Only copies on the initiating
-// locality fail, after the predicate and the return transfer have succeeded.
-struct copy_failure_value
+// Count any payload routed through the caller while both partitions
+// are remote. The predicate mask can still cross the locality boundary.
+struct owner_local_value
 {
-    enum class failure
-    {
-        none,
-        ordinary,
-        allocation
-    };
-    static inline std::atomic<failure> mode{failure::none};
-
-    copy_failure_value() = default;
-    copy_failure_value(copy_failure_value const&)
-    {
-        switch (mode.load())
-        {
-        case failure::ordinary:
-            throw std::runtime_error("copy on initiator");
-        case failure::allocation:
-            throw std::bad_alloc();
-        case failure::none:
-            break;
-        }
-    }
-    copy_failure_value(copy_failure_value&&) = default;
-    copy_failure_value& operator=(copy_failure_value const&) = default;
-    copy_failure_value& operator=(copy_failure_value&&) = default;
+    static inline std::atomic<std::size_t> payload_visits{0};
+    int value = 1;
 
     operator int() const
     {
-        return 1;
+        return value;
     }
 
     template <typename Archive>
-    void serialize(Archive&, unsigned)
+    void serialize(Archive& ar, unsigned)
     {
+        ++payload_visits;
+        ar & value;
     }
 };
 
-HPX_REGISTER_PARTITIONED_VECTOR(copy_failure_value)
+HPX_IS_NOT_BITWISE_SERIALIZABLE(owner_local_value)
+HPX_REGISTER_PARTITIONED_VECTOR(owner_local_value)
 
-void test_initiator_copy_failure(hpx::id_type const& owner)
+void test_owner_local_write(hpx::id_type const& owner)
 {
-    hpx::partitioned_vector<copy_failure_value> input(
+    hpx::partitioned_vector<owner_local_value> input(
         3, hpx::explicit_container_layout({3}, {owner}));
     hpx::partitioned_vector<int> output(
         3, 0, hpx::explicit_container_layout({1, 2}, {owner, owner}));
-    using failure = copy_failure_value::failure;
-    copy_failure_value::mode = failure::ordinary;
-    bool caught = false;
-    auto future = hpx::copy_if(hpx::execution::par(hpx::execution::task),
-        input.cbegin(), input.cend(), output.begin(), odd{});
-    try
-    {
-        future.get();
-    }
-    catch (hpx::exception_list const&)
-    {
-        caught = true;
-    }
-    HPX_TEST(caught);
-    copy_failure_value::mode = failure::allocation;
-    caught = false;
-    try
-    {
-        hpx::copy_if(input.cbegin(), input.cend(), output.begin(), odd{});
-    }
-    catch (std::bad_alloc const&)
-    {
-        caught = true;
-    }
-    HPX_TEST(caught);
-    copy_failure_value::mode = failure::none;
+    auto const visits = owner_local_value::payload_visits.load();
+    auto result = hpx::copy_if(hpx::execution::par(hpx::execution::task),
+        input.cbegin(), input.cend(), output.begin(), odd{})
+                      .get();
+    HPX_TEST(result == output.end());
+    for (std::size_t i = 0; i != output.size(); ++i)
+        HPX_TEST_EQ(static_cast<int>(output[i]), 1);
+    HPX_TEST_EQ(owner_local_value::payload_visits.load(), visits);
 }
 
 int main()
@@ -192,7 +162,7 @@ int main()
 #endif
 
     if (a != b)
-        test_initiator_copy_failure(b);
+        test_owner_local_write(b);
 
     // More source partitions than a single window; two output elements
     // at the end must remain untouched.
@@ -214,6 +184,16 @@ int main()
         failure.get();
     }
     catch (hpx::exception_list const&)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
+    caught = false;
+    try
+    {
+        hpx::copy_if(first, last, dest, fail_on_three{true});
+    }
+    catch (std::bad_alloc const&)
     {
         caught = true;
     }
