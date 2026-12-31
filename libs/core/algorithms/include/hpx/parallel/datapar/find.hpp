@@ -28,6 +28,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <array>
 #include <bit>
 #include <concepts>
 #include <iterator>
@@ -1120,6 +1121,81 @@ namespace hpx::parallel::detail {
             };
         }
 
+        template <std::size_t Count, typename Iter, typename Needle>
+        static std::size_t scan_short(
+            Iter first, std::size_t count, Needle needles)
+        {
+            using value_type = std::iter_value_t<Iter>;
+            using packs = traits::policy_datapar_packs_t<ExPolicy>;
+            using pack = traits::datapar_pack_t<packs, value_type>;
+            std::array<pack, Count> broadcasts;
+            std::array<value_type, Count> keys;
+            for (std::size_t i = 0; i != Count; ++i)
+            {
+                keys[i] = needles[i];
+                broadcasts[i] = pack(keys[i]);
+            }
+
+            return util::const_loop_find_n<ExPolicy>(
+                first, count, [&](auto const& values) {
+                    using current_pack = std::decay_t<decltype(values)>;
+                    if constexpr (std::is_same_v<current_pack, pack>)
+                    {
+                        auto mask = values == broadcasts[0];
+                        for (std::size_t i = 1; i != Count; ++i)
+                            mask = mask || (values == broadcasts[i]);
+                        return mask;
+                    }
+                    else
+                    {
+                        auto mask = values == current_pack(keys[0]);
+                        for (std::size_t i = 1; i != Count; ++i)
+                            mask = mask || (values == current_pack(keys[i]));
+                        return mask;
+                    }
+                });
+        }
+
+        template <typename Iter, typename Needle, typename Sent, typename Pred,
+            typename Proj1, typename Proj2>
+        static std::size_t scan(Iter first, std::size_t count, Needle needles,
+            Sent end, Pred& pred, Proj1& proj1, Proj2& proj2)
+        {
+            using value_type = std::iter_value_t<Iter>;
+            if constexpr (std::contiguous_iterator<Iter> &&
+                std::contiguous_iterator<Needle> &&
+                std::sized_sentinel_for<Sent, Needle> &&
+                std::is_integral_v<value_type> &&
+                std::is_same_v<value_type, std::iter_value_t<Needle>> &&
+                !std::is_volatile_v<
+                    std::remove_reference_t<std::iter_reference_t<Needle>>> &&
+                !std::is_volatile_v<
+                    std::remove_reference_t<std::iter_reference_t<Iter>>> &&
+                datapar_equality_v<Pred, value_type> &&
+                datapar_identity_v<Proj1> && datapar_identity_v<Proj2>)
+            {
+                if (count >= 64)
+                {
+                    auto const length = end - needles;
+                    // Keep immediate hits on the first needle cheap.
+                    if (length >= 2 && length <= 4 && *first == *needles)
+                        return 0;
+
+                    switch (length)
+                    {
+                    case 2:
+                        return scan_short<2>(first, count, needles);
+                    case 3:
+                        return scan_short<3>(first, count, needles);
+                    case 4:
+                        return scan_short<4>(first, count, needles);
+                    }
+                }
+            }
+            return util::const_loop_find_n<ExPolicy>(
+                first, count, first_match(needles, end, pred, proj1, proj2));
+        }
+
         template <typename InIter1, typename Sent1, typename InIter2,
             typename Sent2, typename Pred, typename Proj1, typename Proj2>
         static InIter1 call(InIter1 first, Sent1 last, InIter2 s_first,
@@ -1131,8 +1207,7 @@ namespace hpx::parallel::detail {
             {
                 // stops at the first pack with a match
                 std::advance(first,
-                    util::const_loop_find_n<ExPolicy>(first, count,
-                        first_match(s_first, s_last, op, proj1, proj2)));
+                    scan(first, count, s_first, s_last, op, proj1, proj2));
             }
             else
             {
@@ -1153,8 +1228,8 @@ namespace hpx::parallel::detail {
             }
 
             // stops at the first pack with a match
-            std::size_t const pos = util::const_loop_find_n<ExPolicy>(
-                it, part_size, first_match(s_first, s_last, op, proj1, proj2));
+            std::size_t const pos =
+                scan(it, part_size, s_first, s_last, op, proj1, proj2);
             if (pos != part_size)
             {
                 tok.cancel(base_idx + pos);
