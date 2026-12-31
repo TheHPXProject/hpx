@@ -6,10 +6,11 @@
 
 // This test verifies that a bound task scheduled during shutdown on the queue
 // of a worker that has already left its scheduling loop stays on the worker
-// that has fetched it. Two workers of a pool have to stay, as each of them has a
-// waiting bound task, the third one has left. One of the two fetches the task
-// and runs it until it waits. Then this worker's own task ends: the worker must
-// not leave nevertheless, or the other one would go on with the fetched task.
+// that has fetched it. Two workers of a pool have to stay, as each of them has
+// a waiting bound task, the third one has left. One of the two fetches the
+// task and runs it until it waits. Then this worker's own task ends: the
+// worker must not leave nevertheless, or the other one would go on with the
+// fetched task.
 
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
