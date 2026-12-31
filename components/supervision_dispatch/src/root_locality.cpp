@@ -8,25 +8,25 @@
 // (locality 0) failed, see hpx/supervision_dispatch/root_locality.hpp.
 
 #include <hpx/config.hpp>
-#include <hpx/modules/async_local.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/logging.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/supervision.hpp>
 
 #include <hpx/supervision_dispatch/dispatch_api.hpp>
 #include <hpx/supervision_dispatch/root_locality.hpp>
 
-#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -51,37 +51,11 @@ namespace {
         return f;
     }
 
-    // Where the notification of the failure of the root locality stands.
-    // Guarded by handler_mutex(), together with the decision whether a
-    // notification may still start (see begin_notification()).
-    enum class notification_state
-    {
-        // Nothing was reported, or the reported failure was dropped before
-        // its handler started: the next failure found is reported.
-        idle,
-
-        // A failure was reported and its handler is about to be started (on
-        // a thread of its own). finalize() of supervision drops it (back to
-        // idle) if it gets there first.
-        pending,
-
-        // The handler (or the default one) has started. It is called at most
-        // once in the lifetime of the process: locality 0 does not come back,
-        // and a second report (for instance from a probe of a later join
-        // epoch) would only call the handler again while it is still
-        // running. Never left.
-        started
-    };
-
-    notification_state root_failure_notification = notification_state::idle;
-
-    // Tells the pending notification from earlier ones that were dropped:
-    // incremented for every notification that becomes pending, the task
-    // that starts it carries the value it got. A task whose notification was
-    // dropped (and a later one became pending meanwhile) must not start the
-    // later one: that one has a task of its own. Guarded by
-    // handler_mutex().
-    std::uint64_t root_failure_notification_id = 0;
+    // Finalizing supervision invalidates every notification queued during
+    // that cycle. Only a handler that actually started owns the process.
+    // Both fields are protected by handler_mutex().
+    std::uint64_t supervision_cycle = 0;
+    bool root_failure_started = false;
 
     // Whether this locality leaves normally, i.e. whether its supervision is
     // being finalized, or its runtime is shutting down (hpx::finalize() of
@@ -96,41 +70,6 @@ namespace {
     bool leaving_normally()
     {
         return !hpx::supervision::is_initialized() || !hpx::is_running();
-    }
-
-    // Starts the notification with the given id if it is still pending and
-    // this locality doesn't leave normally, and returns the handler to call
-    // (an empty one for the default handler). This is the single point at
-    // which the handler starts: once the state is started here, the handler
-    // owns the process, and a shutdown begun afterwards doesn't stop it. If
-    // this locality leaves normally, the notification is dropped instead
-    // (back to idle), so that a failure found after supervision was
-    // initialized again is reported. Returns false if the handler must not
-    // be called.
-    bool begin_notification(std::uint64_t const id,
-        hpx::supervision::root_locality_failed_handler_type& f)
-    {
-        std::scoped_lock<std::mutex> l(handler_mutex());
-
-        // Dropped by finalize() (and maybe a new one pending, with a task of
-        // its own), or started already.
-        if (root_failure_notification != notification_state::pending ||
-            root_failure_notification_id != id)
-        {
-            return false;
-        }
-
-        if (leaving_normally())
-        {
-            root_failure_notification = notification_state::idle;
-            return false;
-        }
-
-        // Mark it started before copying the handler: if copying throws,
-        // the default handler runs (see run_root_locality_failed_handler()).
-        root_failure_notification = notification_state::started;
-        f = handler();
-        return true;
     }
 
     // Reports that the application's handler couldn't be run, or ended with
@@ -171,23 +110,37 @@ namespace {
             });
     }
 
-    // Runs the handler set by the application, or the default handler if
-    // there is none, if the notification with the given id is still pending
-    // (see begin_notification()). An exception that escapes the application's
-    // handler, or keeps it from being run (copying it may throw), ends the
-    // process like the default handler does: the handler was meant to react
-    // to the failure, and nothing else will.
-    void run_root_locality_failed_handler(
-        std::uint64_t const id, hpx::supervision::lifecycle_state const& state)
+}    // namespace
+
+namespace hpx::supervision {
+
+    void detail::root_failure_notification::operator()() const
     {
+        // Reading supervision state can suspend the HPX thread. Do it
+        // before taking the OS mutex used to claim handler delivery.
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        auto const state = hpx::supervision::query_state(
+            hpx::naming::get_id_from_locality_id(0), ec);
+        if (ec || state.ec || state.last_event != event::failed ||
+            state.epoch != epoch)
+            return;
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        if (incarnation &&
+            hpx::parcelset::detail::locality_epoch_incarnation(0) !=
+                *incarnation)
+            return;
+#endif
+
+        std::unique_lock<std::mutex> l(handler_mutex());
+        if (root_failure_started || supervision_cycle != cycle ||
+            leaving_normally())
+            return;
+        root_failure_started = true;
+
         hpx::detail::try_catch_exception_ptr(
             [&]() {
-                hpx::supervision::root_locality_failed_handler_type f;
-                if (!begin_notification(id, f))
-                {
-                    return;
-                }
-
+                auto f = handler();
+                l.unlock();
                 if (!f)
                 {
                     hpx::supervision::default_root_locality_failed_handler(
@@ -197,18 +150,15 @@ namespace {
                 f(state);
             },
             [&](std::exception_ptr const& e) {
-                // Thrown by the handler, or by copying it once the
-                // notification was started (see begin_notification()). Only
-                // locking the mutex could throw before that (it doesn't in
-                // practice); ending the process is the safe reaction then as
-                // well.
+                // Copying the handler may have thrown before unlocking.
+                if (l.owns_lock())
+                    l.unlock();
+                // If the application cannot handle root loss, the default
+                // handler must end the process, also when the copy throws.
                 report_handler_exception(e);
                 hpx::supervision::default_root_locality_failed_handler(state);
             });
     }
-}    // namespace
-
-namespace hpx::supervision {
 
     root_locality_failed_handler_type set_root_locality_failed_handler(
         root_locality_failed_handler_type f)
@@ -277,78 +227,20 @@ namespace hpx::supervision {
 #endif
     }
 
-    void detail::on_peer_fenced(
-        hpx::id_type const& peer_locality, std::uint64_t const epoch)
+    std::optional<detail::root_failure_notification>
+    detail::make_root_failure_notification(hpx::id_type const& peer_locality,
+        std::uint64_t const epoch, std::optional<std::uint64_t> incarnation)
     {
-        // Only the root locality (locality 0, where AGAS lives) is of
-        // interest here; every other peer is just fenced.
+        // Locality 0 may have found itself unresponsive, but is still here.
         if (!hpx::naming::is_locality(peer_locality) ||
-            hpx::naming::get_locality_id_from_id(peer_locality) != 0)
-        {
-            return;
-        }
+            hpx::naming::get_locality_id_from_id(peer_locality) != 0 ||
+            hpx::get_locality_id() == 0)
+            return std::nullopt;
 
-        // Locality 0 does nothing: if it found itself unresponsive (a
-        // registry may have joined its own locality), it is still there.
-        if (hpx::get_locality_id() == 0)
-        {
-            return;
-        }
-
-        // Reserve the notification: report the failure only if none is
-        // pending or started (see notification_state), and only if this
-        // locality doesn't leave normally (see leaving_normally()), both
-        // decided under the lock that finalize() of supervision holds while
-        // it starts.
-        std::uint64_t id = 0;
-        {
-            std::scoped_lock<std::mutex> l(handler_mutex());
-            if (root_failure_notification != notification_state::idle ||
-                leaving_normally())
-            {
-                return;
-            }
-            root_failure_notification = notification_state::pending;
-            id = ++root_failure_notification_id;
-        }
-
-        // The state just recorded for locality 0 on this locality. If it
-        // can't be read (it is a local read, so this shouldn't happen), make
-        // up the one that was recorded.
-        hpx::error_code ec(hpx::throwmode::lightweight);
-        lifecycle_state state =
-            hpx::supervision::query_state(peer_locality, ec);
-        if (ec || state.last_event != event::failed || state.epoch != epoch)
-        {
-            state = lifecycle_state{};
-            state.actor = peer_locality;
-            state.last_event = event::failed;
-            state.timestamp = std::chrono::steady_clock::now();
-            state.epoch = epoch;
-        }
-
-        // The caller is a failure detection probe, which has to finish, and
-        // the handler may run for a long time (or not return at all), so run
-        // it on an HPX thread of its own. If no thread can be created
-        // anymore, run it here: it has to run in any case.
-        //
-        // This locality may start to leave normally before that thread runs.
-        // Its shutdown then owns the process, and the handler (the default
-        // one would end the process) must not interfere with it:
-        // begin_notification() decides that right before the handler is
-        // called, under the same lock as finalize() of supervision, and drops
-        // the notification then, so that a failure found once supervision is
-        // initialized again is reported. Once the handler has started, it
-        // owns the process, a shutdown started meanwhile doesn't stop it.
-        hpx::detail::try_catch_exception_ptr(
-            [&]() {
-                hpx::post([id, state]() {
-                    run_root_locality_failed_handler(id, state);
-                });
-            },
-            [&](std::exception_ptr const&) {
-                run_root_locality_failed_handler(id, state);
-            });
+        std::scoped_lock<std::mutex> l(handler_mutex());
+        if (root_failure_started || leaving_normally())
+            return std::nullopt;
+        return root_failure_notification{supervision_cycle, epoch, incarnation};
     }
 
     bool detail::begin_finalize(hpx::function_ref<bool()> start_finalize)
@@ -363,13 +255,7 @@ namespace hpx::supervision {
             return false;
         }
 
-        // Drop a notification that is pending still: its task won't start
-        // it anymore (see begin_notification()), and a failure found once
-        // supervision is initialized again has to be reported.
-        if (root_failure_notification == notification_state::pending)
-        {
-            root_failure_notification = notification_state::idle;
-        }
+        ++supervision_cycle;
         return true;
     }
 }    // namespace hpx::supervision

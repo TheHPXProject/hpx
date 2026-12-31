@@ -108,6 +108,119 @@ void test_waiting_continuations(hpx::id_type const& target)
     }
 }
 
+// A call tracked after the abandon scan must still be completed when it
+// belongs to the failed peer incarnation.
+constexpr std::uint64_t test_epoch = std::uint64_t{1} << 32;
+
+bool ping()
+{
+    return true;
+}
+HPX_PLAIN_ACTION(ping, ping_action)
+
+void test_late_tracked_old_call(hpx::id_type const& target)
+{
+    std::uint32_t const locality_id =
+        hpx::naming::get_locality_id_from_id(target);
+    hpx::parcelset::detail::locality_rejoined(locality_id, test_epoch);
+    HPX_TEST(hpx::parcelset::detail::locality_lost(locality_id, test_epoch));
+
+    hpx::future<int> late_call = hpx::async<wait_for_release_action>(target);
+    HPX_TEST_EQ(get_error_of(late_call), hpx::error::locality_was_disconnected);
+    // Removing the supervision record allows a new join to start at zero.
+    hpx::parcelset::detail::locality_rejoined(locality_id, 0);
+    HPX_TEST(hpx::async<ping_action>(target).get());
+    hpx::parcelset::detail::locality_rejoined(locality_id, test_epoch);
+    auto const old_incarnation =
+        hpx::parcelset::detail::locality_epoch_incarnation(locality_id);
+    auto pending = hpx::async<wait_for_release_action>(target);
+    hpx::parcelset::detail::locality_rejoined(locality_id, test_epoch + 1);
+    auto carried = hpx::async<wait_for_release_action>(target);
+    hpx::parcelset::detail::locality_rejoined(locality_id, 0);
+    HPX_TEST(!hpx::parcelset::detail::locality_lost(
+        locality_id, test_epoch - 1, old_incarnation));
+    HPX_TEST(!hpx::parcelset::detail::was_locality_lost(locality_id));
+    HPX_TEST(!pending.is_ready());
+    auto replacement = hpx::async<wait_for_release_action>(target);
+    HPX_TEST(!hpx::parcelset::detail::locality_lost(
+        locality_id, test_epoch, old_incarnation));
+    HPX_TEST(pending.wait_for(test_deadline) == hpx::future_status::ready);
+    if (pending.is_ready())
+        HPX_TEST_EQ(
+            get_error_of(pending), hpx::error::locality_was_disconnected);
+    HPX_TEST(!replacement.is_ready());
+    auto const first_zero =
+        hpx::parcelset::detail::locality_epoch_incarnation(locality_id);
+    hpx::parcelset::detail::locality_rejoined(locality_id, 0);
+    auto latest = hpx::async<wait_for_release_action>(target);
+    HPX_TEST(
+        !hpx::parcelset::detail::locality_lost(locality_id, 0, first_zero));
+    HPX_TEST(!latest.is_ready());
+    HPX_TEST(replacement.wait_for(test_deadline) == hpx::future_status::ready);
+    if (replacement.is_ready())
+        HPX_TEST_EQ(
+            get_error_of(replacement), hpx::error::locality_was_disconnected);
+    HPX_TEST(!carried.is_ready());
+    HPX_TEST(hpx::parcelset::detail::locality_lost(locality_id, 0));
+    HPX_TEST(carried.wait_for(test_deadline) == hpx::future_status::ready);
+    if (carried.is_ready())
+        HPX_TEST_EQ(
+            get_error_of(carried), hpx::error::locality_was_disconnected);
+    HPX_TEST(latest.wait_for(test_deadline) == hpx::future_status::ready);
+    if (latest.is_ready())
+        HPX_TEST_EQ(
+            get_error_of(latest), hpx::error::locality_was_disconnected);
+    hpx::parcelset::detail::locality_rejoined(locality_id, test_epoch + 1);
+}
+
+// Calls admitted after the fence begins but before failure publication still
+// belong to the old peer. A call registered after its new join keeps its reply.
+void test_rejoined_peer_call(hpx::id_type const& target)
+{
+    hpx::future<int> old_call = hpx::async<wait_for_release_action>(target);
+    std::uint32_t const locality_id =
+        hpx::naming::get_locality_id_from_id(target);
+    constexpr std::uint64_t fence_epoch = test_epoch + 1;
+    hpx::future<int> still_old_call =
+        hpx::async<wait_for_release_action>(target);
+    // Hold the loss handler between recording the loss and scanning the call
+    // lists. Rejoin and register the new call inside that window.
+    static std::atomic<std::uint32_t> watched{hpx::naming::invalid_locality_id};
+    static hpx::promise<void> entered, resume;
+    static auto proceed = resume.get_future().share();
+    auto handler_entered = entered.get_future();
+    watched.store(locality_id);
+    hpx::parcelset::detail::add_locality_lost_handler([](std::uint32_t id) {
+        if (watched.compare_exchange_strong(
+                id, hpx::naming::invalid_locality_id))
+        {
+            entered.set_value();
+            HPX_TEST(
+                proceed.wait_for(test_deadline) == hpx::future_status::ready);
+        }
+    });
+    auto fenced = hpx::async([=] {
+        return hpx::parcelset::detail::locality_lost(locality_id, fence_epoch);
+    });
+    HPX_TEST(
+        handler_entered.wait_for(test_deadline) == hpx::future_status::ready);
+    hpx::parcelset::detail::locality_rejoined(locality_id, fence_epoch + 1);
+    hpx::future<int> new_call = hpx::async<wait_for_release_action>(target);
+    resume.set_value();
+    HPX_TEST(fenced.get());
+
+    for (auto* call : {&old_call, &still_old_call})
+    {
+        HPX_TEST(call->wait_for(test_deadline) == hpx::future_status::ready);
+        if (call->is_ready())
+            HPX_TEST_EQ(
+                get_error_of(*call), hpx::error::locality_was_disconnected);
+    }
+    HPX_TEST(!new_call.is_ready());
+    hpx::async<release_action>(target).get();
+    HPX_TEST_EQ(new_call.get(), 42);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 // A locality that left all others (hpx::disconnect) gets no reply anymore: all
 // calls still waiting for one are completed, and so is every call made
@@ -247,9 +360,10 @@ int hpx_main()
         test_failing_post(target);
         test_waiting_continuations(target);
         test_abandon_all(target);
+        test_late_tracked_old_call(target);
+        test_rejoined_peer_call(target);
 
         // the late results are dropped
-        hpx::async<release_action>(target).get();
         HPX_TEST_EQ(hpx::async<wait_for_release_action>(target).get(), 42);
     }
     return hpx::finalize();

@@ -21,6 +21,25 @@
 namespace hpx::parcelset::detail {
     /// \cond NOINTERNAL
 
+    // The registry must probe a fenced peer before it can open its next
+    // epoch. Only calls made by this HPX thread to this peer may do so.
+    HPX_CXX_EXPORT class HPX_EXPORT scoped_peer_probe
+    {
+    public:
+        explicit scoped_peer_probe(std::uint32_t locality);
+        ~scoped_peer_probe();
+        scoped_peer_probe(scoped_peer_probe const&) = delete;
+        scoped_peer_probe& operator=(scoped_peer_probe const&) = delete;
+
+    private:
+        friend class outstanding_call;
+        static bool active(std::uint32_t locality);
+
+        void const* thread_;
+        std::uint32_t locality_;
+        scoped_peer_probe* next_;
+    };
+
     // A call to another locality whose result has not arrived yet. Once its
     // parcel is sent only the reply completes it, so if the locality is
     // removed (hpx::force_disconnect) and the reply is lost, it has to be
@@ -69,6 +88,7 @@ namespace hpx::parcelset::detail {
     private:
         friend HPX_EXPORT void abandon_outstanding_calls(std::uint32_t);
         friend HPX_EXPORT void abandon_all_outstanding_calls();
+        friend struct outstanding_call_fence;
 
         // Completes the tracked calls pred selects, see
         // abandon_outstanding_calls()
@@ -109,6 +129,11 @@ namespace hpx::parcelset::detail {
 
         // the object the call goes to (see track_object), if any
         naming::gid_type object_;
+        // A locality-bound call records the peer incarnation and epoch at
+        // registration. For a migratable object, registration_epoch_ instead
+        // records when the call joined the list, as its destination is unknown.
+        std::uint64_t registration_epoch_ = 0;
+        std::uint64_t registration_incarnation_ = 0;
         std::uint32_t locality_id_ = 0;
         bool tracked_ = false;
         bool linked_ = false;
@@ -157,8 +182,8 @@ namespace hpx::parcelset::detail {
     // The same, for a locality that failure detection has fenced in the
     // given epoch of its lifecycle. A loss of an epoch that a later one has
     // superseded already (locality_rejoined was called with a later epoch)
-    // is ignored: nothing is recorded, no handler is invoked, and no call is
-    // abandoned, the locality runs in the later epoch. The fence checks that
+    // can still complete calls bound to the fenced epoch. The current peer
+    // stays live and its loss handlers are skipped. The fence checks that
     // its epoch is the current one before, but the locality may join again
     // before the loss is recorded here; the order in which the two arrive
     // doesn't matter this way. Returns whether the loss was recorded.
@@ -168,6 +193,16 @@ namespace hpx::parcelset::detail {
     // join continues from (see registry::join).
     HPX_CXX_EXPORT HPX_EXPORT bool locality_lost(
         std::uint32_t locality_id, std::uint64_t epoch);
+
+    /// Capture the peer's epoch sequence before publishing a fence. A
+    /// reused or lower epoch starts a new sequence for the same locality.
+    HPX_CXX_EXPORT HPX_EXPORT std::uint64_t locality_epoch_incarnation(
+        std::uint32_t locality_id);
+
+    /// Record loss only for the current incarnation. A superseded fence
+    /// still completes calls registered in its incarnation through its epoch.
+    HPX_CXX_EXPORT HPX_EXPORT bool locality_lost(std::uint32_t locality_id,
+        std::uint64_t epoch, std::uint64_t incarnation);
 
     // Add a function to be invoked by locality_lost for each lost locality.
     // AGAS ends the migrations started by the lost locality with it, for

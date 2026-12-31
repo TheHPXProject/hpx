@@ -460,7 +460,7 @@ int main()
             localities[0], localities[1], localities[2]);
         test_loss_before_confirmation(
             localities[1], localities[1], localities[2]);
-        HPX_TEST_EQ(test_already_lost_action()(localities[1], localities[0],
+        HPX_TEST_EQ(test_already_lost_action()(localities[0], localities[0],
                         localities[1], localities[2]),
             0);
         HPX_TEST_EQ(test_loss_action()(localities[0], localities[0],

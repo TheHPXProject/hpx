@@ -756,6 +756,7 @@ namespace hpx::supervision::server {
 
         // set in the try block below, so that a failure releases the
         // reservation
+        std::optional<std::uint64_t> incarnation;
         local_seed seed;
         std::uint64_t join_epoch = 0;
 
@@ -765,6 +766,13 @@ namespace hpx::supervision::server {
 
         hpx::detail::try_catch_exception_ptr(
             [&] {
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                parcelset::detail::scoped_peer_probe probe(
+                    naming::get_locality_id_from_id(peer_locality));
+                incarnation = parcelset::detail::locality_epoch_incarnation(
+                    naming::get_locality_id_from_id(peer_locality));
+#endif
+
                 // join() must not rely solely on a future notification to
                 // establish the peer's started state (see the observer
                 // registered in register_observers()).
@@ -850,7 +858,8 @@ namespace hpx::supervision::server {
                         }
                     }
                     undo_failed_join(peer_locality, seed.epoch,
-                        seed.publish_started && seed.over_tombstone);
+                        seed.publish_started && seed.over_tombstone,
+                        incarnation);
                 }
                 catch (...)
                 {
@@ -962,7 +971,8 @@ namespace hpx::supervision::server {
     }
 
     void registry::undo_failed_join(hpx::id_type const& peer_locality,
-        std::uint64_t const epoch, bool const fence)
+        std::uint64_t const epoch, bool const fence,
+        std::optional<std::uint64_t> incarnation)
     {
         if (fence)
         {
@@ -984,17 +994,20 @@ namespace hpx::supervision::server {
             // event::failed on its own supervision manager would make it
             // terminal for every other locality observing it.
             hpx::error_code ec(hpx::throwmode::lightweight);
-            [[maybe_unused]] auto const result =
+            [[maybe_unused]] auto const publication =
                 hpx::supervision::get_supervision_manager()
                     .publish_event_tracked(peer_locality,
-                        hpx::supervision::event::failed, epoch, ec, true)
-                    .result;
+                        hpx::supervision::event::failed, epoch, ec, true,
+                        incarnation);
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-            if (!ec && result == hpx::supervision::publish_result::applied &&
-                naming::is_locality(peer_locality))
+            if (!ec && incarnation &&
+                (publication.result ==
+                        hpx::supervision::publish_result::applied ||
+                    publication.stale_incarnation))
             {
                 hpx::parcelset::detail::locality_lost(
-                    naming::get_locality_id_from_id(peer_locality), epoch);
+                    naming::get_locality_id_from_id(peer_locality), epoch,
+                    *incarnation);
             }
 #endif
         }
@@ -1181,6 +1194,10 @@ namespace hpx::supervision::server {
 
         hpx::detail::try_catch_exception_ptr(
             [&] {
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                parcelset::detail::scoped_peer_probe probe(
+                    naming::get_locality_id_from_id(peer_locality));
+#endif
                 if (lifecycle_observer)
                 {
                     replies.push_back(hpx::supervision::unregister_observer(

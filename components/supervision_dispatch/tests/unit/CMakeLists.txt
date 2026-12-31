@@ -337,6 +337,7 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
       handler
       handler_before_init
       handler_returns
+      stale_epoch
       default
       default_flushes
       leave
