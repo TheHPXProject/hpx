@@ -42,8 +42,10 @@ struct throwing_conv
 };
 
 ///////////////////////////////////////////////////////////////////////////////
+// The number of reported exceptions is checked if num_exceptions is not zero.
 template <typename Scan>
-void test_throws(std::string const& name, Scan&& scan)
+void test_throws(
+    std::string const& name, Scan&& scan, std::size_t num_exceptions = 0)
 {
     bool caught = false;
     try
@@ -52,9 +54,15 @@ void test_throws(std::string const& name, Scan&& scan)
         if constexpr (hpx::traits::is_future_v<decltype(result)>)
             result.get();
     }
-    catch (std::exception const&)
+    catch (hpx::exception_list const& e)
     {
         caught = true;
+        if (num_exceptions != 0)
+            HPX_TEST_EQ_MSG(e.size(), num_exceptions, name);
+    }
+    catch (std::exception const&)
+    {
+        caught = num_exceptions == 0;
     }
     HPX_TEST_MSG(caught, name);
 }
@@ -71,6 +79,10 @@ void test_exceptions(std::string const& policy_name, ExPolicy const& policy)
         hpx::partitioned_vector<int> in(
             size, 1, hpx::container_layout(4, localities));
 
+        // The failure to combine the results of two segments must be reported
+        // once, not again for each of the following segments.
+        std::size_t const num_exceptions = size == 4 ? 1 : 0;
+
         // input and output are partitioned the same or differently
         for (std::size_t partitions : {4, 2})
         {
@@ -81,14 +93,20 @@ void test_exceptions(std::string const& policy_name, ExPolicy const& policy)
                 " elements, " + std::to_string(partitions) +
                 " output partitions";
 
-            test_throws("inclusive_scan, " + name, [&] {
-                return hpx::inclusive_scan(policy, in.begin(), in.end(),
-                    out.begin(), throwing_op{}, 1);
-            });
-            test_throws("inclusive_scan without init, " + name, [&] {
-                return hpx::inclusive_scan(
-                    policy, in.begin(), in.end(), out.begin(), throwing_op{});
-            });
+            test_throws(
+                "inclusive_scan, " + name,
+                [&] {
+                    return hpx::inclusive_scan(policy, in.begin(), in.end(),
+                        out.begin(), throwing_op{}, 1);
+                },
+                num_exceptions);
+            test_throws(
+                "inclusive_scan without init, " + name,
+                [&] {
+                    return hpx::inclusive_scan(policy, in.begin(), in.end(),
+                        out.begin(), throwing_op{});
+                },
+                num_exceptions);
             test_throws("exclusive_scan, " + name, [&] {
                 return hpx::exclusive_scan(policy, in.begin(), in.end(),
                     out.begin(), 1, throwing_op{});

@@ -341,7 +341,12 @@ namespace hpx::parallel::detail {
 
         std::list<std::exception_ptr> errors;
         handle_exceptions::call(scans, errors);
-        handle_exceptions::call(carries, errors);
+
+        // Each carry depends on the one before, the last one has failed if any
+        // of them has. Looking at all would report the same exception repeatedly.
+        handle_exceptions::call(
+            std::vector<hpx::shared_future<T>>{carries.back()}, errors);
+
         handle_exceptions::call(writes, errors);
     }
 
