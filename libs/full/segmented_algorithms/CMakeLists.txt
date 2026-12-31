@@ -46,6 +46,7 @@ set(segmented_algorithms_headers
     hpx/parallel/segmented_algorithms/transform.hpp
     hpx/parallel/segmented_algorithms/transform_inclusive_scan.hpp
     hpx/parallel/segmented_algorithms/transform_reduce.hpp
+    hpx/parallel/segmented_algorithms/unique.hpp
     hpx/parallel/segmented_algorithms/unique_copy.hpp
 )
 
