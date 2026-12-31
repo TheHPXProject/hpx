@@ -22,8 +22,12 @@
 #include <exception>
 #include <iterator>
 #include <ranges>
+#include <type_traits>
 #include <utility>
 #include <vector>
+#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
+#include <execution>
+#endif
 #endif
 
 namespace hpx::parallel::detail {
@@ -52,9 +56,6 @@ namespace hpx::parallel::detail {
     template <typename ExPolicy, typename I, typename O, typename Pred>
     O segmented_copy_if(ExPolicy policy, I first, I last, O dest, Pred pred)
     {
-        if (first == last)
-            return dest;
-
         using source = hpx::traits::segmented_iterator_traits<I>;
         using target = hpx::traits::segmented_iterator_traits<O>;
         using input_iterator = typename source::local_iterator;
@@ -103,11 +104,13 @@ namespace hpx::parallel::detail {
             }
         };
 
-        auto segment = source::segment(first);
-        auto const final_segment = source::segment(last);
-        auto input = source::local(first);
-        hpx::detail::try_catch_exception_ptr(
-            [&] {
+        return hpx::detail::try_catch_exception_ptr(
+            [&]() -> O {
+                if (first == last)
+                    return dest;
+                auto segment = source::segment(first);
+                auto const final_segment = source::segment(last);
+                auto input = source::local(first);
                 for (;;)
                 {
                     auto const end = segment == final_segment ?
@@ -128,14 +131,17 @@ namespace hpx::parallel::detail {
                         break;
                     input = source::begin(++segment);
                 }
+                if (!pending.empty())
+                    flush();
+                return dest;
             },
-            [&](std::exception_ptr ep) {
+            [&](std::exception_ptr ep) -> O {
                 wait_for_started(pending);
-                std::rethrow_exception(ep);
+                if constexpr (hpx::is_unsequenced_execution_policy_v<ExPolicy>)
+                    exception_list_termination_handler();
+                else
+                    return handle_exception<ExPolicy, O>::call(ep);
             });
-        if (!pending.empty())
-            flush();
-        return dest;
     }
 }    // namespace hpx::parallel::detail
 
@@ -160,7 +166,27 @@ namespace hpx::segmented {
     auto hpx_invoke(
         hpx::copy_if_t, ExPolicy&& policy, I first, I last, O dest, Pred pred)
     {
-        auto sync = execution::experimental::to_non_task(policy);
+        auto sync = [&] {
+#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
+            using policy_type = std::decay_t<ExPolicy>;
+            if constexpr (std::is_same_v<policy_type,
+                              std::execution::sequenced_policy>)
+                return execution::seq;
+            else if constexpr (std::is_same_v<policy_type,
+                                   std::execution::parallel_policy>)
+                return execution::par;
+            else if constexpr (std::is_same_v<policy_type,
+                                   std::execution::parallel_unsequenced_policy>)
+                return execution::par_unseq;
+#if defined(HPX_HAVE_CXX20_STD_EXECUTION_POLICES)
+            else if constexpr (std::is_same_v<policy_type,
+                                   std::execution::unsequenced_policy>)
+                return execution::unseq;
+#endif
+            else
+#endif
+                return execution::experimental::to_non_task(policy);
+        }();
         if constexpr (hpx::is_async_execution_policy_v<ExPolicy>)
         {
             return hpx::async([=, pred = HPX_MOVE(pred)]() mutable {

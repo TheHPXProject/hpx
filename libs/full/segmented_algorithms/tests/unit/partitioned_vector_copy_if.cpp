@@ -14,7 +14,12 @@
 #include <hpx/modules/segmented_algorithms.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <atomic>
 #include <cstddef>
+#include <new>
+#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
+#include <execution>
+#endif
 #include <stdexcept>
 
 struct odd
@@ -50,6 +55,82 @@ struct fail_on_three
         return true;
     }
 };
+
+// A different process owns the input. Only copies on the initiating
+// locality fail, after the predicate and the return transfer have succeeded.
+struct copy_failure_value
+{
+    enum class failure
+    {
+        none,
+        ordinary,
+        allocation
+    };
+    static inline std::atomic<failure> mode{failure::none};
+
+    copy_failure_value() = default;
+    copy_failure_value(copy_failure_value const&)
+    {
+        switch (mode.load())
+        {
+        case failure::ordinary:
+            throw std::runtime_error("copy on initiator");
+        case failure::allocation:
+            throw std::bad_alloc();
+        case failure::none:
+            break;
+        }
+    }
+    copy_failure_value(copy_failure_value&&) = default;
+    copy_failure_value& operator=(copy_failure_value const&) = default;
+    copy_failure_value& operator=(copy_failure_value&&) = default;
+
+    operator int() const
+    {
+        return 1;
+    }
+
+    template <typename Archive>
+    void serialize(Archive&, unsigned)
+    {
+    }
+};
+
+HPX_REGISTER_PARTITIONED_VECTOR(copy_failure_value)
+
+void test_initiator_copy_failure(hpx::id_type const& owner)
+{
+    hpx::partitioned_vector<copy_failure_value> input(
+        3, hpx::explicit_container_layout({3}, {owner}));
+    hpx::partitioned_vector<int> output(
+        3, 0, hpx::explicit_container_layout({1, 2}, {owner, owner}));
+    using failure = copy_failure_value::failure;
+    copy_failure_value::mode = failure::ordinary;
+    bool caught = false;
+    auto future = hpx::copy_if(hpx::execution::par(hpx::execution::task),
+        input.cbegin(), input.cend(), output.begin(), odd{});
+    try
+    {
+        future.get();
+    }
+    catch (hpx::exception_list const&)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
+    copy_failure_value::mode = failure::allocation;
+    caught = false;
+    try
+    {
+        hpx::copy_if(input.cbegin(), input.cend(), output.begin(), odd{});
+    }
+    catch (std::bad_alloc const&)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
+    copy_failure_value::mode = failure::none;
+}
 
 int main()
 {
@@ -95,6 +176,23 @@ int main()
     HPX_TEST(owner_result == output.end() - skipped);
     for (int i = skipped; i != 12; ++i)
         HPX_TEST_EQ(static_cast<int>(output[i - skipped]), i);
+
+#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
+    auto check_std_policy = [&](auto const& policy) {
+        auto const pos = hpx::copy_if(
+            policy, input.cbegin(), input.cend(), output.begin(), on_owner{b});
+        HPX_TEST(pos == output.end() - skipped);
+    };
+    check_std_policy(std::execution::seq);
+    check_std_policy(std::execution::par);
+    check_std_policy(std::execution::par_unseq);
+#if defined(HPX_HAVE_CXX20_STD_EXECUTION_POLICES)
+    check_std_policy(std::execution::unseq);
+#endif
+#endif
+
+    if (a != b)
+        test_initiator_copy_failure(b);
 
     // More source partitions than a single window; two output elements
     // at the end must remain untouched.
