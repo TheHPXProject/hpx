@@ -13,6 +13,7 @@
 #include <deque>
 #include <limits>
 #include <span>
+#include <string>
 #include <vector>
 
 template <typename Policy, typename Range1, typename Range2,
@@ -38,6 +39,16 @@ void compare(Policy policy, Range1 const& left, Range2 const& right,
 template <typename Policy>
 void test(Policy policy)
 {
+    std::vector<std::string> const words1{"ant", "bee", "bee", "cat"};
+    std::vector<std::string> const words2{"bee", "cat", "dog"};
+    std::vector<std::string> matched(3, "guard");
+    auto const result =
+        hpx::ranges::set_intersection(policy, words1, words2, matched.begin());
+    HPX_TEST(result.in1 == words1.end());
+    HPX_TEST(result.in2 == words2.end());
+    HPX_TEST(result.out == matched.begin() + 2);
+    HPX_TEST(matched == (std::vector<std::string>{"bee", "cat", "guard"}));
+
     using values = std::vector<int>;
     compare(policy, values{}, values{1});
     compare(policy, values{1}, values{});

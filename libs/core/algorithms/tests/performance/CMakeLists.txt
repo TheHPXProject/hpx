@@ -50,8 +50,12 @@ if(HPX_WITH_DATAPAR)
     includes_simd
     set_intersection_c1
   )
-  set(includes_simd_PARAMETERS THREADS_PER_LOCALITY 1 ARGS --size=1024 --iterations=1)
-  set(set_intersection_c1_PARAMETERS THREADS_PER_LOCALITY 1 ARGS --size=1024 --iterations=1)
+  set(includes_simd_PARAMETERS THREADS_PER_LOCALITY 1 ARGS --size=1024
+                               --iterations=1
+  )
+  set(set_intersection_c1_PARAMETERS THREADS_PER_LOCALITY 1 ARGS --size=1024
+                                     --iterations=1
+  )
   # only to see that it runs (the driver is benchmark_datapar_algorithms.hpp,
   # which other libraries use with their executors as well)
   set(benchmark_datapar_algorithms_PARAMETERS
