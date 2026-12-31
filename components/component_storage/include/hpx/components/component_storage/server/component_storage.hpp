@@ -394,11 +394,13 @@ namespace hpx::components::server {
         // migrate_from_storage.
         void bind_restored(restored_ids const& translations);
 
-        // Drop everything a restore attempt has created in this storage and
-        // release the credits of the components bound so far. The ids
-        // returned by allocate_restored have to be abandoned by the caller
-        // (see restored_ids::abandon).
-        void abort_restored();
+        // A restore attempt failed after allocate_restored handed out the
+        // given ids (for this storage): release the credits that bind_restored
+        // took for the entries this attempt has committed. The entries stay
+        // until the caller drops its ids as usual; AGAS then asks this storage
+        // to delete the components (see destroy_component), which removes
+        // their entries and unbinds their ids.
+        void abort_restored(std::vector<naming::gid_type> const& ids);
 
         // Return the number of stored components.
         std::size_t size() const;
@@ -582,6 +584,9 @@ HPX_REGISTER_ACTION_DECLARATION(
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::bind_restored_action,
     component_storage_bind_restored_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::component_storage::abort_restored_action,
+    component_storage_abort_restored_action)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::take_checkpoint_action,
     component_storage_take_checkpoint_action)

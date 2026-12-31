@@ -170,17 +170,6 @@ namespace hpx::components::server {
             ids_.clear();
         }
 
-        // Drops all ids without releasing them through AGAS. Used after a
-        // failed restore has released the components they stand for.
-        void abandon() noexcept
-        {
-            for (auto& entry : ids_)
-            {
-                entry.second.make_unmanaged();
-            }
-            ids_.clear();
-        }
-
         [[nodiscard]] std::size_t size() const noexcept
         {
             return ids_.size();

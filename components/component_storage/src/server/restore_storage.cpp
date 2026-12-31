@@ -600,44 +600,41 @@ namespace hpx::components::server {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    void component_storage::abort_restored()
+    void component_storage::abort_restored(
+        std::vector<naming::gid_type> const& ids)
     {
-        std::map<naming::gid_type, entry> data;
-        std::vector<pending_entry> pending;
-        std::vector<naming::gid_type> keys;
+        std::vector<naming::gid_type> credits;
         {
-            std::unique_lock<mutex_type> l(mtx_);
-            if (allocating_)
-            {
-                l.unlock();
-                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
-                    "component_storage::abort_restored",
-                    "can't abort while allocate_restored is running");
-            }
+            std::lock_guard<mutex_type> l(mtx_);
 
-            pending.reserve(pending_.size());
-            keys.reserve(pending_.size() + data_.size());
-            data.swap(data_);
-            for (auto& [gid, p] : pending_)
+            std::size_t count = 0;
+            for (naming::gid_type const& id : ids)
             {
-                keys.push_back(gid);
-                pending.push_back(HPX_MOVE(p));
+                auto const it =
+                    data_.find(naming::detail::get_stripped_gid(id));
+                if (it != data_.end())
+                {
+                    count += it->second.credits.size();
+                }
             }
-            for (auto const& [gid, e] : data)
+            credits.reserve(count);
+
+            for (naming::gid_type const& id : ids)
             {
-                keys.push_back(gid);
+                auto const it =
+                    data_.find(naming::detail::get_stripped_gid(id));
+                if (it == data_.end())
+                {
+                    continue;
+                }
+                credits.insert(credits.end(), it->second.credits.begin(),
+                    it->second.credits.end());
+                it->second.credits.clear();
             }
-            pending_.clear();
         }
 
-        for (auto& entry : data)
-        {
-            return_credits(entry.second.credits);
-        }
-        for (naming::gid_type const& key : keys)
-        {
-            error_code ec(throwmode::lightweight);
-            agas::unbind(launch::sync, key, 1, ec);
-        }
+        // Giving the credits back may suspend, which must not happen while
+        // mtx_ is held.
+        return_credits(credits);
     }
 }    // namespace hpx::components::server

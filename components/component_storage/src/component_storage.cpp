@@ -146,12 +146,19 @@ namespace hpx { namespace components {
         {
             using server_type = server::component_storage;
 
+            struct active_storage
+            {
+                component_storage storage;
+                std::vector<naming::gid_type> ids;
+            };
+
             std::vector<hpx::future<server::restored_ids>> allocated;
             allocated.reserve(storages.size());
-            std::vector<component_storage> active;
+            std::vector<active_storage> active;
             active.reserve(storages.size());
 
             server::restored_ids result;
+            std::exception_ptr error;
             try
             {
                 // First the new ids for all of them
@@ -171,8 +178,17 @@ namespace hpx { namespace components {
                 {
                     try
                     {
-                        result.merge(allocated[i].get());
-                        active.push_back(storages[i]);
+                        server::restored_ids ids = allocated[i].get();
+                        std::vector<naming::gid_type> keys;
+                        keys.reserve(ids.size());
+                        for (auto const& [saved, id] : ids)
+                        {
+                            (void) saved;
+                            keys.push_back(
+                                naming::detail::get_stripped_gid(id.get_gid()));
+                        }
+                        active.push_back({storages[i], HPX_MOVE(keys)});
+                        result.merge(HPX_MOVE(ids));
                     }
                     catch (...)
                     {
@@ -247,20 +263,27 @@ namespace hpx { namespace components {
                 {
                     f.get();
                 }
-                return result;
             }
             catch (...)
             {
+                error = std::current_exception();
+            }
+
+            if (error)
+            {
+                // Waiting has to happen outside the catch block: the thread
+                // may be resumed on another worker while handling the
+                // exception.
                 hpx::wait_all_nothrow(allocated);
                 std::vector<hpx::future<void>> aborted;
                 aborted.reserve(active.size());
-                for (component_storage const& storage : active)
+                for (active_storage const& entry : active)
                 {
                     try
                     {
                         aborted.push_back(
                             hpx::async<server_type::abort_restored_action>(
-                                storage.get_id()));
+                                entry.storage.get_id(), entry.ids));
                     }
                     // NOLINTNEXTLINE(bugprone-empty-catch)
                     catch (...)
@@ -268,9 +291,9 @@ namespace hpx { namespace components {
                     }
                 }
                 hpx::wait_all_nothrow(aborted);
-                result.abandon();
-                throw;
+                std::rethrow_exception(error);
             }
+            return result;
         }
     }    // namespace
 

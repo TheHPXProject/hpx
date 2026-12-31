@@ -25,8 +25,11 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -162,6 +165,25 @@ component_storage restore(hpx::util::checkpoint const& c)
     return restored;
 }
 
+// Restores a checkpoint into a storage on the given locality.
+component_storage restore_on_locality(
+    component_storage const& storage, hpx::id_type const& where)
+{
+    std::string const path = (std::filesystem::temp_directory_path() /
+        ("restore_abort_" +
+            std::to_string(hpx::naming::get_locality_id_from_id(where)) + "_" +
+            std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count()) +
+            ".ckp"))
+                                 .string();
+    hpx::util::save_checkpoint_to_file(storage, path).get();
+    component_storage restored =
+        hpx::util::restore_checkpoint_from_file<component_storage>(where, path)
+            .get();
+    std::filesystem::remove(path);
+    return restored;
+}
+
 template <typename F>
 bool fails_with(hpx::error error, F&& f)
 {
@@ -182,6 +204,58 @@ hpx::id_type restored_of(restored_ids const& ids, hpx::id_type const& id)
     hpx::id_type restored = ids.find(id);
     HPX_TEST(restored);
     return restored;
+}
+
+// Installs or removes the restore hook on the locality the action runs on.
+// With throw_at > 0 the hook throws on that call.
+void install_restore_hook(int throw_at)
+{
+    if (throw_at == 0)
+    {
+        hpx::components::testing::set_restore_hook({});
+        return;
+    }
+    auto calls = std::make_shared<std::atomic<int>>(0);
+    hpx::components::testing::set_restore_hook([calls, throw_at]() {
+        if (++(*calls) == throw_at)
+        {
+            throw std::runtime_error("restore hook");
+        }
+    });
+}
+HPX_PLAIN_ACTION(install_restore_hook, install_restore_hook_action)
+
+// Waits until the storage holds the expected number of components and no
+// restored ones that aren't bound yet. Deleted components are removed
+// asynchronously by AGAS.
+void wait_until_stored(component_storage const& storage, std::size_t expected)
+{
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    for (;;)
+    {
+        if (storage.size(hpx::launch::sync) == expected)
+        {
+            try
+            {
+                if (storage.take_checkpoint().get().components.size() ==
+                    expected)
+                {
+                    return;
+                }
+            }
+            catch (hpx::exception const&)
+            {
+                // restored components that are not bound yet are still there
+            }
+        }
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            HPX_TEST(false);
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
 }
 
 // Translations of a single id
@@ -665,13 +739,13 @@ void test_named_localities(hpx::id_type const& here, hpx::id_type const& there)
     recreate(a);
 }
 
-void test_abort_group(hpx::id_type const& here)
+void test_abort_group(hpx::id_type const& here, hpx::id_type const& there)
 {
     component_storage const first = hpx::new_<component_storage>(here);
-    component_storage const second = hpx::new_<component_storage>(here);
+    component_storage const second = hpx::new_<component_storage>(there);
 
     hpx::id_type const a = make_node(here, "a");
-    hpx::id_type const b = make_node(here, "b");
+    hpx::id_type const b = make_node(there, "b");
     refer(a, {a});
     refer(b, {a, b});
     store(a, first);
@@ -682,39 +756,53 @@ void test_abort_group(hpx::id_type const& here)
     hpx::util::checkpoint const saved_second =
         hpx::util::save_checkpoint(hpx::launch::sync, second);
 
-    std::vector<component_storage> const attempt{
-        restore(saved_first), restore(saved_second)};
+    std::vector<component_storage> const attempt{restore(saved_first),
+        here == there ? restore(saved_second) :
+                        restore_on_locality(second, there)};
 
-    std::atomic<int> calls{0};
-    hpx::components::testing::set_restore_hook([&calls]() {
-        if (++calls == 2)
-        {
-            throw std::runtime_error("restore hook");
-        }
-    });
+    // Stored after the checkpoint was loaded into the first storage: the
+    // failed restore must leave it alone.
+    hpx::id_type const extra = make_node(here, "extra");
+    store(extra, attempt[0]);
+
+    // The second storage's bind_restored throws. With two localities the
+    // first storage commits its entries, which the abort has to release.
+    if (here == there)
+    {
+        install_restore_hook_action()(here, 2);
+    }
+    else
+    {
+        install_restore_hook_action()(here, 0);
+        install_restore_hook_action()(there, 1);
+    }
 
     bool caught = false;
+    std::string message;
     try
     {
         hpx::components::bind_restored(attempt).get();
     }
-    catch (...)
+    catch (std::exception const& e)
     {
         caught = true;
+        message = e.what();
     }
-    hpx::components::testing::set_restore_hook({});
+    install_restore_hook_action()(here, 0);
+    install_restore_hook_action()(there, 0);
     HPX_TEST(caught);
-    HPX_TEST_EQ(calls.load(), 2);
+    HPX_TEST_NEQ(message.find("restore hook"), std::string::npos);
 
-    for (component_storage const& storage : attempt)
-    {
-        HPX_TEST_EQ(storage.size(hpx::launch::sync), std::size_t(0));
-        HPX_TEST_EQ(
-            storage.take_checkpoint().get().components.size(), std::size_t(0));
-    }
+    wait_until_stored(attempt[0], 1);
+    wait_until_stored(attempt[1], 0);
 
-    std::vector<component_storage> const restored{
-        restore(saved_first), restore(saved_second)};
+    // The independently stored component survived the abort.
+    recreate(extra);
+    HPX_TEST_EQ(name_action()(extra), std::string("extra"));
+
+    std::vector<component_storage> const restored{restore(saved_first),
+        here == there ? restore(saved_second) :
+                        restore_on_locality(second, there)};
     restored_ids const ids = hpx::components::bind_restored(restored).get();
     HPX_TEST_EQ(ids.size(), std::size_t(2));
     hpx::id_type const ra = restored_of(ids, a);
@@ -730,6 +818,44 @@ void test_abort_group(hpx::id_type const& here)
     refer(a, {});
     recreate(b);
     refer(b, {});
+}
+
+void test_abort_missing_translation(
+    hpx::id_type const& here, hpx::id_type const& there)
+{
+    component_storage const first = hpx::new_<component_storage>(here);
+    component_storage const second = hpx::new_<component_storage>(there);
+
+    hpx::id_type const plain = hpx::new_<plain_server>(here).get();
+    hpx::id_type const a = make_node(here, "a");
+    hpx::id_type const b = make_node(there, "b");
+    refer(a, {plain, b});
+    refer(b, {a});
+    store(a, first);
+    store(b, second);
+
+    hpx::util::checkpoint const saved_first =
+        hpx::util::save_checkpoint(hpx::launch::sync, first);
+    hpx::util::checkpoint const saved_second =
+        hpx::util::save_checkpoint(hpx::launch::sync, second);
+
+    std::vector<component_storage> const attempt{restore(saved_first),
+        here == there ? restore(saved_second) :
+                        restore_on_locality(second, there)};
+
+    bool caught = false;
+    try
+    {
+        hpx::components::bind_restored(attempt).get();
+    }
+    catch (hpx::exception const& e)
+    {
+        caught = e.get_error() == hpx::error::bad_parameter;
+    }
+    HPX_TEST(caught);
+
+    wait_until_stored(attempt[0], 0);
+    wait_until_stored(attempt[1], 0);
 }
 
 void test_restored_ids(hpx::id_type const& here)
@@ -776,9 +902,10 @@ int hpx_main()
         test_remote(here, there);
         test_file(here, there);
         test_named_localities(here, there);
+        test_abort_group(here, there);
+        test_abort_missing_translation(here, there);
     }
     test_refused(here);
-    test_abort_group(here);
     test_restored_ids(here);
     return hpx::finalize();
 }
