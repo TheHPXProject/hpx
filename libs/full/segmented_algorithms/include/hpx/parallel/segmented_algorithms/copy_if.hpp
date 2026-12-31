@@ -58,21 +58,40 @@ namespace hpx::parallel::detail {
             [=, pred = HPX_MOVE(pred)](auto sync) mutable {
                 using input = typename hpx::traits::segmented_iterator_traits<
                     I>::local_iterator;
+                using output = typename hpx::traits::segmented_iterator_traits<
+                    O>::local_iterator;
                 using policy_type = decltype(sync);
+                std::vector<selection_capture<input, output>> captures;
                 std::vector<hpx::future<std::size_t>> writes;
                 auto consume = [&](hpx::id_type const& source, input in,
                                    selection_mask const& flags) {
-                    write_selected_batch(sync, source, in, dest, flags, writes);
+                    write_selected_batch(
+                        sync, source, in, dest, flags, captures, writes);
                 };
                 hpx::detail::try_catch_exception_ptr(
                     [&] {
                         for_each_selection_batch(sync, first, last,
                             collect_copy_if{}, pred, consume, [&] {
+                                for (auto& capture : captures)
+                                {
+                                    writes.emplace_back();
+                                    writes.back() =
+                                        dispatch_async(capture.destination,
+                                            captured_copy<input, output>{},
+                                            sync, std::true_type{},
+                                            capture.values.get(), capture.out);
+                                }
+                                captures.clear();
                                 get_capture_results<policy_type>(
                                     std::exchange(writes, {}));
                             });
                     },
                     [&](std::exception_ptr ep) {
+                        for (auto& capture : captures)
+                        {
+                            if (capture.values.valid())
+                                capture.values.wait();
+                        }
                         wait_for_started(writes);
                         std::rethrow_exception(ep);
                     });

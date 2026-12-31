@@ -78,10 +78,21 @@ namespace hpx::parallel::detail {
         }
     };
 
+    template <typename Input, typename Output>
+    struct selection_capture
+    {
+        hpx::id_type destination;
+        Output out;
+        hpx::future<std::vector<std::iter_value_t<Input>>> values;
+    };
+
     // Split the mask at output partition boundaries and start independent writes.
     template <typename Policy, typename Input, typename O>
     void write_selected_batch(Policy const& sync, hpx::id_type const& source,
         Input in, O& dest, selection_mask const& flags,
+        std::vector<selection_capture<Input,
+            typename hpx::traits::segmented_iterator_traits<
+                O>::local_iterator>>& captures,
         std::vector<hpx::future<std::size_t>>& writes)
     {
         using target = hpx::traits::segmented_iterator_traits<O>;
@@ -104,22 +115,29 @@ namespace hpx::parallel::detail {
             auto pos = std::next(in, offset);
             auto id = target::get_id(segment);
             selection_mask part(it, end);
-            writes.emplace_back();
             if (source_owner == get_partition_locality(id))
             {
+                writes.emplace_back();
                 writes.back() = dispatch_async(id, write_flagged{}, sync,
                     std::true_type{}, pos, HPX_MOVE(part), out);
             }
             else
             {
-                auto captured =
+                // Reserve the slot before starting a read. Its future stays
+                // owned by the window even if starting a later write throws.
+                captures.push_back({id, out, {}});
+                auto& capture = captures.back();
+                capture.values =
                     dispatch_async(source, capture_flagged<value_type>{}, sync,
                         std::true_type{}, pos, HPX_MOVE(part));
-                writes.back() = HPX_MOVE(captured).then([id, sync, out](
-                                                            auto ready) {
-                    return dispatch_async(id, captured_copy<Input, output>{},
-                        sync, std::true_type{}, ready.get(), out);
-                });
+                if constexpr (hpx::is_sequenced_execution_policy_v<Policy>)
+                {
+                    writes.emplace_back();
+                    writes.back() =
+                        dispatch_async(id, captured_copy<Input, output>{}, sync,
+                            std::true_type{}, capture.values.get(), out);
+                    captures.pop_back();
+                }
             }
             if constexpr (hpx::is_sequenced_execution_policy_v<Policy>)
             {

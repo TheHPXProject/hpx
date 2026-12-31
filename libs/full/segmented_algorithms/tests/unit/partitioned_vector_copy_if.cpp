@@ -22,6 +22,8 @@
 #include <execution>
 #endif
 #include <stdexcept>
+#include <type_traits>
+#include <vector>
 
 struct odd
 {
@@ -83,7 +85,13 @@ struct owner_local_value
     }
 };
 
+template <>
+struct hpx::traits::is_bitwise_serializable<owner_local_value> : std::false_type
+{
+};
+
 HPX_IS_NOT_BITWISE_SERIALIZABLE(owner_local_value)
+static_assert(!hpx::traits::is_bitwise_serializable_v<owner_local_value>);
 HPX_REGISTER_PARTITIONED_VECTOR(owner_local_value)
 
 void test_owner_local_write(hpx::id_type const& owner)
@@ -92,6 +100,14 @@ void test_owner_local_write(hpx::id_type const& owner)
         3, hpx::explicit_container_layout({3}, {owner}));
     hpx::partitioned_vector<int> output(
         3, 0, hpx::explicit_container_layout({1, 2}, {owner, owner}));
+    // A vector routed through this locality must exercise the counter.
+    std::vector<char> buffer;
+    {
+        hpx::serialization::output_archive archive(buffer);
+        auto const before = owner_local_value::payload_visits.load();
+        archive << std::vector<owner_local_value>(2);
+        HPX_TEST_EQ(owner_local_value::payload_visits.load(), before + 2);
+    }
     auto const visits = owner_local_value::payload_visits.load();
     auto result = hpx::copy_if(hpx::execution::par(hpx::execution::task),
         input.cbegin(), input.cend(), output.begin(), odd{})
