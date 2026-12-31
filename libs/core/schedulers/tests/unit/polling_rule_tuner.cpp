@@ -258,8 +258,8 @@ namespace {
             HPX_TEST_EQ(s.k(), std::uint32_t(5));
         }
 
-        // a window in which the holders change doesn't set the polls of a
-        // free holder: its polls would count for fewer holders than polled,
+        // a window in which holders leave doesn't set the polls of a free
+        // holder: its polls would count for fewer holders than polled,
         // whether none are left at an update or fewer
         {
             scheduler_state s;
@@ -284,6 +284,24 @@ namespace {
             {
                 s.set_role(holders);
                 s.add_polls(2000);
+                part.update(s.counters, s.parameters);
+            }
+            HPX_TEST_EQ(part.free_polls(), 1000.0);
+
+            // the change before a window's first update counts too: its
+            // polls are those since the window before (two holders), here
+            // 5000 for one holder in four updates
+            for (int i = 0; i != 4; ++i)
+            {
+                s.set_role(2);
+                s.add_polls(2000);
+                part.update(s.counters, s.parameters);
+            }
+            HPX_TEST_EQ(part.free_polls(), 1000.0);
+            for (std::uint32_t const polls : {2000u, 1000u, 1000u, 1000u})
+            {
+                s.set_role(1);
+                s.add_polls(polls);
                 part.update(s.counters, s.parameters);
             }
             HPX_TEST_EQ(part.free_polls(), 1000.0);

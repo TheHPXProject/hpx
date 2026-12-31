@@ -89,6 +89,7 @@ namespace hpx::threads::policies {
         {
             first_ = false;
             last_polls_ = polls;
+            last_holders_ = counters.polling_role_holders();
             return;
         }
 
@@ -101,9 +102,11 @@ namespace hpx::threads::policies {
         {
             ++window_.saturated;
         }
-        if (window_.samples > 1 && holders != last_holders_)
+        // compared with the update before, also at a window's first update:
+        // its polls are those since the last update of the window before
+        if (holders < last_holders_)
         {
-            ++window_.changed;
+            ++window_.dropped;
         }
         last_polls_ = polls;
         last_holders_ = holders;
@@ -112,10 +115,12 @@ namespace hpx::threads::policies {
             return;
 
         // a free holder polls as often as the network lets it: the most
-        // polls per holder and update seen, in windows with the same holders
-        // at every update (in others the polls of a holder that released the
-        // role before an update count without it)
-        if (window_.holders != 0 && window_.changed == 0)
+        // polls per holder and update seen, in windows with a holder and
+        // without fewer holders at an update than at the one before (there
+        // the polls of a holder that released the role count without it;
+        // more holders count polls for holders that didn't make them, which
+        // the most seen leaves alone)
+        if (window_.holders != 0 && window_.dropped == 0)
         {
             free_polls_ = (std::max) (free_polls_,
                 static_cast<double>(window_.polls) /
