@@ -22,6 +22,7 @@ set(threading_tests
     stop_token_race2
     thread
     thread_id
+    thread_interrupt_once
     thread_launching
     thread_mf
     thread_yield
@@ -45,6 +46,7 @@ set(stop_token_race_PARAMETERS THREADS_PER_LOCALITY 4)
 set(stop_token_race2_PARAMETERS THREADS_PER_LOCALITY 1)
 set(thread_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_id_PARAMETERS THREADS_PER_LOCALITY 4)
+set(thread_interrupt_once_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_launching_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_mf_PARAMETERS THREADS_PER_LOCALITY 4)
 set(tss_PARAMETERS THREADS_PER_LOCALITY 4)
@@ -61,7 +63,7 @@ foreach(test ${threading_tests})
     FOLDER "Tests/Unit/Modules/Core/Threading"
   )
 
-  add_hpx_unit_test("modules.threading" ${test})
+  add_hpx_unit_test("modules.threading" ${test} ${${test}_PARAMETERS})
 
 endforeach()
 
