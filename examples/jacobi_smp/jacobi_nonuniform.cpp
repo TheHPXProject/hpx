@@ -93,7 +93,9 @@ namespace jacobi_smp {
     {
         while (file >> std::ws && file.peek() == '%')
         {
-            file.ignore((std::numeric_limits<std::streamsize>::max)(), '\n');
+            // a comment ends at '\n' or '\r', as it did with Boost.Spirit
+            while (file.good() && file.peek() != '\n' && file.peek() != '\r')
+                file.ignore();
         }
 
         if constexpr (std::is_same_v<T, double>)
