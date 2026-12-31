@@ -242,6 +242,13 @@ namespace hpx::experimental::iteration_factors {
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost merge{
         .bytes_factor = detail::factor_or("merge", {6, 1})};
 
+    // 9, per element of the inputs: the set operations compare the heads of
+    // their two inputs as merge does, mostly twice, to find out whether they
+    // are equal. The comparisons decide which input is read next and which
+    // elements are kept, branches that mispredict on interleaved inputs.
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost set_operation{
+        .bytes_factor = detail::factor_or("set_operation", {9, 1})};
+
     // 6, per element read: minmax_element compares two elements with each
     // other and then the smaller with the minimum and the larger with the
     // maximum. Three comparisons for two elements, the first a branch that

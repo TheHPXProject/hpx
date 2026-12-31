@@ -132,6 +132,7 @@ set(tests
     search_n
     set_difference
     set_intersection
+    set_operations_chunks
     set_symmetric_difference
     set_union
     shared_elements
