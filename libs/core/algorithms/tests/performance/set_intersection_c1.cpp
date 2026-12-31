@@ -68,26 +68,29 @@ T* intersect(T const* a, T const* ae, T const* b, T const* be, T* out)
     return out;
 }
 
-// Use HPX's set partitioner for both experimental parallel callbacks so
-// partition cuts, scratch buffers and result assembly match the public API.
+// Use the same chunk bounds and result assembly for the benchmark controls.
+template <bool Vector, bool Guarded>
+struct intersection_control
+{
+    static std::size_t max_results(std::size_t left, std::size_t right)
+    {
+        return (std::min) (left, right);
+    }
+
+    template <typename T, typename Comp, typename Proj1, typename Proj2>
+    T* operator()(
+        T* a, T* ae, T* b, T* be, T* out, Comp&&, Proj1&&, Proj2&&) const
+    {
+        return intersect<Vector, T, Guarded>(a, ae, b, be, out);
+    }
+};
+
 template <bool Vector, bool Guarded = false, typename Policy, typename T>
 T* intersect_parallel(Policy policy, T* a, T* ae, T* b, T* be, T* out)
 {
-    auto offset = [](std::ptrdiff_t left, std::ptrdiff_t right) {
-        return (std::min) (left, right);
-    };
-    auto chunk = [](T* first1, T* last1, T* first2, T* last2, T* dest,
-                     auto const&) {
-        struct result
-        {
-            T* out;
-        };
-        return result{
-            intersect<Vector, T, Guarded>(first1, last1, first2, last2, dest)};
-    };
-    return hpx::parallel::detail::set_operation(policy, a, ae, b, be, out,
-        hpx::parallel::detail::less{}, hpx::identity_v, hpx::identity_v, offset,
-        chunk)
+    return hpx::parallel::detail::set_operation<
+        intersection_control<Vector, Guarded>>(policy, a, ae, b, be, out,
+        hpx::parallel::detail::less{}, hpx::identity_v, hpx::identity_v)
         .out;
 }
 
