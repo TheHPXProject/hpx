@@ -287,7 +287,8 @@ namespace hpx::supervision::server {
         // notifications while that very entry is still in peers_ (see
         // peer_entry::mirror_sequence).
         std::pair<hpx::id_type, hpx::id_type> register_observers(
-            hpx::id_type const& peer_locality, std::uint64_t generation);
+            hpx::id_type const& peer_locality, std::uint64_t generation,
+            std::optional<std::uint64_t> seed_epoch);
 
         // Evicts a peer that has reached a terminal lifecycle event: erases its
         // entry from peers_, unregisters its lifecycle_observer and
@@ -354,15 +355,11 @@ namespace hpx::supervision::server {
         ///        released.
         ///
         /// \param peer_locality The peer whose join failed.
-        /// \param epoch The epoch the join started in that state.
-        /// \param fence The join started \p epoch over the tombstone of a
-        ///        fenced peer: fence the peer in it, so that the tombstone
-        ///        stays.
         ///
-        /// \note A state the join created is removed by join() itself, once the
-        ///       reservation is released.
-        static void undo_failed_join(
-            hpx::id_type const& peer_locality, std::uint64_t epoch, bool fence);
+        /// The local shadow is fenced at its observed epoch to preserve the
+        /// tombstone when no other registry uses it. A state the join created
+        /// is removed by join() itself after the reservation is released.
+        static void undo_failed_join(hpx::id_type const& peer_locality);
 
     private:
         /// Unregisters the observers of a peer that evict_fenced() removed
@@ -416,6 +413,9 @@ namespace hpx::supervision::server {
             /// \return Whether the state is still used. The caller has to
             ///         remove it otherwise.
             static bool defer_removal(hpx::id_type const& peer_locality);
+
+            /// Whether a registry on this locality still uses the peer state.
+            static bool in_use(hpx::id_type const& peer_locality);
 
         private:
             // The runtime instance (a process may run several of them, one
