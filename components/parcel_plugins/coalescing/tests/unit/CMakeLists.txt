@@ -5,7 +5,7 @@
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 set(tests coalesced_send_error put_parcels_with_coalescing
-          remove_handler_while_sending
+          remove_handler_while_sending removed_handler_callbacks
 )
 
 set(coalesced_send_error_PARAMETERS LOCALITIES 2)
@@ -18,6 +18,9 @@ set(put_parcels_with_coalescing_FLAGS DEPENDENCIES iostreams_component
 
 set(remove_handler_while_sending_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
 set(remove_handler_while_sending_FLAGS DEPENDENCIES parcel_coalescing)
+
+set(removed_handler_callbacks_PARAMETERS LOCALITIES 2)
+set(removed_handler_callbacks_FLAGS DEPENDENCIES parcel_coalescing)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)
