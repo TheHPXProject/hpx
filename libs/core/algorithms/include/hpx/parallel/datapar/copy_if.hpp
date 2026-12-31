@@ -386,6 +386,23 @@ namespace hpx::parallel::detail {
         }
     };
 
+    template <typename ExPolicy, typename Iter, typename Pred>
+    constexpr bool datapar_copy_if_explicit_width_applies() noexcept
+    {
+        constexpr auto min_lanes =
+            copy_if_min_auto_lanes_v<std::unwrap_ref_decay_t<Pred>>;
+        if constexpr (min_lanes > 2 &&
+            util::detail::iterator_datapar_compatible_v<Iter,
+                traits::policy_datapar_backend_t<ExPolicy>>)
+        {
+            using pack =
+                traits::datapar_pack_t<traits::policy_datapar_packs_t<ExPolicy>,
+                    std::iter_value_t<Iter>>;
+            return traits::vector_pack_size_v<pack> >= min_lanes;
+        }
+        return true;
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter1,
         typename InIter2, typename OutIter, typename Pred, typename Proj>
@@ -412,7 +429,8 @@ namespace hpx::parallel::detail {
                     Proj>(HPX_FORWARD(Pred, pred)),
                 HPX_FORWARD(Proj, proj));
         }
-        else if constexpr (is_contiguous && is_datapar_compatible)
+        else if constexpr (is_contiguous && is_datapar_compatible &&
+            datapar_copy_if_explicit_width_applies<ExPolicy, InIter1, Pred>())
         {
             return datapar_copy_if<ExPolicy>::call(first, last, dest,
                 datapar_copy_if_pack_predicate<std::iter_value_t<InIter1>,
@@ -458,7 +476,8 @@ namespace hpx::parallel::detail {
                     HPX_FORWARD(Pred, pred)),
                 HPX_FORWARD(Proj, proj));
         }
-        else if constexpr (is_contiguous && is_datapar_compatible)
+        else if constexpr (is_contiguous && is_datapar_compatible &&
+            datapar_copy_if_explicit_width_applies<ExPolicy, Iter1, Pred>())
         {
             return datapar_copy_if<ExPolicy>::call(part_begin, part_size,
                 datapar_copy_if_pack_predicate<std::iter_value_t<Iter1>, Proj>(

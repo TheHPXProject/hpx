@@ -988,10 +988,10 @@ void test_remove_copy_two_lane_and_projected_comparison()
         test_policy(
             par.with(hpx::execution::experimental::static_chunk_size(17)),
             false);
-        test_policy(simd, true);
+        test_policy(simd, false);
         test_policy(
             par_simd.with(hpx::execution::experimental::static_chunk_size(17)),
-            true);
+            false);
     }
 
     auto const test_projection = [&](auto const& policy) {
