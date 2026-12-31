@@ -147,8 +147,10 @@ namespace hpx::parcelset::policies::mailbox {
         bool has_pending() noexcept
         {
             // Lock-free, see receiver::has_pending().  Counts connections that
-            // were added and have not finished yet (queued or in flight).
-            return pending_.load(std::memory_order_acquire) > 0;
+            // were added and have not finished yet (queued or in flight), and
+            // the destinations that weren't told yet that nothing follows.
+            return pending_.load(std::memory_order_acquire) > 0 ||
+                num_closing_.load(std::memory_order_acquire) > 0;
         }
 
         // Drive one connection by a single non-blocking step.  Callable from
@@ -162,6 +164,11 @@ namespace hpx::parcelset::policies::mailbox {
         // handlers of a finished connection do.
         bool background_work() noexcept
         {
+            if (num_closing_.load(std::memory_order_acquire) > 0)
+            {
+                close_aborted();
+            }
+
             connection_ptr connection;
             {
                 std::unique_lock l(connections_mtx_);
@@ -203,7 +210,7 @@ namespace hpx::parcelset::policies::mailbox {
             return true;
         }
 
-        // The number of connections has_pending() tells about.
+        // The number of connections that were added and not finished yet.
         std::size_t pending() const noexcept
         {
             return static_cast<std::size_t>(
@@ -216,6 +223,9 @@ namespace hpx::parcelset::policies::mailbox {
         // destination stays reserved, as a page to it may still be in flight,
         // and as it may have received a part of the message only: nothing may
         // follow that. What is added for it later fails with the next call.
+        // The destination is told so by the background work, otherwise it
+        // would wait for the rest of the message (do_stop() waits until it was
+        // told).
         //
         // A connection that another thread is working on isn't seen here, it
         // is back in the queue once that thread is done with it.
@@ -236,6 +246,12 @@ namespace hpx::parcelset::policies::mailbox {
             // the handlers may send more, or suspend
             for (connection_ptr const& connection : connections)
             {
+                if (connection->partly_sent())
+                {
+                    std::unique_lock l(connections_mtx_);
+                    closing_.push_back({connection->destination(), false});
+                    num_closing_.fetch_add(1, std::memory_order_acq_rel);
+                }
                 connection->fail(ec);
                 connection->finish();
                 pending_.fetch_sub(1, std::memory_order_acq_rel);
@@ -312,6 +328,33 @@ namespace hpx::parcelset::policies::mailbox {
             }
         }
 
+        // Tell the destinations that have got only a part of a message that
+        // nothing follows (see abort). They are still reserved, so nobody else
+        // sends to them. Never blocks.
+        void close_aborted() noexcept
+        {
+            std::unique_lock l(connections_mtx_);
+            auto const removed = std::erase_if(closing_, [&](auto& c) {
+                auto const& there = c.there.template get<locality_type>();
+                std::size_t const dst = static_cast<std::size_t>(there.rank());
+
+                // what was sent last has to arrive first
+                if (!mailboxes_->send_ready(dst))
+                {
+                    return false;
+                }
+                if (c.told || !reaches_run(mailboxes_->get_membership(), there))
+                {
+                    return true;
+                }
+                mailboxes_->close(dst);
+                c.told = true;
+                return mailboxes_->send_ready(dst);
+            });
+            num_closing_.fetch_sub(
+                static_cast<int>(removed), std::memory_order_acq_rel);
+        }
+
         void check_destination(int const dest) const
         {
             if (dest < 0 ||
@@ -341,6 +384,16 @@ namespace hpx::parcelset::policies::mailbox {
         // connections_mtx_.
         std::map<int, connection_list> waiting_;
         std::atomic<int> pending_{0};
+
+        // Destinations that have got only a part of a message that was given
+        // up, and whether they were told. Guarded by connections_mtx_.
+        struct closing_destination
+        {
+            parcelset::locality there;
+            bool told;
+        };
+        std::vector<closing_destination> closing_;
+        std::atomic<int> num_closing_{0};
     };
 }    // namespace hpx::parcelset::policies::mailbox
 

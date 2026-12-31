@@ -138,6 +138,13 @@ namespace hpx::parcelset::policies::mailbox {
         // mailboxes.
         void finish() noexcept;
 
+        // Whether the destination has got a part of the message, and waits for
+        // the rest.
+        constexpr bool partly_sent() const noexcept
+        {
+            return chunk_idx_ != 0 && chunk_idx_ < num_chunks_;
+        }
+
         // The rest of the message isn't sent: finish() hands ec to the
         // handlers.
         void fail(error_code const& ec)

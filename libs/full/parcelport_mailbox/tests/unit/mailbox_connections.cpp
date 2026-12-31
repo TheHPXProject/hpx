@@ -981,8 +981,15 @@ void test_abort(std::size_t slots, int delay)
         hpx::error::network_error, hpx::throwmode::lightweight);
     f.sender.abort(reason);
     HPX_TEST_EQ(f.sender.pending(), std::size_t(0));
-    HPX_TEST(!f.sender.has_pending());
     HPX_TEST_EQ(f.num_failed, static_cast<int>(num_messages));
+
+    // the destination is told, although its ring is full
+    HPX_TEST(f.sender.has_pending());
+    for (int i = 0; i != 100; ++i)
+    {
+        f.sender.background_work();
+    }
+    HPX_TEST(!f.sender.has_pending());
 
     // nothing may follow the part of the message that was sent
     auto const produced = f.net.produced(0, 1);
@@ -992,6 +999,39 @@ void test_abort(std::size_t slots, int delay)
     f.sender.abort(reason);
     HPX_TEST_EQ(f.num_failed, static_cast<int>(num_messages + 1));
     HPX_TEST_EQ(f.num_sent, 0);
+
+    // the receiver reads what has arrived, and doesn't wait for the rest
+    HPX_TEST(f.mailboxes1.page_ready(0));
+    HPX_TEST(!f.receive());
+    HPX_TEST(!f.mailboxes1.page_ready(0));
+    HPX_TEST_EQ(f.mailboxes1.try_detect_pe_notification(), -1);
+}
+
+// The messages before the one that was given up arrive, whether the receiver
+// reads them before or after it was told.
+template <typename Policy>
+void test_abort_second(std::size_t slots, int delay)
+{
+    fixture<Policy> f(slots, mtu, delay);
+
+    f.send(make_message(payload));
+    f.send(make_message((slots + 2) * payload));
+    HPX_TEST(f.receive());
+    for (int i = 0; i != 100; ++i)
+    {
+        f.sender.background_work();
+    }
+    HPX_TEST_EQ(f.num_sent, 1);
+
+    f.sender.abort(hpx::error_code(
+        hpx::error::network_error, hpx::throwmode::lightweight));
+    HPX_TEST(!f.receive());
+    for (int i = 0; i != 100; ++i)
+    {
+        f.sender.background_work();
+    }
+    HPX_TEST(!f.sender.has_pending());
+    HPX_TEST(!f.mailboxes1.page_ready(0));
 }
 
 // A message that is given up after its archive was sent, but not all of its
@@ -1749,6 +1789,7 @@ void test_all()
                 test_send_now<Policy>(slots, delay);
                 test_handler_without_reservation<Policy>(slots, delay);
                 test_abort<Policy>(slots, delay);
+                test_abort_second<Policy>(slots, delay);
                 test_abort_credits<Policy>(slots, delay);
                 test_queues<Policy>(slots, delay, false);
                 test_queues<Policy>(slots, delay, true);
