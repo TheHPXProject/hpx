@@ -126,14 +126,17 @@ void test_value(std::string const& parameter)
     // have counted is certain, whatever the machine is doing.
     clock::time_point const before = clock::now();
     pc::performance_counter const c = counter(parameter);
+    clock::time_point const created = clock::now();
 
     std::int64_t last = 0;
     for (int i = 0; i != 5; ++i)
     {
         hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::int64_t const at_least = microseconds_since(created);
         pc::counter_value const value = query(c);
         HPX_TEST(pc::status_is_valid(value.status_));
         HPX_TEST_LT(last, value.value_);
+        HPX_TEST_LT(at_least / 2, value.value_);    // the clock may be coarse
         HPX_TEST_LTE(value.value_, microseconds_since(before) + 1000);
         last = value.value_;
     }
