@@ -53,7 +53,8 @@ set(threading_base_headers
     hpx/threading_base/threading_base_fwd.hpp
     hpx/threading_base/tracing_sample_rate.hpp
     hpx/threading_base/tuners/adaptive_spin_tuner.hpp
-    hpx/threading_base/tuners/recording_tuner.hpp
+    hpx/threading_base/tuners/polling_rule_tuner.hpp
+    hpx/threading_base/tuners/record_tuner.hpp
     hpx/threading_base/unlock_guard.hpp
     hpx/threading_base/with_annotations.hpp
 )
@@ -118,7 +119,8 @@ set(threading_base_sources
     thread_num_tss.cpp
     thread_pool_base.cpp
     tuners/adaptive_spin_tuner.cpp
-    tuners/recording_tuner.cpp
+    tuners/polling_rule_tuner.cpp
+    tuners/record_tuner.cpp
 )
 
 if(HPX_WITH_THREAD_BACKTRACE_ON_SUSPENSION)

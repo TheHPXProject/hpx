@@ -188,6 +188,8 @@ The |hpx| configuration section
    scheduler = local-priority-fifo
    numa_sensitive = 1
    max_background_threads = ${HPX_MAX_BACKGROUND_THREADS:$[hpx.os_threads]}
+   polling_workers = ${HPX_POLLING_WORKERS:all}
+   polling_refused_rounds = ${HPX_POLLING_REFUSED_ROUNDS:4}
    max_idle_loop_count = ${HPX_MAX_IDLE_LOOP_COUNT:<hpx_idle_loop_count_max>}
    max_busy_loop_count = ${HPX_MAX_BUSY_LOOP_COUNT:<hpx_busy_loop_count_max>}
    fast_idle_cap_time = ${HPX_FAST_IDLE_CAP_TIME:0}
@@ -314,7 +316,41 @@ The |hpx| configuration section
        are used to execute background work (the worker threads with the
        smallest indices in each thread pool), see
        :ref:`thread_scheduler_background_work`. By default this is the number
-       of worker threads (``hpx.os_threads``).
+       of worker threads (``hpx.os_threads``); ``0`` means all of them as
+       well.
+   * * ``hpx.polling_workers``
+     * This setting chooses which worker threads may poll the network in
+       their background work, for the parcelports that ask the scheduler:
+       ``all`` (the default) lets every worker thread that does background
+       work poll; a number ``N`` lets the first ``N`` worker threads of each
+       thread pool poll; ``load`` lets one idle worker thread poll, which
+       keeps that role when it finds work, until its next busy step of
+       background work (after ``hpx.max_busy_loop_count`` tasks) or until it
+       goes to sleep, and then hands it to the next idle worker thread, while
+       busy worker threads poll in their background work only as long as no
+       idle worker thread holds the role; ``load=k`` (``k`` greater than
+       zero) lets up to ``k`` idle worker threads hold the role at once, and
+       busy worker threads poll while fewer than ``k`` hold it. The scheduler
+       ``local-priority-tuned-fifo`` makes this a tunable setting of the same
+       name: ``0`` for ``all`` and
+       ``k`` for ``load=k`` (a tuner that changes it replaces a number ``N``
+       of worker threads chosen here); its tuner part ``polling-rule``
+       decides ``k`` while the scheduler runs (see
+       :ref:`ini_hpx_scheduler_tuner`). A parcelport that lets only some
+       worker threads progress it ignores the choice: the MPI parcelport
+       with ``hpx.parcel.mpi.background_threads`` set or without
+       multi-threaded MPI, the mailbox parcelports with
+       ``worker_progress`` greater than one, and the LCI and LCW
+       parcelports with more than one device (``ndevices``, two by
+       default), where each worker thread drains its own device.
+   * * ``hpx.polling_refused_rounds``
+     * With ``hpx.polling_workers`` set to ``load`` or ``load=k``, an idle
+       worker thread that asks for the polling role and is refused spins this
+       many short rounds of pause instructions (16 each) before it goes on
+       looking for work. A refused idle worker thread would otherwise go
+       through its idle rounds faster than one that polls, and steal tasks
+       that much more often, which moves them away from the caches they
+       have warmed. ``0`` turns this off. By default this is ``4``.
    * * ``hpx.max_idle_loop_count``
      * This setting defines the number of consecutive scheduling loop
        iterations without work after which a worker thread goes to sleep (idle
@@ -399,7 +435,7 @@ The |hpx| configuration section
        ``hpx.fast_idle_cap_time``), so that it keeps looking for work for
        some milliseconds before it sleeps, depending on the machine and the
        size of the pool; a scale makes it sleep sooner. Values are limited
-       to ``0`` to ``8``. With ``hpx.scheduler_tuner.tune_rounds_scale=1``
+       to ``0`` to ``8``. With ``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale=1``
        the ``adaptive-spin`` tuner starts at ``1`` where the value is ``0``
        and chooses among ``0.125`` to ``8`` for each worker thread; without
        it the tuner leaves the value as configured (its performance counter,
@@ -409,18 +445,22 @@ The |hpx| configuration section
        ``HPX_WITH_THREAD_MANAGER_IDLE_BACKOFF`` is set during configuration in
        |cmake|_. The default is ``1``.
    * * ``hpx.scheduler_tuner``
-     * This setting selects by name the tuner of the ``local-priority-tuned-fifo``
-       scheduler, which decides the values of the settings in
-       :ref:`ini_hpx_scheduler_policy` while the scheduler runs. The default,
-       ``static``, keeps the configured values; ``recording`` keeps them as
-       well and writes what the scheduler counted to a file; ``null``
-       keeps them too and runs an update every
+     * This setting selects the parts of the tuner of the
+       ``local-priority-tuned-fifo`` scheduler, which decides the values of
+       the settings in :ref:`ini_hpx_scheduler_policy` while the scheduler
+       runs: a comma separated list of part names, in any order, each at most
+       once; two parts can't decide the same setting. The default,
+       ``static`` (no part), keeps the configured values; ``record`` keeps
+       them as well and writes what the scheduler counted, and the settings,
+       to a file; ``null`` runs an update every
        ``hpx.scheduler_tuner.period`` milliseconds that does nothing, which
        shows what the updates alone cost; ``adaptive-spin`` sets the idle
        spin time of each worker thread (``hpx.min_idle_backoff_time``) from
-       how long its idle periods were, see :ref:`ini_hpx_scheduler_tuner`.
-       Other tuners can be registered with
-       ``hpx::threads::policies::register_scheduler_tuner``.
+       how long its idle periods were; ``polling-rule`` sets how many worker
+       threads may hold the polling role at once (``hpx.polling_workers``)
+       from how often the holders are pulled away, see
+       :ref:`ini_hpx_scheduler_tuner`. Other parts can be registered with
+       ``hpx::threads::policies::register_scheduler_tuner_part``.
    * * ``hpx.default_scheduler_mode``
      * This setting defines the scheduler mode of the default thread pool as a
        number (the bitwise or of the values of
@@ -783,25 +823,37 @@ performance counters
 The ``hpx.scheduler_tuner`` configuration section
 .................................................
 
-These settings are read by the ``recording`` and ``adaptive-spin`` tuners of
-the ``local-priority-tuned-fifo`` scheduler (``hpx.scheduler_tuner=recording``
-or ``hpx.scheduler_tuner=adaptive-spin``) when the scheduler of a thread pool
-is created. A tuner registered by an
-application reads its own entries from this section as well; as they have no
-defaults here, they are set with a ``!`` after the key, for instance
-``--hpx:ini=hpx.scheduler_tuner.my_setting!=1``.
+These settings are read by the ``record``, ``adaptive-spin`` and
+``polling-rule`` tuner parts of the ``local-priority-tuned-fifo`` scheduler
+(for instance ``hpx.scheduler_tuner=adaptive-spin,polling-rule``) when the scheduler of a thread
+pool is created. A part with entries of its own reads them from a section
+named after it (``hpx.scheduler_tuner.adaptive-spin`` and
+``hpx.scheduler_tuner.polling-rule``, see below). A tuner
+part registered by an application does the same; as its entries have no
+defaults, they are set with a ``!`` after the key, for instance
+``--hpx:ini=hpx.scheduler_tuner.my-part.my_setting!=1``.
 
 .. code-block:: ini
 
    [hpx.scheduler_tuner]
    period = ${HPX_SCHEDULER_TUNER_PERIOD:100}
-   file = ${HPX_SCHEDULER_TUNER_FILE}
    columns = ${HPX_SCHEDULER_TUNER_COLUMNS:deltas}
    record = ${HPX_SCHEDULER_TUNER_RECORD}
-   wake_cost = ${HPX_SCHEDULER_TUNER_WAKE_COST}
-   spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:0.25}
-   max_age = ${HPX_SCHEDULER_TUNER_MAX_AGE:0}
-   tune_rounds_scale = ${HPX_SCHEDULER_TUNER_TUNE_ROUNDS_SCALE:0}
+
+   [hpx.scheduler_tuner.adaptive-spin]
+   wake_cost = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_WAKE_COST}
+   spin_weight = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_SPIN_WEIGHT:0.25}
+   max_age = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_MAX_AGE:0}
+   tune_rounds_scale = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_TUNE_ROUNDS_SCALE:0}
+
+   [hpx.scheduler_tuner.polling-rule]
+   period = ${HPX_SCHEDULER_TUNER_POLLING_RULE_PERIOD:10}
+   window = ${HPX_SCHEDULER_TUNER_POLLING_RULE_WINDOW:4}
+   busy = ${HPX_SCHEDULER_TUNER_POLLING_RULE_BUSY:0.75}
+   free = ${HPX_SCHEDULER_TUNER_POLLING_RULE_FREE:0.9}
+   target = ${HPX_SCHEDULER_TUNER_POLLING_RULE_TARGET:2}
+   max = ${HPX_SCHEDULER_TUNER_POLLING_RULE_MAX:0}
+   lower_after = ${HPX_SCHEDULER_TUNER_POLLING_RULE_LOWER_AFTER:4}
 
 .. _ini_hpx_scheduler_tuner:
 
@@ -810,32 +862,31 @@ defaults here, they are set with a ``!`` after the key, for instance
    * * Property
      * Description
    * * ``hpx.scheduler_tuner.period``
-     * The time between two rows of the file (``recording``), or between two
-       updates of the spin times (``adaptive-spin``), in milliseconds (greater
-       than ``0``). The default is ``100``.
-   * * ``hpx.scheduler_tuner.file``
-     * The CSV file the tuner writes, created anew when the scheduler is
-       created. If empty (the default), ``scheduler-tuning-<pool>.csv`` in the
-       current directory, named after the thread pool.
+     * The time between two updates of the spin times (``adaptive-spin``),
+       or between two rows of the file (``record``, if no other part updates
+       more often), in milliseconds (greater than ``0``). The default is
+       ``100``.
    * * ``hpx.scheduler_tuner.columns``
      * ``deltas`` (the default) writes the counts since the previous row,
        ``totals`` the counts since the start.
    * * ``hpx.scheduler_tuner.record``
-     * If set, the rows the ``recording`` tuner writes are written for the
-       tuner selected with ``hpx.scheduler_tuner`` to ``<record>-<pool>.csv``:
-       after each of its updates (every ``hpx.scheduler_tuner.period``
-       milliseconds for a tuner without an update period), with the values
-       of the settings as the tuner decided them. Every tuner of |hpx|
-       supports it; a tuner registered by an application does if its factory
-       creates it with ``hpx::threads::policies::make_scheduler_tuner``,
-       otherwise creating it fails. Empty by default.
-   * * ``hpx.scheduler_tuner.wake_cost``
+     * The prefix of the CSV file the ``record`` part writes,
+       ``<record>-<pool>.csv`` in the current directory, named after the
+       thread pool, created anew when the scheduler is created. If set, the
+       ``record`` part is added to the tuner selected with
+       ``hpx.scheduler_tuner``: it writes its rows after each update of the
+       tuner (every ``hpx.scheduler_tuner.period`` milliseconds for a tuner
+       without other parts with a period), with the values of the settings as
+       the other parts decided them. If empty (the default), the ``record``
+       part writes ``scheduler-tuning-<pool>.csv`` when it is selected with
+       ``hpx.scheduler_tuner``.
+   * * ``hpx.scheduler_tuner.adaptive-spin.wake_cost``
      * ``adaptive-spin``: what it costs to wake up a sleeping worker thread,
        in microseconds (at least ``0``). If empty (the default) or ``0``, the
        spin time each worker thread was configured with
        (``hpx.min_idle_backoff_time``), which is meant to be about as long as
        a sleep lasts at least.
-   * * ``hpx.scheduler_tuner.spin_weight``
+   * * ``hpx.scheduler_tuner.adaptive-spin.spin_weight``
      * ``adaptive-spin``: what a microsecond of spinning costs against one of
        waking up (at least ``0``). The default is ``0.25``: a busy core loses
        little to its neighbours spinning, so a microsecond spun costs less
@@ -843,7 +894,7 @@ defaults here, they are set with a ``!`` after the key, for instance
        smaller ones more; at ``1`` a spin longer than the wake cost never
        pays, which can leave worker threads sleeping at once where each idle
        period is on the path of the program.
-   * * ``hpx.scheduler_tuner.max_age``
+   * * ``hpx.scheduler_tuner.adaptive-spin.max_age``
      * ``adaptive-spin``: if greater than ``0``, the tuner halves the counts
        of a worker thread only when it has seen 16 new idle periods of it,
        and decides its spin time then, instead of at every update; the
@@ -854,7 +905,7 @@ defaults here, they are set with a ``!`` after the key, for instance
        later, for a worker thread that has 16 new idle periods within that
        time; a longer time lets more worker threads get there, but doesn't
        guarantee it. The default is ``0``: halved at every update.
-   * * ``hpx.scheduler_tuner.tune_rounds_scale``
+   * * ``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale``
      * ``adaptive-spin``: if ``1``, the tuner also chooses
        ``hpx.idle_backoff_rounds_scale`` for each worker thread in fast idle
        mode, starting at ``1`` where it is ``0``. On a mostly idle pool that
@@ -865,10 +916,69 @@ defaults here, they are set with a ``!`` after the key, for instance
        11% slower at 64 worker threads per locality. The default is ``0``:
        the tuner leaves the scale as configured and chooses the spin time
        only.
+   * * ``hpx.scheduler_tuner.polling-rule.period``
+     * ``polling-rule``: the time between two of its updates, in
+       milliseconds (greater than ``0``). The default is ``10``; the margins
+       below are counts per update, so they go with this period.
+   * * ``hpx.scheduler_tuner.polling-rule.window``
+     * ``polling-rule``: the number of updates it sums up before it decides
+       (at least ``1``). The default is ``4``.
+   * * ``hpx.scheduler_tuner.polling-rule.busy``
+     * ``polling-rule``: the polls of the network per holder and update, in
+       the polls of a free holder, below which the holders' tasks keep them
+       from polling (at least ``0``). The default is ``0.75``.
+   * * ``hpx.scheduler_tuner.polling-rule.free``
+     * ``polling-rule``: the polls per holder and update, in the polls of a
+       free holder, from which the holders wait for the network, so that
+       fewer of them suffice (more than
+       ``hpx.scheduler_tuner.polling-rule.busy``). The default is ``0.9``.
+   * * ``hpx.scheduler_tuner.polling-rule.target``
+     * ``polling-rule``: how often the holders together poll at least per
+       update, in the polls of a free holder (at least ``0``). The default
+       is ``2``.
+   * * ``hpx.scheduler_tuner.polling-rule.max``
+     * ``polling-rule``: the most worker threads it lets hold the role at
+       once. If ``0`` (the default), the number of worker threads of the
+       pool that do background work (see ``hpx.max_background_threads``).
+   * * ``hpx.scheduler_tuner.polling-rule.lower_after``
+     * ``polling-rule``: the windows in a row that have to ask for fewer
+       holders of the polling role before it lowers their number (at least
+       ``1``). The default is ``4``.
+
+The ``polling-rule`` part decides ``k`` of ``load=k`` (``hpx.polling_workers``)
+for the ``local-priority-tuned-fifo`` scheduler. It starts at ``k`` of a
+``load=k`` configuration, otherwise at ``1``, and raises ``k`` up to its
+largest ``k`` (the worker threads that do background work, or
+``polling-rule.max``); with the part, the rule
+decides ``k`` whatever ``hpx.polling_workers`` chose. Every update it reads
+how often the holders polled the network since the last one (a holder keeps
+the role while it runs tasks and polls between them, and hands it on at its
+next busy step or before it sleeps) and how many workers hold the role;
+nothing on the paths where the scheduler decides, and no clock. The polls per
+update of a free holder, one that runs no tasks, are the most polls per
+holder and update it has seen in a window in which a worker held the role at
+every update. Once per window, if at least
+``k`` workers held the role in three quarters of the updates, and each holder polled less than
+``polling-rule.busy`` times as often as a free holder and all of them together
+less than ``polling-rule.target`` times as often (their tasks keep them from
+polling), it raises ``k`` in one step to the holders that poll
+``polling-rule.target`` times as often as a free holder at the polls of each
+now. It lowers ``k`` by one if each holder polled at least
+``polling-rule.free`` times as often as a free holder (they wait for the
+network), or if one holder fewer would still poll ``polling-rule.target``
+times as often: fewer pollers cost less contention in the parcelports. It
+lowers only after ``polling-rule.lower_after`` windows in a row asked for it,
+so that short phases with free holders, as between the steps of a program,
+keep the holders. Otherwise ``k`` stays; with fewer idle workers than ``k``,
+``k`` limits nothing. The margins come from counts of communication-bound and
+latency-bound programs on 16 worker threads per locality: where one holder is
+best it polled about 9,000 times per 10 ms update; where four holders were
+best (a latency-bound stencil) one holder polled 3,500 to 4,100 times and
+four 18,000 to 20,000 times together.
 
 The ``adaptive-spin`` tuner chooses, for each worker thread, how many of its
 backoff steps (of 1, 2, 4, ... microseconds) it spins through before it
-sleeps and, in fast idle mode with ``hpx.scheduler_tuner.tune_rounds_scale``,
+sleeps and, in fast idle mode with ``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale``,
 how many empty scheduling loop iterations it runs before each step
 (``hpx.idle_backoff_rounds_scale``). Every period it adds
 the new counts of ``spin_found_work_<step>``, ``woken_up_<step>``,
@@ -880,7 +990,7 @@ the time it is awake in the steps it spins through costs ``spin_weight`` per
 microsecond, and every step it sleeps in costs ``wake_cost``, whether a
 notification or the end of the step ends the sleep. The iterations before a
 step are part of that time only with
-``hpx.scheduler_tuner.tune_rounds_scale=1`` in fast idle mode; then, of
+``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale=1`` in fast idle mode; then, of
 settings that cost the same, it picks the one with the fewest iterations, as
 these read the queues of every other worker thread. Otherwise they are left
 out, as in normal mode. It changes
@@ -989,8 +1099,10 @@ A pool takes the entries of
 setting; for the ``local-priority-tuned-fifo`` scheduler also its starting
 ``hpx.idle_backoff_rounds_scale`` and its tuner's entries
 (``hpx.scheduler_tuner.<key>``). The scheduler is named as
-:option:`--hpx:queuing` names it; the tuner is ``hpx.scheduler_tuner`` for the
-``local-priority-tuned-fifo`` scheduler and ``none`` for all others. The
+:option:`--hpx:queuing` names it; the tuner is ``adaptive-spin`` for the
+``local-priority-tuned-fifo`` scheduler if that is one of the parts of
+``hpx.scheduler_tuner``, whatever the others, ``static`` otherwise, and
+``none`` for all other schedulers. The
 section is empty by default, so that every pool uses the plain settings. Values
 that are not a number or are negative are ignored. The entries are usually
 given in a configuration file (:option:`--hpx:config`); on the command line
@@ -1027,8 +1139,9 @@ they are new entries and need the ``!`` that forces one, for instance
        that isn't a number is an error.
    * * ``hpx.idle_tuning.local-priority-tuned-fifo.<tuner>[.<number of workers>].<key>``
      * The value of this property replaces ``hpx.scheduler_tuner.<key>`` for
-       the tuner of the pools it applies to, for instance ``wake_cost`` and
-       ``spin_weight`` of the ``adaptive-spin`` tuner (see
+       the tuner of the pools it applies to, for instance
+       ``adaptive-spin.wake_cost`` and ``adaptive-spin.spin_weight`` of the
+       ``adaptive-spin`` tuner (see
        :ref:`ini_hpx_scheduler_tuner`). Unlike the other entries it is taken
        as it is written, so a value the tuner can't read is an error.
 
@@ -1068,7 +1181,8 @@ of its format in ``hpx.tuning.file_version``.
      * The version of the format of a file of tuned settings, written by
        ``hpx_tune``. If it is newer than this version of |hpx| knows, the
        runtime prints a warning at startup (on locality 0) and ignores what it
-       doesn't know of the file. A file of tuned settings sets it; it has no
+       doesn't know of the file; if it is older, it prints a warning that
+       settings that moved since aren't read. A file of tuned settings sets it; it has no
        default.
    * * ``hpx.tuning.fingerprint.<entry>``
      * What the tuned settings were measured on, written by ``hpx_tune``, one

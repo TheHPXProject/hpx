@@ -32,10 +32,8 @@ namespace hpx::parallel::detail {
 
     // The sequential dispatch points of replace, replace_if, replace_copy and
     // replace_copy_if are templates on the kind of the policy only (see
-    // policy_kind_t): the datapar overloads (see datapar/replace.hpp) ask it
-    // whether it is a vectorpack policy and for its lane count. The parallel
-    // algorithms call them for each part of the range (see the iterations
-    // below).
+    // policy_kind_t), which their overloads ask. The parallel algorithms call
+    // them for each part of the range (see the iterations below).
 
     // The loop of replace and replace_if: the unsequenced one for the kinds
     // of the unsequenced policies.
@@ -332,10 +330,9 @@ namespace hpx::parallel::detail {
 
     // The loop bodies of the parallel replace, replace_if, replace_copy and
     // replace_copy_if: they process a part as the sequential algorithm does
-    // for the policy (a datapar kernel or the element-wise loop). Types of
-    // their own, so that the size of an element and the number of elements a
-    // call handles can be given for the datapar kernels (see
-    // datapar/replace.hpp).
+    // for the policy (the loops above or an overload). Types of their own, so
+    // that the size of an element and the number of elements a call handles can
+    // be given for the overloads.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename T1, typename T2,
         typename Proj>
     struct replace_iteration
@@ -457,7 +454,7 @@ namespace hpx::parallel::detail {
     // of the input and the output iterator), Iteration their loop body: that of
     // the predicate called with it; a builtin comparison (for instance bound
     // to a value) costs as much as the comparison of replace with the old
-    // value. The datapar kernels specialize this (see datapar/replace.hpp).
+    // value. Overloads of the dispatch points specialize this.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Iteration, typename Enable = void>
     struct replace_if_task_size

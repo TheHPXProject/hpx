@@ -134,6 +134,41 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// The timeline of a device in the recording, for work that a program only
+    /// learns about afterwards, such as programs on the cores of an
+    /// accelerator.
+    /// Not for more than one thread at a time. A recording has room for 256 of
+    /// them, also counting those that don't exist any more.
+    HPX_CXX_CORE_EXPORT struct device_timeline
+    {
+        /// name is copied
+        explicit device_timeline(char const* name) noexcept
+          : impl(name)
+        {
+        }
+
+        /// Whether zones are recorded now. If not, there is no need to collect
+        /// their times.
+        [[nodiscard]] static bool is_recording() noexcept
+        {
+            return detail::is_profiler_connected();
+        }
+
+        /// Something ran on the device from begin to end, in nanoseconds of
+        /// std::chrono::steady_clock. The zones of a timeline must not overlap
+        /// and come in the order of their times. name is copied.
+        void zone(char const* name, std::uint64_t const begin,
+            std::uint64_t const end) noexcept
+        {
+            if (is_recording())
+                impl.zone(name, begin, end);
+        }
+
+    private:
+        hpx::tracy::device_timeline impl;
+    };
+
+    ////////////////////////////////////////////////////////////////////////////
     /// Initialization data for a fiber tracing region.
     HPX_CXX_CORE_EXPORT struct fiber_region_init_data
     {

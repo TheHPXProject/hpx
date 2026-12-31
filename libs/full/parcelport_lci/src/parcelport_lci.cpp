@@ -244,8 +244,17 @@ namespace hpx::parcelset::policies::lci {
     bool parcelport::background_work(
         std::size_t num_thread, parcelport_background_mode mode)
     {
-        if (stopped_)
+        // nothing when the worker may not poll the network now (no_poll: the
+        // progress of the sender and receiver is the polling), if there is
+        // one device: with more, each worker drains the completion queues of
+        // its own device, which nobody else would then; the threads of the
+        // progress pool don't come here
+        if (stopped_ ||
+            ((mode & parcelport_background_mode::no_poll) &&
+                config_t::ndevices == 1))
+        {
             return false;
+        }
 
         bool has_work = false;
         if (config_t::progress_type == config_t::progress_type_t::worker ||

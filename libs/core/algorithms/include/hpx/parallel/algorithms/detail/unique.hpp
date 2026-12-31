@@ -263,9 +263,9 @@ namespace hpx::parallel::detail {
         // which is the first element). The first form counts the elements
         // of the part that unique_copy copies, the second copies them to
         // dest. Both compare the elements with the last one they keep,
-        // starting with the element part_begin; as the vector kernels
-        // (datapar/unique.hpp) compare each element with the one before it
-        // instead, both forms always take the same path.
+        // starting with the element part_begin; as overloads may compare each
+        // element with the one before it instead, both forms always take the
+        // same path.
         template <typename FwdIter, typename Pred, typename Proj>
         static constexpr std::size_t invoke_default(
             FwdIter part_begin, std::size_t part_size, Pred&& pred, Proj&& proj)

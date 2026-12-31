@@ -932,6 +932,16 @@ thread.
    It is the caller's responsibility to ensure correctness, such as making sure that the
    invocation does not introduce data races or deadlocks.
 
+.. important::
+
+   Include ``hpx/algorithm.hpp`` (or ``hpx/numeric.hpp`` and ``hpx/memory.hpp``) to use the
+   algorithms. The headers of single algorithms, such as ``hpx/parallel/algorithms/find.hpp``, are
+   not part of the public API. They don't bring in all implementations |hpx| has for an algorithm: a
+   source file that includes only them may run a slower version, and mixing such files with others
+   in one program violates the one definition rule.
+   For segmented iterators, such as those of ``hpx::partitioned_vector``, always include
+   ``hpx/algorithm.hpp``: the other two headers don't bring in the segmented algorithms.
+
 The example below demonstrates how to perform a sequential and parallel :hpx:func:`hpx::for_each` \
 loop on a vector of integers.
 

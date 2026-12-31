@@ -44,6 +44,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -331,8 +332,17 @@ namespace hpx::parcelset {
             bool background_work(
                 std::size_t num_thread, parcelport_background_mode mode)
             {
+                // only the workers below background_threads_, and only when
+                // they may poll the network now (no_poll: the progress of the
+                // sender and receiver is the polling). With fewer workers
+                // allowed (background_threads_, MPI without multi-threading)
+                // the scheduler's choice of pollers is ignored: a worker it
+                // lets poll may be one MPI doesn't, and nobody would poll
                 if (stopped_.load(std::memory_order_acquire) ||
-                    num_thread >= background_threads_)
+                    num_thread >= background_threads_ ||
+                    ((mode & parcelport_background_mode::no_poll) &&
+                        background_threads_ ==
+                            (std::numeric_limits<std::size_t>::max)()))
                 {
                     return false;
                 }

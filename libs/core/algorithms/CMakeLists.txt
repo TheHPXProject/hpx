@@ -61,6 +61,7 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/search.hpp
     hpx/parallel/algorithms/detail/set_operation.hpp
     hpx/parallel/algorithms/detail/shared_elements.hpp
+    hpx/parallel/algorithms/detail/shift.hpp
     hpx/parallel/algorithms/detail/spin_sort.hpp
     hpx/parallel/algorithms/detail/swap_ranges.hpp
     hpx/parallel/algorithms/detail/tag_dispatch.hpp
@@ -233,6 +234,7 @@ set(algorithms_headers
     hpx/parallel/util/detail/handle_local_exceptions.hpp
     hpx/parallel/util/detail/handle_remote_exceptions.hpp
     hpx/parallel/util/detail/partitioner_iteration.hpp
+    hpx/parallel/util/detail/policy_specializations.hpp
     hpx/parallel/util/detail/scoped_executor_parameters.hpp
     hpx/parallel/util/detail/sender_util.hpp
     hpx/parallel/util/detail/select_partitioner.hpp
@@ -285,7 +287,9 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/minmax.hpp
       hpx/parallel/datapar/mismatch.hpp
       hpx/parallel/datapar/partition_copy.hpp
+      hpx/parallel/datapar/policy_kind.hpp
       hpx/parallel/datapar/predicates.hpp
+      hpx/parallel/datapar/projected.hpp
       hpx/parallel/datapar/reduce.hpp
       hpx/parallel/datapar/reduce_deterministic.hpp
       hpx/parallel/datapar/remove.hpp

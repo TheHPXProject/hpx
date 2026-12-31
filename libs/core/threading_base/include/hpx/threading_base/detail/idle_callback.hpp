@@ -293,6 +293,10 @@ namespace hpx::threads::policies {
                     rules.on_going_to_sleep(num_thread, count);
                 }
 
+                // a sleeping worker doesn't poll: another idle worker takes
+                // the polling role
+                release_polling_role(num_thread);
+
                 // without a spin the period is the longest one, and a tuner
                 // counts it by how long the worker slept
                 [[maybe_unused]] bool timed = false;

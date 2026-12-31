@@ -12,7 +12,9 @@
 // missing. The runtime starts twice with the same table, its default pool (of
 // the tuned scheduler, whose settings can be read back) once of two workers
 // and once of one; the other worker threads, if there are more, go to a
-// second pool. It needs two worker threads.
+// second pool. It needs two worker threads. For the tuned scheduler the
+// <tuner> of the table is adaptive-spin if hpx.scheduler_tuner lists that
+// part, static otherwise.
 
 #include <hpx/config.hpp>
 #include <hpx/init.hpp>
@@ -79,16 +81,25 @@ namespace {
         return hpx::local::finalize();
     }
 
-    // the table, and a default pool of the given size; the other worker
-    // threads go to a pool of their own
-    hpx::local::init_params configuration(std::size_t const pool_size)
+    // with adaptive-spin among the parts, the row of adaptive-spin
+    int test_adaptive_spin_listed()
+    {
+        HPX_TEST_EQ(hpx::resource::get_num_threads("default"), std::size_t(2));
+        HPX_TEST_EQ(pool_setting("hpx.min_idle_backoff_time"), 30.0f);
+        return hpx::local::finalize();
+    }
+
+    // the table, and a default pool of the given size with the given tuner;
+    // the other worker threads go to a pool of their own
+    hpx::local::init_params configuration(
+        std::size_t const pool_size, std::string const& tuner = "static")
     {
         std::string const table = "hpx.idle_tuning.";
         std::string const row = table + "local-priority-tuned-fifo.static";
 
         hpx::local::init_params init_args;
         init_args.cfg = {
-            "hpx.scheduler_tuner=static",
+            "hpx.scheduler_tuner=" + tuner,
             "hpx.min_idle_backoff_time=50",
             "hpx.max_idle_backoff_time=900",
             "hpx.fast_idle_cap_time=1500",
@@ -101,6 +112,10 @@ namespace {
             // another scheduler's and another tuner's rows don't apply
             table + "local-priority-fifo.none.min_idle_backoff_time!=7",
             table + "local-priority-tuned-fifo.none.min_idle_backoff_time!=8",
+            // the row of adaptive-spin, for pools of any size
+            table +
+                "local-priority-tuned-fifo.adaptive-spin.min_idle_backoff_"
+                "time!=30",
         };
         init_args
             .rp_callback = [pool_size](hpx::resource::partitioner& rp,
@@ -144,6 +159,14 @@ int main(int argc, char* argv[])
         hpx::local::init(test_two_workers, argc, argv, configuration(2)), 0);
     HPX_TEST_EQ(
         hpx::local::init(test_one_worker, argc, argv, configuration(1)), 0);
+
+    // the parts other than adaptive-spin don't change the row
+    HPX_TEST_EQ(hpx::local::init(test_two_workers, argc, argv,
+                    configuration(2, "polling-rule")),
+        0);
+    HPX_TEST_EQ(hpx::local::init(test_adaptive_spin_listed, argc, argv,
+                    configuration(2, " polling-rule , adaptive-spin")),
+        0);
     return hpx::util::report_errors();
 }
 #else

@@ -760,9 +760,8 @@ namespace hpx::parallel {
         }
 
         // The sequential merge of one range (all of it, or one chunk of the
-        // parallel merge) under the given execution policy. The vector kernel
-        // customizes it (hpx_invoke, datapar/merge.hpp) for the vectorpack
-        // policies and for all merges datapar_merge_applies accepts.
+        // parallel merge) under the given execution policy. Implementations for
+        // some of the policies and types customize it (hpx_invoke).
         HPX_CXX_CORE_EXPORT template <typename ExPolicy>
         struct sequential_merge_t final
           : hpx::detail::tag_dispatch<sequential_merge_t<ExPolicy>,
@@ -791,8 +790,8 @@ namespace hpx::parallel {
 
         // The number of output elements sequential_merge_t of the same
         // policy (kind) handles in one step of the size of a comparison:
-        // one, unless the vector kernel merges the ranges (hpx_invoke,
-        // datapar/merge.hpp), which handles a pack of them.
+        // one, unless an implementation that customizes sequential_merge_t
+        // merges the ranges and handles several of them (hpx_invoke).
         HPX_CXX_CORE_EXPORT template <typename ExPolicy>
         struct merge_elements_per_step_t final
           : hpx::detail::tag_dispatch<merge_elements_per_step_t<ExPolicy>,

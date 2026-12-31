@@ -15,6 +15,7 @@
 #include <numeric>
 #include <random>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "test_utils.hpp"
@@ -459,6 +460,77 @@ void make_heap_bad_alloc_test()
     test_make_heap_bad_alloc<std::random_access_iterator_tag>();
 }
 
+///////////////////////////////////////////////////////////////////////////
+// Compares elements by their rank. The comparison object owns the ranks, so it
+// can't be used anymore once it was moved from.
+struct compare_ranks
+{
+    std::vector<std::size_t> ranks;
+
+    bool operator()(std::size_t lhs, std::size_t rhs) const
+    {
+        return ranks.at(lhs) < ranks.at(rhs);
+    }
+};
+
+template <typename ExPolicy>
+void test_make_heap_stateful_comp(ExPolicy&& policy)
+{
+    // (a heap of two elements consists of its head and one more element)
+    std::size_t const sizes[] = {2, 15, 10007};
+    for (std::size_t const size : sizes)
+    {
+        std::vector<std::size_t> ranks(size);
+        std::iota(ranks.begin(), ranks.end(), std::size_t(0));
+        std::shuffle(ranks.begin(), ranks.end(), gen);
+
+        std::vector<std::size_t> values(size);
+        std::iota(values.begin(), values.end(), std::size_t(0));
+
+        compare_ranks const comp{ranks};
+
+        // the comparison object is a temporary
+        std::vector<std::size_t> c = values;
+        if constexpr (hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>)
+        {
+            hpx::make_heap(policy, c.begin(), c.end(), compare_ranks{ranks})
+                .get();
+        }
+        else
+        {
+            hpx::make_heap(policy, c.begin(), c.end(), compare_ranks{ranks});
+        }
+        HPX_TEST(std::is_heap(c.begin(), c.end(), comp));
+
+        // lambdas with captures can't be assigned
+        auto const lambda = [&ranks](std::size_t lhs, std::size_t rhs) {
+            return ranks[lhs] < ranks[rhs];
+        };
+        c = values;
+        if constexpr (hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>)
+        {
+            hpx::make_heap(policy, c.begin(), c.end(), lambda).get();
+        }
+        else
+        {
+            hpx::make_heap(policy, c.begin(), c.end(), lambda);
+        }
+        HPX_TEST(std::is_heap(c.begin(), c.end(), comp));
+    }
+}
+
+void make_heap_stateful_comp_test()
+{
+    using namespace hpx::execution;
+
+    test_make_heap_stateful_comp(seq);
+    test_make_heap_stateful_comp(par);
+    test_make_heap_stateful_comp(par_unseq);
+
+    test_make_heap_stateful_comp(seq(task));
+    test_make_heap_stateful_comp(par(task));
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.count("seed"))
@@ -469,6 +541,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     make_heap_test1();
     make_heap_test2();
+    make_heap_stateful_comp_test();
     make_heap_exception_test();
     make_heap_bad_alloc_test();
 
