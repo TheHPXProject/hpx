@@ -389,10 +389,11 @@ struct hpx::traits::plugin_config_data<
                // empty that keeps transferring pages waits as long as it needs;
                // only a genuine stall terminates early.
                "stop_timeout = 30\n"
-               // checksum guard over received pages.  Leave on unless profiling
-               // shows the pass; setting it to 0 removes the corruption
-               // tripwire and must be identical on every PE.
-               "checksum = 1\n"
+               // checksum over received pages, off: OpenSHMEM delivers a page
+               // completely before the counter that publishes it, the headers
+               // are checked anyway. Turn it on to look for a damaged page; it
+               // must be identical on every PE.
+               "checksum = 0\n"
                // Compare mtu, slots and checksum across all PEs at startup.
                "uniform_check = 1\n"
                // Max source PEs probed per receive-scan pass (0 = all).

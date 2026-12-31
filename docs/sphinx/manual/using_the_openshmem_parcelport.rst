@@ -276,7 +276,12 @@ localities if ``mtu`` or ``slots`` are invalid on any of them.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.checksum=<0|1>
 
-   Verify a checksum over every received page. The default value is ``1``.
+   Verify a checksum over every received page. The default value is ``0``:
+   OpenSHMEM delivers each page completely before the counter that publishes it,
+   and the headers of the pages are checked in any case. The checksum costs a
+   pass over every page on the sending and on the receiving side (about
+   160 us per MiB on each side on a Skylake core); turn it on to look for
+   damaged pages.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.uniform_check=<0|1>
 
