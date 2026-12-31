@@ -98,6 +98,30 @@ void test_merge_chunk_count()
     HPX_TEST_LT(long_persistent, short_persistent);
 }
 
+void test_estimate_exceeds_target()
+{
+    namespace exp = hpx::execution::experimental;
+
+    hpx::execution::parallel_executor exec;
+    auto const auto_params =
+        exp::auto_chunk_size(std::chrono::nanoseconds(500));
+    auto const persistent_params = exp::persistent_auto_chunk_size(
+        std::chrono::nanoseconds(0), std::chrono::nanoseconds(500));
+
+    HPX_TEST_EQ(auto_params.get_chunk_size(
+                    exec, std::chrono::nanoseconds(1000), 4, 100000),
+        std::size_t(1));
+    HPX_TEST_EQ(persistent_params.get_chunk_size(
+                    exec, std::chrono::nanoseconds(1000), 4, 100000),
+        std::size_t(1));
+    HPX_TEST_EQ(
+        auto_params.get_chunk_size(exec, hpx::chrono::null_duration, 4, 100000),
+        std::size_t(25000));
+    HPX_TEST_EQ(persistent_params.get_chunk_size(
+                    exec, hpx::chrono::null_duration, 4, 100000),
+        std::size_t(25000));
+}
+
 template <typename Parameters>
 void test_merge(Parameters const& params, vec const& a, vec const& b)
 {
@@ -134,6 +158,7 @@ int hpx_main()
     namespace exp = hpx::execution::experimental;
 
     test_merge_chunk_count();
+    test_estimate_exceeds_target();
 
     std::mt19937 gen(42);
     std::uniform_int_distribution<int> dist(0, 100);

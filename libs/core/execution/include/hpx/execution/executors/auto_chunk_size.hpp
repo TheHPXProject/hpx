@@ -123,8 +123,14 @@ namespace hpx::execution::experimental {
                 auto const ns =
                     std::chrono::duration_cast<std::chrono::nanoseconds>(
                         iteration_duration.value());
-                return (std::min) (count,
-                    (std::size_t) (min_time_.count() / ns.count()));
+                auto const duration =
+                    (std::max) (std::chrono::nanoseconds::rep(1), ns.count());
+                auto const chunk_size =
+                    (std::max) (std::chrono::nanoseconds::rep(1),
+                        min_time_.count() / duration);
+                return static_cast<std::size_t>(
+                    (std::min) (static_cast<std::uint64_t>(count),
+                        static_cast<std::uint64_t>(chunk_size)));
             }
             return (count + cores - 1) / cores;
         }
