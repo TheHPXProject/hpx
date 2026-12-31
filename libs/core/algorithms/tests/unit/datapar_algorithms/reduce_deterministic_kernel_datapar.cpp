@@ -101,7 +101,8 @@ enum class values
     all_exponents,    // of any magnitude
     zeros,
     denormal,
-    largest,    // large enough to be scaled
+    large,
+    largest,    // scaled, pairs of them add up to zero
     growing,    // the later ones need other parts
     integers,
     last
@@ -131,8 +132,10 @@ std::vector<T> make_values(std::size_t const count, values const kind)
             return std::ldexp(value(gen), exponent(min_exp, max_exp - 20));
         case values::denormal:
             return std::ldexp(value(gen), min_exp - 3);
-        case values::largest:
+        case values::large:
             return std::ldexp(value(gen), exponent(max_exp - 16, max_exp - 14));
+        case values::largest:
+            return std::ldexp(T(i % 2 == 0 ? -0.75 : 0.75), max_exp);
         case values::growing:
             return std::ldexp(
                 value(gen), static_cast<int>(80 * i / count) - 40);
@@ -169,6 +172,14 @@ void test_values()
             test_policies(first, size, T(-3.25));
             if (size == 0)
                 continue;
+
+            if (static_cast<values>(kind) == values::largest)
+            {
+                std::size_t count = size;
+                HPX_TEST(detail::deterministic_sum(
+                    first, [&](T const*) { return count-- == 0; }, T(0))
+                        .scales_elements());
+            }
 
             using limits = std::numeric_limits<T>;
             for (T const special : {limits::infinity(), limits::quiet_NaN()})
