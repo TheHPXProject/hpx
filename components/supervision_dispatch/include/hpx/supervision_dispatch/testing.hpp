@@ -16,6 +16,7 @@
 /// \page hpx::supervision::testing::set_evict_peer_hook_for_testing
 /// \page hpx::supervision::testing::set_lifecycle_observer_hook_for_testing
 /// \page hpx::supervision::testing::set_evict_peer_wait_hook_for_testing
+/// \page hpx::supervision::testing::set_join_hook_for_testing
 /// \page hpx::supervision::testing::evict_peers_waiting_for_mirrors_for_testing
 /// \page hpx::supervision::testing::announce_for_testing
 /// \page hpx::supervision::testing::set_finalize_hook_for_testing
@@ -163,6 +164,17 @@ namespace hpx::supervision::testing {
     ///
     /// \param hook  The function to call, with no lock held.
     HPX_SUPERVISION_DISPATCH_EXPORT void set_evict_peer_wait_hook_for_testing(
+        hpx::function<void()> hook);
+
+    /// Installs \p hook to be called by registry::join() on this locality after
+    /// it has reserved the peer's registry entry and read the state this
+    /// locality keeps for the peer, before it registers its observers with the
+    /// peer. An exception it throws makes the join fail. Pass an empty function
+    /// to remove the hook. Not part of the public dispatch API - exists only so
+    /// tests can make a join fail at that point deterministically.
+    ///
+    /// \param hook  The function to call, with no lock held.
+    HPX_SUPERVISION_DISPATCH_EXPORT void set_join_hook_for_testing(
         hpx::function<void()> hook);
 
     /// Returns the number of registry::evict_peer() calls on this locality

@@ -19,6 +19,7 @@ set(tests
     query_publish
     registry_evict_fenced
     registry_join
+    registry_leave_shared_peer
     registry_mirroring
     registry_snapshot
 )

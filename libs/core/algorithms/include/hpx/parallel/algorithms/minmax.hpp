@@ -444,45 +444,16 @@ namespace hpx::parallel {
 
                 auto smallest = *it;
 
-                using element_type = hpx::traits::proxy_value_t<
-                    std::decay_t<std::invoke_result_t<Proj,
-                        hpx::traits::iter_reference_t<Iter>>>>;
-
-                element_type value = HPX_INVOKE(proj, *smallest);
-                util::const_loop_n<hpx::execution::sequenced_policy>(
-                    ++it, count - 1, [&](FwdIter const& curr) -> void {
-                        if (element_type curr_value = HPX_INVOKE(proj, **curr);
-                            HPX_INVOKE(f, curr_value, value))
-                        {
-                            smallest = *curr;
-                            value = HPX_MOVE(curr_value);
-                        }
-                    });
-
-                return smallest;
-            }
-
-            template <typename ExPolicy, typename FwdIter, typename F>
-            static constexpr hpx::traits::proxy_value_t<
-                typename std::iterator_traits<FwdIter>::value_type>
-            sequential_minmax_element_ind(ExPolicy&&, FwdIter it,
-                std::size_t const count, F const& f, hpx::identity)
-            {
-                HPX_ASSERT(count != 0);
-
-                if (count == 1)
-                    return *it;
-
-                auto smallest = *it;
-
                 using element_type =
-                    hpx::traits::proxy_value_t<hpx::traits::iter_value_t<Iter>>;
+                    min_max_element_kept_t<decltype(smallest), Proj const>;
 
-                element_type value = *smallest;
+                element_type value = min_max_element_keep(smallest, proj);
                 util::const_loop_n<hpx::execution::sequenced_policy>(
                     ++it, count - 1, [&](FwdIter const& curr) -> void {
-                        if (element_type curr_value = **curr;
-                            HPX_INVOKE(f, curr_value, value))
+                        if (element_type curr_value =
+                                min_max_element_keep(*curr, proj);
+                            HPX_INVOKE(f, min_max_element_get(curr_value),
+                                min_max_element_get(value)))
                         {
                             smallest = *curr;
                             value = HPX_MOVE(curr_value);
@@ -610,45 +581,16 @@ namespace hpx::parallel {
 
                 auto largest = *it;
 
-                using element_type = hpx::traits::proxy_value_t<
-                    std::decay_t<std::invoke_result_t<Proj,
-                        hpx::traits::iter_reference_t<Iter>>>>;
-
-                element_type value = HPX_INVOKE(proj, *largest);
-                util::const_loop_n<hpx::execution::sequenced_policy>(
-                    ++it, count - 1, [&](FwdIter const& curr) -> void {
-                        if (element_type curr_value = HPX_INVOKE(proj, **curr);
-                            HPX_INVOKE(f, value, curr_value))
-                        {
-                            largest = *curr;
-                            value = HPX_MOVE(curr_value);
-                        }
-                    });
-
-                return largest;
-            }
-
-            template <typename ExPolicy, typename FwdIter, typename F>
-            static constexpr hpx::traits::proxy_value_t<
-                typename std::iterator_traits<FwdIter>::value_type>
-            sequential_minmax_element_ind(ExPolicy&&, FwdIter it,
-                std::size_t const count, F const& f, hpx::identity)
-            {
-                HPX_ASSERT(count != 0);
-
-                if (count == 1)
-                    return *it;
-
-                auto largest = *it;
-
                 using element_type =
-                    hpx::traits::proxy_value_t<hpx::traits::iter_value_t<Iter>>;
+                    min_max_element_kept_t<decltype(largest), Proj const>;
 
-                element_type value = *largest;
+                element_type value = min_max_element_keep(largest, proj);
                 util::const_loop_n<hpx::execution::sequenced_policy>(
                     ++it, count - 1, [&](FwdIter const& curr) -> void {
-                        if (element_type curr_value = **curr;
-                            HPX_INVOKE(f, value, curr_value))
+                        if (element_type curr_value =
+                                min_max_element_keep(*curr, proj);
+                            HPX_INVOKE(f, min_max_element_get(value),
+                                min_max_element_get(curr_value)))
                         {
                             largest = *curr;
                             value = HPX_MOVE(curr_value);
@@ -778,63 +720,26 @@ namespace hpx::parallel {
 
                 auto result = *it;
 
-                using element_type = hpx::traits::proxy_value_t<
-                    std::decay_t<std::invoke_result_t<Proj,
-                        hpx::traits::iter_reference_t<Iter>>>>;
+                using element_type =
+                    min_max_element_kept_t<decltype(result.min), Proj const>;
 
-                element_type min_value = HPX_INVOKE(proj, *result.min);
-                element_type max_value = HPX_INVOKE(proj, *result.max);
+                element_type min_value = min_max_element_keep(result.min, proj);
+                element_type max_value = min_max_element_keep(result.max, proj);
                 util::const_loop_n<hpx::execution::sequenced_policy>(
                     ++it, count - 1, [&](PairIter const& curr) -> void {
                         element_type curr_min_value =
-                            HPX_INVOKE(proj, *curr->min);
-                        if (HPX_INVOKE(f, curr_min_value, min_value))
+                            min_max_element_keep(curr->min, proj);
+                        if (HPX_INVOKE(f, min_max_element_get(curr_min_value),
+                                min_max_element_get(min_value)))
                         {
                             result.min = curr->min;
                             min_value = HPX_MOVE(curr_min_value);
                         }
 
                         element_type curr_max_value =
-                            HPX_INVOKE(proj, *curr->max);
-                        if (!HPX_INVOKE(f, curr_max_value, max_value))
-                        {
-                            result.max = curr->max;
-                            max_value = HPX_MOVE(curr_max_value);
-                        }
-                    });
-
-                return result;
-            }
-
-            template <typename ExPolicy, typename PairIter, typename F>
-            static constexpr hpx::traits::proxy_value_t<
-                typename std::iterator_traits<PairIter>::value_type>
-            sequential_minmax_element_ind(ExPolicy&&, PairIter it,
-                std::size_t const count, F const& f, hpx::identity)
-            {
-                HPX_ASSERT(count != 0);
-
-                if (count == 1)
-                    return *it;
-
-                auto result = *it;
-
-                using element_type =
-                    hpx::traits::proxy_value_t<hpx::traits::iter_value_t<Iter>>;
-
-                element_type min_value = *result.min;
-                element_type max_value = *result.max;
-                util::const_loop_n<hpx::execution::sequenced_policy>(
-                    ++it, count - 1, [&](PairIter const& curr) -> void {
-                        element_type curr_min_value = *curr->min;
-                        if (HPX_INVOKE(f, curr_min_value, min_value))
-                        {
-                            result.min = curr->min;
-                            min_value = HPX_MOVE(curr_min_value);
-                        }
-
-                        element_type curr_max_value = *curr->max;
-                        if (!HPX_INVOKE(f, curr_max_value, max_value))
+                            min_max_element_keep(curr->max, proj);
+                        if (!HPX_INVOKE(f, min_max_element_get(curr_max_value),
+                                min_max_element_get(max_value)))
                         {
                             result.max = curr->max;
                             max_value = HPX_MOVE(curr_max_value);

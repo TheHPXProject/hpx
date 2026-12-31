@@ -81,6 +81,12 @@ namespace hpx::concurrency::detail {
                 return first >= last;
             }
 
+            // whether there is more than one item, without overflow
+            constexpr bool has_several() const noexcept
+            {
+                return !empty() && last - 1 != first;
+            }
+
             // The number of items a chunked pop takes from a non-empty range:
             // the given fraction of the items, at least one. (Computed in 64
             // bits: the length of a range of 32 bit indices may not fit
@@ -357,6 +363,12 @@ namespace hpx::concurrency::detail {
         bool empty() const noexcept
         {
             return current_range.load(std::memory_order_relaxed).empty();
+        }
+
+        // whether the range has more than one item left
+        bool has_several() const noexcept
+        {
+            return current_range.load(std::memory_order_relaxed).has_several();
         }
 
         std::pair<T, T> get_current_range() const noexcept

@@ -9,7 +9,11 @@
 
 #include <cstddef>
 #include <functional>
+#include <map>
+#include <memory>
+#include <memory_resource>
 #include <string>
+#include <utility>
 
 ///////////////////////////////////////////////////////////////////////////////
 struct data
@@ -661,6 +665,152 @@ void test_entry_eviction_order()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+void test_copy_and_move()
+{
+    using entry_type = hpx::util::cache::entries::lru_entry<int>;
+    using cache_type = hpx::util::cache::local_cache<int, entry_type>;
+
+    // copy construction and copy assignment rebind entry_heap_ to the copy's
+    // storage so destroying or mutating the source does not leave dangling
+    // iterators
+    {
+        cache_type assigned(1);
+        HPX_TEST(assigned.insert(99, 990));
+
+        std::unique_ptr<cache_type> copy_ptr;
+        {
+            cache_type orig(3);
+            HPX_TEST(orig.insert(1, 10));
+            HPX_TEST(orig.insert(2, 20));
+            HPX_TEST(orig.insert(3, 30));
+
+            int v = 0;
+            HPX_TEST(orig.get_entry(1, v));
+            HPX_TEST_EQ(10, v);
+
+            copy_ptr = std::make_unique<cache_type>(orig);
+            assigned = orig;
+
+            // mutating the copy must not affect orig
+            HPX_TEST_EQ(
+                static_cast<cache_type::size_type>(3), copy_ptr->size());
+            HPX_TEST(copy_ptr->reserve(2));
+            HPX_TEST_EQ(static_cast<cache_type::size_type>(3), orig.size());
+            HPX_TEST(orig.holds_key(1));
+            HPX_TEST(orig.holds_key(2));
+            HPX_TEST(orig.holds_key(3));
+        }
+
+        // orig is now destroyed; copy_ptr and assigned must remain valid
+        int val = 0;
+        HPX_TEST(!copy_ptr->holds_key(2));
+        HPX_TEST(copy_ptr->get_entry(1, val));
+        HPX_TEST_EQ(10, val);
+        HPX_TEST(copy_ptr->get_entry(3, val));
+        HPX_TEST_EQ(30, val);
+        copy_ptr.reset();
+
+        HPX_TEST_EQ(static_cast<cache_type::size_type>(3), assigned.size());
+        HPX_TEST(assigned.reserve(2));
+        HPX_TEST(!assigned.holds_key(2));
+        HPX_TEST(assigned.get_entry(1, val));
+        HPX_TEST_EQ(10, val);
+        HPX_TEST(assigned.get_entry(3, val));
+        HPX_TEST_EQ(30, val);
+        HPX_TEST_EQ(static_cast<cache_type::size_type>(2), assigned.erase());
+        HPX_TEST_EQ(static_cast<cache_type::size_type>(0), assigned.size());
+    }
+
+    // move construction and move assignment reset the moved-from size to zero
+    {
+        cache_type src(3);
+        HPX_TEST(src.insert(1, 10));
+        HPX_TEST(src.insert(2, 20));
+
+        cache_type moved(std::move(src));
+        // NOLINTBEGIN(bugprone-use-after-move)
+        HPX_TEST_EQ(static_cast<cache_type::size_type>(0), src.size());
+        HPX_TEST(src.reserve(1));
+        HPX_TEST(src.insert(7, 70));
+        HPX_TEST_EQ(static_cast<cache_type::size_type>(1), src.size());
+        // NOLINTEND(bugprone-use-after-move)
+
+        int val = 0;
+        HPX_TEST_EQ(static_cast<cache_type::size_type>(2), moved.size());
+        HPX_TEST(moved.get_entry(1, val));
+        HPX_TEST_EQ(10, val);
+        HPX_TEST(moved.get_entry(2, val));
+        HPX_TEST_EQ(20, val);
+
+        cache_type move_assigned(1);
+        HPX_TEST(move_assigned.insert(5, 50));
+        move_assigned = std::move(moved);
+        // NOLINTBEGIN(bugprone-use-after-move)
+        HPX_TEST_EQ(static_cast<cache_type::size_type>(0), moved.size());
+        HPX_TEST(moved.reserve(1));
+        // NOLINTEND(bugprone-use-after-move)
+
+        HPX_TEST_EQ(
+            static_cast<cache_type::size_type>(2), move_assigned.size());
+        HPX_TEST(move_assigned.get_entry(1, val));
+        HPX_TEST_EQ(10, val);
+        HPX_TEST(move_assigned.get_entry(2, val));
+        HPX_TEST_EQ(20, val);
+    }
+
+    // move assignment with unequal non-propagating allocators moves elements
+    // individually and must rebind entry_heap_ to the destination storage
+    {
+        using pmr_storage_type = std::pmr::map<int, entry_type>;
+        using pmr_cache_type = hpx::util::cache::local_cache<int, entry_type,
+            std::less<entry_type>,
+            hpx::util::cache::policies::always<entry_type>, pmr_storage_type>;
+
+        auto make_pmr_cache = [](std::pmr::memory_resource* res,
+                                  pmr_cache_type::size_type max_size) {
+            auto* prev = std::pmr::set_default_resource(res);
+            pmr_cache_type cache(max_size);
+            std::pmr::set_default_resource(prev);
+            return cache;
+        };
+
+        std::pmr::monotonic_buffer_resource dst_res;
+        pmr_cache_type dst = make_pmr_cache(&dst_res, 1);
+        HPX_TEST(dst.insert(99, 990));
+
+        {
+            std::pmr::monotonic_buffer_resource src_res;
+            pmr_cache_type src = make_pmr_cache(&src_res, 3);
+            HPX_TEST(src.insert(1, 10));
+            HPX_TEST(src.insert(2, 20));
+            HPX_TEST(src.insert(3, 30));
+
+            int v = 0;
+            HPX_TEST(src.get_entry(1, v));
+            HPX_TEST_EQ(10, v);
+
+            dst = std::move(src);
+            // NOLINTBEGIN(bugprone-use-after-move)
+            HPX_TEST_EQ(static_cast<pmr_cache_type::size_type>(0), src.size());
+            // NOLINTEND(bugprone-use-after-move)
+        }
+
+        // src and src_res are destroyed; eviction, lookup, and erase on dst
+        // must only dereference iterators into dst's own storage
+        int val = 0;
+        HPX_TEST_EQ(static_cast<pmr_cache_type::size_type>(3), dst.size());
+        HPX_TEST(dst.reserve(2));
+        HPX_TEST(!dst.holds_key(2));
+        HPX_TEST(dst.get_entry(1, val));
+        HPX_TEST_EQ(10, val);
+        HPX_TEST(dst.get_entry(3, val));
+        HPX_TEST_EQ(30, val);
+        HPX_TEST_EQ(static_cast<pmr_cache_type::size_type>(2), dst.erase());
+        HPX_TEST_EQ(static_cast<pmr_cache_type::size_type>(0), dst.size());
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int main()
 {
     test_lru_insert();
@@ -676,6 +826,7 @@ int main()
     test_update_entry_size_no_room();
     test_lru_free_large_sizes();
     test_entry_eviction_order();
+    test_copy_and_move();
 
     return hpx::util::report_errors();
 }

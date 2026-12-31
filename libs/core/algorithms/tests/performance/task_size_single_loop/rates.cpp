@@ -70,6 +70,9 @@ namespace single_loop {
                 {"partition_copy", factors::partition_copy,
                     {"partition_copy_coin"}},
                 {"merge", factors::merge, {"merge"}},
+                {"set_operation", factors::set_operation,
+                    {"set_union", "set_intersection", "set_difference",
+                        "set_symmetric_difference"}},
                 {"minmax_element", factors::minmax_element,
                     {"min_element", "max_element", "minmax_element"}},
 #if defined(HPX_HAVE_DATAPAR)

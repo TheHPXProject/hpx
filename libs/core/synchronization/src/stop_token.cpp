@@ -8,6 +8,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/synchronization/mutex.hpp>
 #include <hpx/synchronization/stop_token.hpp>
 

@@ -72,7 +72,6 @@ set(thread_support_headers
     hpx/thread_support/task_size.hpp
     hpx/thread_support/thread_enums.hpp
     hpx/thread_support/thread_specific_ptr.hpp
-    hpx/thread_support/unlock_guard.hpp
     hpx/thread_support/win_nanosleep.hpp
     hpx/thread_support/wrapped_function_traits.hpp
 )
@@ -83,7 +82,6 @@ set(thread_support_compat_headers
     hpx/util/atomic_count.hpp => hpx/modules/thread_support.hpp
     hpx/util/set_thread_name.hpp => hpx/modules/thread_support.hpp
     hpx/util/thread_specific_ptr.hpp => hpx/modules/thread_support.hpp
-    hpx/util/unlock_guard.hpp => hpx/modules/thread_support.hpp
 )
 # cmake-format: on
 

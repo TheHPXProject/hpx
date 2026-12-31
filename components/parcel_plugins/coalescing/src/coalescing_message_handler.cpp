@@ -23,7 +23,7 @@
 #include <hpx/modules/plugin.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/statistics.hpp>
-#include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/util.hpp>
 

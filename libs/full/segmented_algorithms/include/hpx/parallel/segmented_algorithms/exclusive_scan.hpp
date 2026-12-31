@@ -60,6 +60,7 @@ namespace hpx::parallel::detail {
       : detail::algorithm<segmented_exclusive_scan_vector<Value>, Value>
     {
         typedef Value vector_type;
+        typedef typename vector_type::value_type value_type;
 
         constexpr segmented_exclusive_scan_vector() noexcept
           : segmented_exclusive_scan_vector::algorithm(
@@ -67,26 +68,36 @@ namespace hpx::parallel::detail {
         {
         }
 
-        template <typename ExPolicy, typename InIter, typename Op>
+        template <typename ExPolicy, typename InIter, typename Op,
+            typename Conv>
         static vector_type sequential(
-            ExPolicy&& policy, InIter first, InIter last, Op&& op)
+            ExPolicy&& policy, InIter first, InIter last, Op&& op, Conv&& conv)
         {
             vector_type result(std::distance(first, last));
 
             // use first element to save the last T of scan
             if (result.size() != 0)
             {
-                exclusive_scan<typename vector_type::iterator>().sequential(
-                    HPX_FORWARD(ExPolicy, policy), first + 1, last,
-                    result.begin() + 1, *first, op);
-                result[0] = op(result.back(), *(last - 1));
+                // a segment of one element has no results besides that element
+                result[0] = HPX_INVOKE(conv, *first);
+                if (result.size() != 1)
+                {
+                    transform_exclusive_scan<typename vector_type::iterator>()
+                        .sequential(HPX_FORWARD(ExPolicy, policy), first + 1,
+                            last, result.begin() + 1, conv,
+                            value_type(result[0]), op);
+                    result[0] =
+                        op(result.back(), HPX_INVOKE(conv, *(last - 1)));
+                }
             }
             return result;
         }
 
-        template <typename ExPolicy, typename FwdIter, typename Op>
+        template <typename ExPolicy, typename FwdIter, typename Op,
+            typename Conv>
         static util::detail::algorithm_result_t<ExPolicy, vector_type> parallel(
-            ExPolicy&& /* policy */, FwdIter first, FwdIter last, Op&& op)
+            ExPolicy&& /* policy */, FwdIter first, FwdIter last, Op&& op,
+            Conv&& conv)
         {
             using result =
                 util::detail::algorithm_result<ExPolicy, vector_type>;
@@ -95,11 +106,18 @@ namespace hpx::parallel::detail {
 
             // use first element to save last T of scan
             return result::get(hpx::dataflow(
-                [=](vector_type r) {
-                    exclusive_scan<typename vector_type::iterator>().parallel(
-                        hpx::execution::par, first + 1, last, r.begin() + 1,
-                        *first, op);
-                    r[0] = op(r.back(), *(last - 1));
+                [=](vector_type r) mutable {
+                    // a segment of one element has no results besides that
+                    // element
+                    r[0] = HPX_INVOKE(conv, *first);
+                    if (r.size() != 1)
+                    {
+                        transform_exclusive_scan<
+                            typename vector_type::iterator>()
+                            .parallel(hpx::execution::par, first + 1, last,
+                                r.begin() + 1, conv, value_type(r[0]), op);
+                        r[0] = op(r.back(), HPX_INVOKE(conv, *(last - 1)));
+                    }
                     return r;
                 },
                 HPX_MOVE(res)));
@@ -129,17 +147,17 @@ namespace hpx::parallel::detail {
         typename Op, typename Conv>
     util::detail::algorithm_result_t<ExPolicy, OutIter>
     segmented_exclusive_scan_seq(ExPolicy&& policy, SegIter first, SegIter last,
-        OutIter dest, T const& init, Op&& op, std::false_type,
-        Conv&& /* conv */)
+        OutIter dest, T const& init, Op&& op, std::false_type, Conv&& conv)
     {
         using vector_type = std::vector<T>;
         return segmented_scan_seq_non<
             segmented_exclusive_scan_vector<vector_type>>(
             HPX_FORWARD(ExPolicy, policy), first, last, dest, init,
-            HPX_FORWARD(Op, op), merge_exclusive_scan(),
-            // new init value is first element from
-            // segmented_exclusive_scan_vector + last init value
-            [op](vector_type v, T val) { return op(v.front(), val); });
+            HPX_FORWARD(Op, op), HPX_FORWARD(Conv, conv),
+            merge_exclusive_scan(),
+            // new init value is last init value + first element from
+            // segmented_exclusive_scan_vector (op may not be commutative)
+            [op](vector_type v, T val) { return op(val, v.front()); });
     }
 
     ///////////////////////////////////////////////////////////////////////
@@ -165,14 +183,14 @@ namespace hpx::parallel::detail {
         typename Op, typename Conv>
     util::detail::algorithm_result_t<ExPolicy, OutIter>
     segmented_exclusive_scan_par(ExPolicy&& policy, SegIter first, SegIter last,
-        OutIter dest, T const& init, Op&& op, std::false_type,
-        Conv&& /* conv */)
+        OutIter dest, T const& init, Op&& op, std::false_type, Conv&& conv)
     {
         using vector_type = std::vector<T>;
         return segmented_scan_par_non<
             segmented_exclusive_scan_vector<vector_type>>(
             HPX_FORWARD(ExPolicy, policy), first, last, dest, init,
-            HPX_FORWARD(Op, op), merge_exclusive_scan(),
+            HPX_FORWARD(Op, op), HPX_FORWARD(Conv, conv),
+            merge_exclusive_scan(),
             // last T of scan is on the front
             // see segmented_exclusive_scan_vector
             [](vector_type v) { return v.front(); });

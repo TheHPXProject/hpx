@@ -54,8 +54,8 @@ namespace hpx::util {
         }
 
     private:
-        Generator* m_g;
-        typename Generator::result_type m_value;
+        Generator* m_g = nullptr;
+        typename Generator::result_type m_value{};
     };
 
     template <typename Generator>

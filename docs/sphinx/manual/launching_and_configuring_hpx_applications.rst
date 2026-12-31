@@ -545,6 +545,8 @@ The ``hpx.tracing`` configuration section
 
    [hpx.tracing]
    sample_rate = ${HPX_TRACING_SAMPLE_RATE:1}
+   enabled = ${HPX_TRACING_ENABLED:1}
+   background_work = ${HPX_TRACING_BACKGROUND_WORK:1}
 
 .. _ini_hpx_tracing:
 
@@ -561,6 +563,23 @@ The ``hpx.tracing`` configuration section
        ``hpx::threads::set_tracing_sample_rate(int)``, in which case each
        worker abandons its current countdown and starts a fresh one on
        the next task creation. Only present on Tracy builds
+       (``HPX_WITH_TRACY=ON``).
+   * * ``hpx.tracing.enabled``
+     * Set this to ``0`` so that |hpx| records nothing, even while a profiler is
+       connected. Zones then only cost the test of a flag. The program can
+       change it while it runs with ``hpx::tracing::enable_tracing(bool)``, for
+       instance to record only what comes after its startup. The profiler can
+       connect at any time. After disabling, tasks and locks that are being
+       recorded are recorded until they end. The default is ``1``. Only present on Tracy builds
+       (``HPX_WITH_TRACY=ON``).
+   * * ``hpx.tracing.background_work``
+     * Set this to ``0`` to leave the rounds in which a worker polls out of a
+       Tracy recording: the zones named ``hpx::background_work`` and the
+       messages that the task ``background_work`` executes and yields. A worker
+       without other work does millions of rounds. The parcels it receives or
+       sends then still have their zones. The default is ``1``.
+       ``hpx::tracing::trace_background_work(bool)`` changes it
+       while the program runs. Only present on Tracy builds
        (``HPX_WITH_TRACY=ON``).
 
 The ``hpx.cuda`` configuration section
@@ -1402,6 +1421,46 @@ should set that locale only after |hpx| has started.
        cores). A value that is not such a table is ignored. Not set by
        default.
 
+The ``hpx.sensors`` configuration section
+............................................
+
+These settings are for the performance counter ``/sensors/power`` (see
+:ref:`its description <power_sensor_counter>`), which is available on Linux only.
+
+.. code-block:: ini
+
+    [hpx.sensors]
+    path = /sys/class/hwmon
+    max_power = 0
+
+.. _ini_hpx_sensors:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.sensors.path``
+     * The directory with a directory for each device that has sensors. The
+       default is ``/sys/class/hwmon``.
+   * * ``hpx.sensors.max_power``
+     * A device that has failed can show an impossibly high value, and reading
+       from it may be harmful. If this is a number of watts, a value above it is
+       invalid, and the process doesn't read the sensor again after the first
+       time that it doesn't get a valid value in time. Other processes, for
+       instance other localities on the same machine, can still read it, and so
+       can a new start of the application, or a counter created after the device
+       got another directory. The setting is used when a counter is created, so
+       it has no effect on counters that exist already. It is taken from the
+       configuration of the :term:`locality` that has the device.
+       ``/statistics`` counters go on with the values they have. The default is
+       ``0``, no limit.
+
+|hpx| doesn't know these settings before it has loaded the component that uses
+them. So on the command line they need ``!=`` instead of ``=``, as in
+``--hpx:ini=hpx.sensors.max_power!=300``. A misspelt name is not noticed then.
+The log of |hpx| tells the limit when a counter is created (level ``info``), and
+why a sensor isn't read any more (level ``warning``).
+
 The ``hpx.components`` configuration section
 ............................................
 
@@ -2083,7 +2142,13 @@ The ``hpx.termination_detection`` configuration section
        a row without a timed-out send, the limit goes back to its starting
        value.
        The time the locality that started termination detection waits for its
-       token to come back is derived from the current limit as well. Valid
+       token to come back is derived from the current limit as well. If its
+       probes are unsuccessful for longer than the starting value, it also
+       looks for localities that connected late and are lost by now, and
+       removes those for which the parcelport reported this twice in a row
+       (only if |hpx| was configured with ``HPX_WITH_FORCE_DISCONNECT=ON``). A
+       locality that doesn't answer at all is not removed, and can still keep
+       the runtime from shutting down. Valid
        values are ``1`` to ``86400000``, other values are rejected. By
        default, the property is not set (empty), and the limit starts at the
        value of ``hpx.agas.rpc_timeout`` divided by ``16`` (``3750`` ms with

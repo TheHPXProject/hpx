@@ -1255,34 +1255,44 @@ namespace hpx::execution {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    namespace detail {
+
+        // the same executor, which spawns its tasks hierarchically or not
+        template <bool Hierarchical, typename Policy, bool OldHierarchical>
+        constexpr parallel_policy_executor<Policy, Hierarchical>
+        change_spawning(parallel_policy_executor<Policy, OldHierarchical> const&
+                exec) noexcept
+        {
+            parallel_policy_executor<Policy, Hierarchical> ret(
+                exec.pool_, exec.policy_);
+            ret.first_core_ = exec.first_core_;
+            ret.num_cores_ = exec.num_cores_;
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+            ret.annotation_ = exec.annotation_;
+#endif
+            return ret;
+        }
+    }    // namespace detail
+
     HPX_CXX_CORE_EXPORT template <typename Policy>
     constexpr parallel_policy_executor<Policy, true> to_hierarchical_spawning(
         parallel_policy_executor<Policy>& exec) noexcept
     {
-        parallel_policy_executor<Policy, true> ret(exec.pool_, exec.policy_);
-        ret.first_core_ = exec.first_core_;
-        ret.num_cores_ = exec.num_cores_;
-        return ret;
+        return detail::change_spawning<true>(exec);
     }
 
     HPX_CXX_CORE_EXPORT template <typename Policy>
     constexpr parallel_policy_executor<Policy, true> to_hierarchical_spawning(
         parallel_policy_executor<Policy>&& exec) noexcept
     {
-        parallel_policy_executor<Policy, true> ret(exec.pool_, exec.policy_);
-        ret.first_core_ = exec.first_core_;
-        ret.num_cores_ = exec.num_cores_;
-        return ret;
+        return detail::change_spawning<true>(exec);
     }
 
     HPX_CXX_CORE_EXPORT template <typename Policy>
     constexpr parallel_policy_executor<Policy, true> to_hierarchical_spawning(
         parallel_policy_executor<Policy> const& exec) noexcept
     {
-        parallel_policy_executor<Policy, true> ret(exec.pool_, exec.policy_);
-        ret.first_core_ = exec.first_core_;
-        ret.num_cores_ = exec.num_cores_;
-        return ret;
+        return detail::change_spawning<true>(exec);
     }
 
     HPX_CXX_CORE_EXPORT template <typename Executor>
@@ -1295,30 +1305,21 @@ namespace hpx::execution {
     constexpr parallel_policy_executor<Policy> to_non_hierarchical_spawning(
         parallel_policy_executor<Policy, true>& exec) noexcept
     {
-        parallel_policy_executor<Policy> ret(exec.pool_, exec.policy_);
-        ret.first_core_ = exec.first_core_;
-        ret.num_cores_ = exec.num_cores_;
-        return ret;
+        return detail::change_spawning<false>(exec);
     }
 
     HPX_CXX_CORE_EXPORT template <typename Policy>
     constexpr parallel_policy_executor<Policy> to_non_hierarchical_spawning(
         parallel_policy_executor<Policy, true>&& exec) noexcept
     {
-        parallel_policy_executor<Policy> ret(exec.pool_, exec.policy_);
-        ret.first_core_ = exec.first_core_;
-        ret.num_cores_ = exec.num_cores_;
-        return ret;
+        return detail::change_spawning<false>(exec);
     }
 
     HPX_CXX_CORE_EXPORT template <typename Policy>
     constexpr parallel_policy_executor<Policy> to_non_hierarchical_spawning(
         parallel_policy_executor<Policy, true> const& exec) noexcept
     {
-        parallel_policy_executor<Policy> ret(exec.pool_, exec.policy_);
-        ret.first_core_ = exec.first_core_;
-        ret.num_cores_ = exec.num_cores_;
-        return ret;
+        return detail::change_spawning<false>(exec);
     }
 
     HPX_CXX_CORE_EXPORT template <typename Executor>

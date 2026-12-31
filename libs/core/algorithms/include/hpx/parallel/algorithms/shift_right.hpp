@@ -121,6 +121,7 @@ namespace hpx {
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/pack_traversal.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/copy.hpp>
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
@@ -242,8 +243,19 @@ namespace hpx::parallel {
             if constexpr (is_category<FwdIter, std::bidirectional_iterator_tag>)
             {
                 auto mid = std::next(first, dist - n);
-                return std::move_backward(
-                    HPX_MOVE(first), HPX_MOVE(mid), HPX_MOVE(last));
+                if constexpr (hpx::traits::has_custom_iter_move_v<FwdIter>)
+                {
+                    while (mid != first)
+                    {
+                        *--last = std::ranges::iter_move(--mid);
+                    }
+                    return last;
+                }
+                else
+                {
+                    return std::move_backward(
+                        HPX_MOVE(first), HPX_MOVE(mid), HPX_MOVE(last));
+                }
             }
             else
             {
@@ -255,7 +267,7 @@ namespace hpx::parallel {
                 {
                     if (lead == last)
                     {
-                        std::move(HPX_MOVE(first), HPX_MOVE(trail), result);
+                        util::move(HPX_MOVE(first), HPX_MOVE(trail), result);
                         return result;
                     }
                 }
@@ -267,8 +279,9 @@ namespace hpx::parallel {
                     {
                         if (lead == last)
                         {
-                            trail = std::move(mid, result, HPX_MOVE(trail));
-                            std::move(HPX_MOVE(first), HPX_MOVE(mid),
+                            trail =
+                                util::move(mid, result, HPX_MOVE(trail)).out;
+                            util::move(HPX_MOVE(first), HPX_MOVE(mid),
                                 HPX_MOVE(trail));
                             return result;
                         }

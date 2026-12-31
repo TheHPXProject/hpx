@@ -244,6 +244,7 @@ namespace single_loop {
     std::vector<loop> all_any_none_loops();
     std::vector<loop> minmax_loops();
     std::vector<loop> merge_loops();
+    std::vector<loop> set_operation_loops();
     std::vector<loop> count_loops();
     std::vector<loop> replace_loops();
     std::vector<loop> remove_loops();

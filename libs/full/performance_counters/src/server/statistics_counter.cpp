@@ -12,7 +12,7 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/runtime_components.hpp>
 #include <hpx/modules/runtime_local.hpp>
-#include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/threading_base.hpp>
 
 #include <hpx/performance_counters/counter_creators.hpp>
 #include <hpx/performance_counters/counters.hpp>
@@ -42,6 +42,7 @@
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -55,6 +56,19 @@ namespace hpx::performance_counters::server {
 
     ///////////////////////////////////////////////////////////////////////////
     namespace detail {
+
+        // The largest integers are 2^63 as a double, which is too large
+        static std::int64_t to_int64(double const value)
+        {
+            using limits = std::numeric_limits<std::int64_t>;
+            constexpr double limit = 9223372036854775808.0;    // 2^63
+            if (value >= limit)
+                return (limits::max) ();
+            if (value < -limit)
+                return (limits::min) ();
+            return static_cast<std::int64_t>(value);
+        }
+
         template <typename Statistic>
         struct counter_type_from_statistic;
 
@@ -77,11 +91,6 @@ namespace hpx::performance_counters::server {
             void add_value(double value) override
             {
                 accum_(value);
-            }
-
-            bool need_reset() const override
-            {
-                return false;
             }
 
         private:
@@ -107,11 +116,6 @@ namespace hpx::performance_counters::server {
             void add_value(double value) override
             {
                 accum_(value);
-            }
-
-            bool need_reset() const override
-            {
-                return false;
             }
 
         private:
@@ -140,11 +144,6 @@ namespace hpx::performance_counters::server {
             void add_value(double value) override
             {
                 accum_(value);
-            }
-
-            bool need_reset() const override
-            {
-                return false;
             }
 
         private:
@@ -183,11 +182,6 @@ namespace hpx::performance_counters::server {
                 accum_(value);
             }
 
-            bool need_reset() const override
-            {
-                return false;
-            }
-
         private:
             accumulator_type accum_;
         };
@@ -224,11 +218,6 @@ namespace hpx::performance_counters::server {
                 accum_(value);
             }
 
-            bool need_reset() const override
-            {
-                return false;
-            }
-
         private:
             accumulator_type accum_;
         };
@@ -254,11 +243,6 @@ namespace hpx::performance_counters::server {
                 accum_(value);
             }
 
-            bool need_reset() const override
-            {
-                return true;
-            }
-
         private:
             accumulator_type accum_;
         };
@@ -282,11 +266,6 @@ namespace hpx::performance_counters::server {
             void add_value(double value) override
             {
                 accum_(value);
-            }
-
-            bool need_reset() const override
-            {
-                return true;
             }
 
         private:
@@ -324,11 +303,6 @@ namespace hpx::performance_counters::server {
                 accum_(value);
             }
 
-            bool need_reset() const override
-            {
-                return false;
-            }
-
         private:
             accumulator_type accum_;
         };
@@ -364,21 +338,46 @@ namespace hpx::performance_counters::server {
                 accum_(value);
             }
 
-            bool need_reset() const override
+        private:
+            accumulator_type accum_;
+        };
+
+        // parameter2 is the percentile
+        template <>
+        struct counter_type_from_statistic<hpx::util::percentile_histogram>
+          : counter_type_from_statistic_base
+        {
+            counter_type_from_statistic(std::size_t parameter2)
+              : percent_(parameter2)
             {
-                return false;
+                if (parameter2 == 0 || parameter2 > 100)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                        "counter_type_from_statistic<Statistic>",
+                        "the percentile has to be between 1 and 100");
+                }
+            }
+
+            double get_value() override
+            {
+                return static_cast<double>(values_.percentile(percent_));
+            }
+
+            void add_value(double value) override
+            {
+                values_.add(to_int64(value));
             }
 
         private:
-            accumulator_type accum_;
+            hpx::util::percentile_histogram values_;
+            std::size_t percent_;
         };
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
     template <typename Statistic>
     statistics_counter<Statistic>::statistics_counter()
-      : has_prev_value_(false)
-      , parameter1_(0)
+      : parameter1_(0)
       , parameter2_(0)
       , reset_base_counter_(false)
     {
@@ -394,7 +393,6 @@ namespace hpx::performance_counters::server {
             1000 * parameter1, info.fullname_, true)
       , base_counter_name_(ensure_counter_prefix(base_counter_name))
       , value_(new detail::counter_type_from_statistic<Statistic>(parameter2))
-      , has_prev_value_(false)
       , parameter1_(parameter1)
       , parameter2_(parameter2)
       , reset_base_counter_(reset_base_counter)
@@ -425,19 +423,27 @@ namespace hpx::performance_counters::server {
 
         hpx::performance_counters::counter_value value;
 
-        prev_value_.value_ = static_cast<std::int64_t>(value_->get_value());
+        // nothing to tell before the base counter has had a valid value
+        if (!has_base_value_)
+        {
+            value.status_ = counter_status::invalid_data;
+            value.time_ = static_cast<std::int64_t>(hpx::get_system_uptime());
+            value.count_ = ++invocation_count_;
+            return value;
+        }
+
+        prev_value_.value_ = detail::to_int64(value_->get_value());
         prev_value_.status_ = counter_status::new_data;
         prev_value_.time_ = static_cast<std::int64_t>(hpx::get_system_uptime());
         prev_value_.count_ = ++invocation_count_;
-        has_prev_value_ = true;
 
         value = prev_value_;    // return value
 
-        if (reset || value_->need_reset())
+        if (reset)
         {
             value_.reset(new detail::counter_type_from_statistic<Statistic>(
                 parameter2_));    // reset accumulator
-            value_->add_value(static_cast<double>(prev_value_.value_));
+            value_->add_value(last_base_value_);
             // start off with last base value
         }
 
@@ -452,24 +458,32 @@ namespace hpx::performance_counters::server {
         if (!evaluate_base_counter(base_value))
             return false;
 
-        // simply average the measured base counter values since it got queried
-        // for the last time
-        counter_value value;
-        if (base_value.scaling_ != prev_value_.scaling_ ||
+        // a value that is invalid is left out
+        if (!status_is_valid(base_value.status_))
+            return true;
+
+        std::unique_lock<mutex_type> l(mtx_);
+        if (!has_base_value_)
+        {
+            has_base_value_ = true;
+            prev_value_ = base_value;
+        }
+        else if (base_value.scaling_ != prev_value_.scaling_ ||
             base_value.scale_inverse_ != prev_value_.scale_inverse_)
         {
+            l.unlock();
+
             // not supported right now
             HPX_THROW_EXCEPTION(hpx::error::not_implemented,
                 "statistics_counter<Statistic>::evaluate",
                 "base counter should keep scaling constant over time");
             return false;
         }
-        else
-        {
-            // accumulate new value
-            std::lock_guard<mutex_type> l(mtx_);
-            value_->add_value(static_cast<double>(base_value.value_));
-        }
+
+        // simply average the measured base counter values since it got queried
+        // for the last time
+        last_base_value_ = static_cast<double>(base_value.value_);
+        value_->add_value(last_base_value_);
         return true;
     }
 
@@ -528,12 +542,6 @@ namespace hpx::performance_counters::server {
         performance_counters::performance_counter c(base_counter_id_);
         value = c.get_counter_value(launch::sync, reset_base_counter_);
 
-        if (!has_prev_value_)
-        {
-            has_prev_value_ = true;
-            prev_value_ = value;
-        }
-
         return true;
     }
 
@@ -565,10 +573,13 @@ namespace hpx::performance_counters::server {
             {
                 // acquire the current value of the base counter
                 counter_value base_value;
-                if (evaluate_base_counter(base_value))
+                if (evaluate_base_counter(base_value) &&
+                    status_is_valid(base_value.status_))
                 {
                     std::lock_guard<mutex_type> l(mtx_);
-                    value_->add_value(static_cast<double>(base_value.value_));
+                    last_base_value_ = static_cast<double>(base_value.value_);
+                    value_->add_value(last_base_value_);
+                    has_base_value_ = true;
                     prev_value_ = base_value;
                 }
 
@@ -625,7 +636,8 @@ namespace hpx::performance_counters::server {
             new detail::counter_type_from_statistic<Statistic>(parameter2_));
 
         // start off with last base value
-        value_->add_value(static_cast<double>(prev_value_.value_));
+        if (has_base_value_)
+            value_->add_value(last_base_value_);
     }
 
     template <typename Statistic>
@@ -669,6 +681,8 @@ template class HPX_EXPORT hpx::performance_counters::server::statistics_counter<
     hpx::util::tag::rolling_min>;
 template class HPX_EXPORT hpx::performance_counters::server::statistics_counter<
     hpx::util::tag::rolling_max>;
+template class HPX_EXPORT hpx::performance_counters::server::statistics_counter<
+    hpx::util::percentile_histogram>;
 
 ///////////////////////////////////////////////////////////////////////////////
 // Average
@@ -770,6 +784,17 @@ HPX_REGISTER_DERIVED_COMPONENT_FACTORY(rolling_max_count_counter_type,
 HPX_DEFINE_GET_COMPONENT_TYPE(rolling_max_count_counter_type::wrapped_type)
 
 ///////////////////////////////////////////////////////////////////////////////
+// Percentile
+using percentile_count_counter_type =
+    hpx::components::component<hpx::performance_counters::server::
+            statistics_counter<hpx::util::percentile_histogram>>;
+
+HPX_REGISTER_DERIVED_COMPONENT_FACTORY(percentile_count_counter_type,
+    percentile_count_counter, "base_performance_counter",
+    hpx::components::factory_state::enabled)
+HPX_DEFINE_GET_COMPONENT_TYPE(percentile_count_counter_type::wrapped_type)
+
+///////////////////////////////////////////////////////////////////////////////
 namespace hpx::performance_counters::detail {
 
     namespace {
@@ -844,7 +869,10 @@ namespace hpx::performance_counters::detail {
                     paths.parameters_);
                 return naming::invalid_gid;
             }
-            if (paths.countername_.find("rolling") != std::string::npos)
+            // the window of the rolling counters, and the percentile, come
+            // before the last parameter
+            if (paths.countername_.find("rolling") != std::string::npos ||
+                paths.countername_ == "percentile")
             {
                 if (parameters.size() > 3)
                 {
@@ -870,6 +898,12 @@ namespace hpx::performance_counters::detail {
         {
             parameters.push_back(1000);    // sample interval
             parameters.push_back(10);      // rolling window
+            parameters.push_back(0);       // don't reset underlying counter
+        }
+        else if (paths.countername_ == "percentile")
+        {
+            parameters.push_back(1000);    // sample interval
+            parameters.push_back(99);      // percentile
             parameters.push_back(0);       // don't reset underlying counter
         }
         else
