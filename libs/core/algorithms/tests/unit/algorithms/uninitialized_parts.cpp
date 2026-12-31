@@ -24,6 +24,8 @@
 #include <utility>
 #include <vector>
 
+#include "test_utils.hpp"
+
 constexpr std::size_t sizes[] = {1, 10, 1007, 100003};
 
 std::atomic<std::ptrdiff_t> alive(0);
@@ -289,6 +291,28 @@ struct special_copies
 };
 static_assert(std::is_trivially_copyable_v<special_copies>);
 
+// The same for elements that can be constructed as copies.
+struct special_assignment
+{
+    std::size_t value;
+
+    special_assignment() = default;
+    explicit special_assignment(std::size_t const v)
+      : value(v)
+    {
+    }
+    special_assignment(special_assignment const&) = default;
+    special_assignment& operator=(special_assignment&) = default;
+
+    template <typename U>
+    special_assignment& operator=(U const&)
+    {
+        value = 42;
+        return *this;
+    }
+};
+static_assert(std::is_trivially_copyable_v<special_assignment>);
+
 template <typename ExPolicy>
 void test_special_copies(ExPolicy const& policy)
 {
@@ -298,6 +322,58 @@ void test_special_copies(ExPolicy const& policy)
         hpx::uninitialized_value_construct(policy, dest.begin(), dest.end());
         HPX_TEST(std::all_of(dest.begin(), dest.end(),
             [](special_copies const& v) { return v.value == 0; }));
+
+        auto const all = [](storage<special_assignment> const& s,
+                             std::size_t const expected) {
+            return std::all_of(
+                s.begin(), s.end(), [=](special_assignment const& v) {
+                    return v.value == expected;
+                });
+        };
+        storage<special_assignment> values(size);
+        hpx::uninitialized_value_construct(
+            policy, values.begin(), values.end());
+        HPX_TEST(all(values, 0));
+
+        storage<special_assignment> filled(size);
+        hpx::uninitialized_fill(
+            policy, filled.begin(), filled.end(), special_assignment(7));
+        HPX_TEST(all(filled, 7));
+    }
+}
+
+// Constructing the elements can't throw, but the iterator does: the elements
+// that were constructed are destroyed.
+template <typename ExPolicy>
+void test_throwing_iterator(ExPolicy const& policy)
+{
+    using element = counted<true>;
+    for (std::size_t const size : sizes)
+    {
+        storage<element> dest(size);
+        std::ptrdiff_t const before = alive;
+        std::atomic<std::ptrdiff_t> count(
+            static_cast<std::ptrdiff_t>(size / 2));
+        test::decorated_iterator<element*,
+            std::random_access_iterator_tag> const first(dest.begin(),
+            [&count] {
+                if (count.fetch_sub(1) == 0)
+                {
+                    throw std::runtime_error("iterator failed");
+                }
+            });
+
+        bool caught = false;
+        try
+        {
+            hpx::uninitialized_fill_n(policy, first, size, element(1));
+        }
+        catch (hpx::exception_list const&)
+        {
+            caught = true;
+        }
+        HPX_TEST(caught);
+        HPX_TEST_EQ(alive.load(), before);
     }
 }
 
@@ -394,6 +470,7 @@ int hpx_main()
     test_all(par.on(
         hpx::execution::experimental::shared_suspending_fork_join_executor()));
     test_special_copies(par);
+    test_throwing_iterator(par);
     test_one_core();
 
     HPX_TEST_EQ(alive.load(), std::ptrdiff_t(0));

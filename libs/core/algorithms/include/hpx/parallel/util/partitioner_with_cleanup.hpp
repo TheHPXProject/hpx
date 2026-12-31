@@ -450,10 +450,13 @@ namespace hpx::parallel::util {
 
     // Whether the elements that one part of a parallel algorithm has
     // constructed in the sequence of Iter have to be destroyed if another part
-    // fails: not if constructing an element (reading its value included) can't
-    // throw, and not if destroying one does nothing.
+    // fails: not if neither constructing an element (reading its value
+    // included) nor using the iterator can throw, and not if destroying an
+    // element does nothing.
     HPX_CXX_CORE_EXPORT template <typename Iter, bool NothrowConstruct>
-    inline constexpr bool constructing_needs_cleanup_v = !NothrowConstruct &&
+    inline constexpr bool constructing_needs_cleanup_v =
+        !(NothrowConstruct && noexcept(*std::declval<Iter&>()) &&
+            noexcept(++std::declval<Iter&>())) &&
         !std::is_trivially_destructible_v<std::iter_value_t<Iter>>;
 
     // The partitioner for algorithms that construct elements. If NeedsCleanup
