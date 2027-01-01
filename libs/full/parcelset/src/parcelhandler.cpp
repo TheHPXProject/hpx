@@ -777,6 +777,9 @@ namespace hpx::parcelset {
             // locality that leaves by itself finishes them first.
             detail::locality_lost(naming::get_locality_id_from_gid(gid));
         }
+
+        // it is recorded as disconnected above, which makes calls fail now
+        detail::leaving_locality_gone(naming::get_locality_id_from_gid(gid));
 #endif
     }
 

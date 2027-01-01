@@ -117,6 +117,10 @@ HPX_REGISTER_ACTION_ID(hpx::components::server::runtime_support::
                            remove_from_connection_cache_action,
     remove_from_connection_cache_action,
     hpx::actions::remove_from_connection_cache_action_id)
+HPX_REGISTER_ACTION_ID(hpx::components::server::runtime_support::
+                           finish_calls_to_leaving_locality_action,
+    finish_calls_to_leaving_locality_action,
+    hpx::actions::finish_calls_to_leaving_locality_action_id)
 #if defined(HPX_HAVE_NETWORKING)
 HPX_REGISTER_ACTION_ID(
     hpx::components::server::runtime_support::dijkstra_termination_action,
@@ -2018,6 +2022,30 @@ namespace hpx::components::server {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    void runtime_support::finish_calls_to_leaving_locality(
+        [[maybe_unused]] std::uint32_t const locality_id)
+    {
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+        // If this locality leaves as well, all its threads have ended: none
+        // waits for a call. The two would wait for each other otherwise, as
+        // each has a call to the other one open, the one that ends up here.
+        if (leaving_.load(std::memory_order_relaxed))
+        {
+            return;
+        }
+
+        if (!parcelset::detail::finish_calls_to_leaving_locality(
+                locality_id, connection_cache_removal_timeout))
+        {
+            LRT_(warning).format(
+                "runtime_support::finish_calls_to_leaving_locality: there are "
+                "still calls to locality {}, which is about to leave",
+                locality_id);
+        }
+#endif
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
     void runtime_support::run()
     {
         std::unique_lock<std::mutex> l(mtx_);
@@ -2026,6 +2054,9 @@ namespace hpx::components::server {
         terminated_ = false;
         force_disconnected_ = false;
         shutdown_all_invoked_.store(false);
+
+        // Relaxed is enough: no other locality is connected yet.
+        leaving_.store(false, std::memory_order_relaxed);
         {
             std::lock_guard<hpx::spinlock> el(error_shutdown_mtx_);
             error_shutdown_ = error_shutdown_state{};
@@ -2317,6 +2348,40 @@ namespace hpx::components::server {
         }
     }
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+    void runtime_support::tell_others_of_leaving()
+    {
+        using action_type = finish_calls_to_leaving_locality_action;
+
+        std::vector<hpx::id_type> const others = find_remote_localities();
+
+        // Tells the others that wait for this locality that it doesn't wait
+        // for them. Only set here: before, a thread may wait for a call.
+        leaving_.store(true, std::memory_order_relaxed);
+
+        std::vector<hpx::future<void>> finished;
+        finished.reserve(others.size());
+        for (hpx::id_type const& id : others)
+        {
+            // on a thread of its own, see post_notification
+            finished.emplace_back(
+                hpx::async([id, here = agas::get_locality_id()] {
+                    return hpx::async(action_type(), id, here);
+                }));
+        }
+
+        // An unreachable locality mustn't keep this one from leaving. The
+        // others give up after the same time. An error means that there is
+        // nobody to wait for.
+        auto const deadline =
+            std::chrono::steady_clock::now() + connection_cache_removal_timeout;
+        for (hpx::future<void> const& f : finished)
+        {
+            f.wait_until(deadline);
+        }
+    }
+#endif
+
     void runtime_support::stop(double timeout, hpx::id_type const& respond_to,
         bool remove_from_remote_caches, bool force_disconnect)
     {
@@ -2413,6 +2478,29 @@ namespace hpx::components::server {
                             shutdown_check_count, duration_timeout,
                             "runtime_support::stop");
                     }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+                    // This locality has nothing to do anymore, but calls may
+                    // be on their way to it still. It would drop the ones that
+                    // arrive after its threads have stopped, and their callers
+                    // would wait forever. Leave once the others have the
+                    // results of all calls they made.
+                    if (remove_from_remote_caches && !force_disconnect)
+                    {
+                        // This is best effort: whatever fails here mustn't
+                        // keep this locality from leaving. Another one may
+                        // have left just now, for instance, and can't be
+                        // resolved anymore.
+                        hpx::detail::try_catch_exception_ptr(
+                            [&] { tell_others_of_leaving(); },
+                            [](std::exception_ptr const& e) {
+                                LRT_(warning).format(
+                                    "runtime_support::stop: could not tell the "
+                                    "other localities that this one leaves: {}",
+                                    hpx::get_error_what(e));
+                            });
+                    }
+#endif
 
                     // Drop the locality from the partition table.
                     naming::gid_type const here =

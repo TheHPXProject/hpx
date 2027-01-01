@@ -78,7 +78,10 @@ namespace hpx::detail {
                 locality != agas::get_locality_id())
             {
                 // the object lives on the locality managing its id
-                shared_state.track(locality);
+                if (!shared_state.track(locality))
+                {
+                    return;    // completed already, the locality is leaving
+                }
             }
 
             try
