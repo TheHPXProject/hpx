@@ -176,8 +176,8 @@ void test_zero_copy_receive()
         {
             if (sent[i].type_ != chunk_type::chunk_type_index)
             {
-                std::memcpy(
-                    received[i].data_.pos_, sent[i].data(), sent[i].size_);
+                std::memcpy(received[i].data_.pos_,
+                    std::as_const(sent[i]).data(), sent[i].size_);
                 ++chunks;
             }
         }
