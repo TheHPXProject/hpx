@@ -22,6 +22,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <exception>
+#include <functional>
 #include <iterator>
 #include <list>
 #include <type_traits>
@@ -494,13 +495,13 @@ namespace hpx::parallel::detail {
 namespace hpx::segmented {
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename FwdIter1,
-        typename FwdIter2, typename Op>
+        typename FwdIter2, typename Op = std::minus<>>
         requires(hpx::execution_policy<ExPolicy> &&
             hpx::segmented_iterator<FwdIter1> &&
             hpx::segmented_iterator<FwdIter2>)
     hpx::parallel::util::detail::algorithm_result_t<ExPolicy, FwdIter2>
     hpx_invoke(hpx::adjacent_difference_t, ExPolicy&& policy, FwdIter1 first,
-        FwdIter1 last, FwdIter2 dest, Op&& op)
+        FwdIter1 last, FwdIter2 dest, Op&& op = Op())
     {
         static_assert(std::forward_iterator<FwdIter1>,
             "Requires at least forward iterator.");
@@ -525,13 +526,14 @@ namespace hpx::segmented {
             HPX_FORWARD(Op, op), is_seq());
     }
 
-    HPX_CXX_EXPORT template <typename InIter1, typename InIter2, typename Op>
+    HPX_CXX_EXPORT template <typename InIter1, typename InIter2,
+        typename Op = std::minus<>>
         requires(hpx::traits::is_iterator_v<InIter1> &&
             hpx::traits::is_segmented_iterator_v<InIter1> &&
             hpx::traits::is_iterator_v<InIter2> &&
             hpx::traits::is_segmented_iterator_v<InIter2>)
     InIter2 hpx_invoke(hpx::adjacent_difference_t, InIter1 first, InIter1 last,
-        InIter2 dest, Op&& op)
+        InIter2 dest, Op&& op = Op())
     {
         static_assert(
             std::input_iterator<InIter1>, "Requires at least input iterator.");

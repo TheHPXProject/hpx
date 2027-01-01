@@ -418,10 +418,12 @@ namespace hpx::segmented {
     HPX_CXX_EXPORT template <typename T>
     using minmax_element_result = hpx::parallel::util::min_max_result<T>;
 
-    HPX_CXX_EXPORT template <typename SegIter, typename F>
+    HPX_CXX_EXPORT template <typename SegIter,
+        typename F = hpx::parallel::detail::less>
         requires(hpx::traits::is_iterator_v<SegIter> &&
             hpx::traits::is_segmented_iterator_v<SegIter>)
-    SegIter hpx_invoke(hpx::min_element_t, SegIter first, SegIter last, F&& f)
+    SegIter hpx_invoke(
+        hpx::min_element_t, SegIter first, SegIter last, F&& f = F())
     {
         static_assert((std::forward_iterator<SegIter>),
             "Requires at least forward iterator.");
@@ -440,12 +442,13 @@ namespace hpx::segmented {
             hpx::identity_v, std::true_type{});
     }
 
-    HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter, typename F>
+    HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter,
+        typename F = hpx::parallel::detail::less>
         requires(
             hpx::execution_policy<ExPolicy> && hpx::segmented_iterator<SegIter>)
     hpx::parallel::util::detail::algorithm_result_t<ExPolicy, SegIter>
     hpx_invoke(hpx::min_element_t, ExPolicy&& policy, SegIter first,
-        SegIter last, F&& f)
+        SegIter last, F&& f = F())
     {
         static_assert((std::forward_iterator<SegIter>),
             "Requires at least forward iterator.");
@@ -467,10 +470,12 @@ namespace hpx::segmented {
             hpx::identity_v, is_seq());
     }
 
-    HPX_CXX_EXPORT template <typename SegIter, typename F>
+    HPX_CXX_EXPORT template <typename SegIter,
+        typename F = hpx::parallel::detail::less>
         requires(hpx::traits::is_iterator_v<SegIter> &&
             hpx::traits::is_segmented_iterator_v<SegIter>)
-    SegIter hpx_invoke(hpx::max_element_t, SegIter first, SegIter last, F&& f)
+    SegIter hpx_invoke(
+        hpx::max_element_t, SegIter first, SegIter last, F&& f = F())
     {
         static_assert((std::forward_iterator<SegIter>),
             "Requires at least forward iterator.");
@@ -489,12 +494,13 @@ namespace hpx::segmented {
             hpx::identity_v, std::true_type{});
     }
 
-    HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter, typename F>
+    HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter,
+        typename F = hpx::parallel::detail::less>
         requires(
             hpx::execution_policy<ExPolicy> && hpx::segmented_iterator<SegIter>)
     hpx::parallel::util::detail::algorithm_result_t<ExPolicy, SegIter>
     hpx_invoke(hpx::max_element_t, ExPolicy&& policy, SegIter first,
-        SegIter last, F&& f)
+        SegIter last, F&& f = F())
     {
         static_assert((std::forward_iterator<SegIter>),
             "Requires at least forward iterator.");
@@ -516,11 +522,12 @@ namespace hpx::segmented {
             hpx::identity_v, is_seq());
     }
 
-    HPX_CXX_EXPORT template <typename SegIter, typename F>
+    HPX_CXX_EXPORT template <typename SegIter,
+        typename F = hpx::parallel::detail::less>
         requires(hpx::traits::is_iterator_v<SegIter> &&
             hpx::traits::is_segmented_iterator_v<SegIter>)
     minmax_element_result<SegIter> hpx_invoke(
-        hpx::minmax_element_t, SegIter first, SegIter last, F&& f)
+        hpx::minmax_element_t, SegIter first, SegIter last, F&& f = F())
     {
         static_assert((std::forward_iterator<SegIter>),
             "Requires at least forward iterator.");
@@ -539,13 +546,14 @@ namespace hpx::segmented {
             hpx::identity_v, std::true_type{});
     }
 
-    HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter, typename F>
+    HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter,
+        typename F = hpx::parallel::detail::less>
         requires(
             hpx::execution_policy<ExPolicy> && hpx::segmented_iterator<SegIter>)
     hpx::parallel::util::detail::algorithm_result_t<ExPolicy,
         minmax_element_result<SegIter>>
     hpx_invoke(hpx::minmax_element_t, ExPolicy&& policy, SegIter first,
-        SegIter last, F&& f)
+        SegIter last, F&& f = F())
     {
         static_assert((std::forward_iterator<SegIter>),
             "Requires at least forward iterator.");

@@ -282,7 +282,8 @@ namespace hpx::parallel::detail {
 // The segmented iterators we support all live in namespace hpx::segmented
 namespace hpx::segmented {
 
-    HPX_CXX_EXPORT template <typename InIter, typename Pred>
+    HPX_CXX_EXPORT template <typename InIter,
+        typename Pred = hpx::parallel::detail::equal_to>
         requires(hpx::traits::is_iterator_v<InIter> &&
             hpx::traits::is_segmented_iterator_v<InIter>)
     InIter hpx_invoke(
@@ -306,13 +307,14 @@ namespace hpx::segmented {
             hpx::identity_v, std::true_type());
     }
 
-    HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter, typename Pred>
+    HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter,
+        typename Pred = hpx::parallel::detail::equal_to>
         requires(hpx::is_execution_policy_v<ExPolicy> &&
             hpx::traits::is_iterator_v<SegIter> &&
             hpx::traits::is_segmented_iterator_v<SegIter>)
     hpx::parallel::util::detail::algorithm_result_t<ExPolicy, SegIter>
     hpx_invoke(hpx::adjacent_find_t, ExPolicy&& policy, SegIter first,
-        SegIter last, Pred&& pred)
+        SegIter last, Pred&& pred = Pred())
     {
         static_assert((std::forward_iterator<SegIter>),
             "Requires at least forward iterator.");

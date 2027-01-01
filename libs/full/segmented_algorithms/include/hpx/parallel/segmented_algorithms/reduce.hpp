@@ -18,6 +18,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <exception>
+#include <functional>
 #include <iterator>
 #include <list>
 #include <numeric>
@@ -187,13 +188,15 @@ namespace hpx::parallel::detail {
 // The segmented iterators we support all live in namespace hpx::segmented
 namespace hpx ::segmented {
 
-    HPX_CXX_EXPORT template <typename InIterB, typename InIterE, typename T,
-        typename F>
+    HPX_CXX_EXPORT template <typename InIterB, typename InIterE,
+        typename T = typename std::iterator_traits<InIterB>::value_type,
+        typename F = std::plus<>>
         requires(hpx::traits::is_iterator_v<InIterB> &&
             hpx::traits::is_segmented_iterator_v<InIterB> &&
             hpx::traits::is_iterator_v<InIterE> &&
             hpx::traits::is_segmented_iterator_v<InIterE>)
-    T hpx_invoke(hpx::reduce_t, InIterB first, InIterE last, T init, F&& f)
+    T hpx_invoke(
+        hpx::reduce_t, InIterB first, InIterE last, T init = T(), F&& f = F())
     {
         static_assert(
             std::input_iterator<InIterB>, "Requires at least input iterator.");
@@ -212,13 +215,15 @@ namespace hpx ::segmented {
     }
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename InIterB,
-        typename InIterE, typename T, typename F>
+        typename InIterE,
+        typename T = typename std::iterator_traits<InIterB>::value_type,
+        typename F = std::plus<>>
         requires(hpx::execution_policy<ExPolicy> &&
             hpx::segmented_iterator<InIterB> &&
             hpx::segmented_iterator<InIterE>)
     parallel::util::detail::algorithm_result_t<ExPolicy, T> hpx_invoke(
-        hpx::reduce_t, ExPolicy&& policy, InIterB first, InIterE last, T init,
-        F&& f)
+        hpx::reduce_t, ExPolicy&& policy, InIterB first, InIterE last,
+        T init = T(), F&& f = F())
     {
         static_assert(
             std::input_iterator<InIterB>, "Requires at least input iterator.");
