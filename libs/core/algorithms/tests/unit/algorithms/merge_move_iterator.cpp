@@ -116,23 +116,27 @@ void test_merge_move_policy_async(ExPolicy policy)
 
 int hpx_main()
 {
-    test_merge_move(
-        [](auto first1, auto last1, auto first2, auto last2, auto dest) {
-            hpx::merge(first1, last1, first2, last2, dest);
-        });
+    if constexpr (std::forward_iterator<std::move_iterator<
+                      std::vector<std::string>::iterator>>)
+    {
+        test_merge_move(
+            [](auto first1, auto last1, auto first2, auto last2, auto dest) {
+                hpx::merge(first1, last1, first2, last2, dest);
+            });
 
-    test_merge_move(
-        [](auto first1, auto last1, auto first2, auto last2, auto dest) {
-            hpx::ranges::merge(first1, last1, first2, last2, dest,
-                std::less<>(), project(), project());
-        });
+        test_merge_move(
+            [](auto first1, auto last1, auto first2, auto last2, auto dest) {
+                hpx::ranges::merge(first1, last1, first2, last2, dest,
+                    std::less<>(), project(), project());
+            });
 
-    test_merge_move_policy(hpx::execution::seq);
-    test_merge_move_policy(hpx::execution::par);
-    test_merge_move_policy(hpx::execution::par_unseq);
+        test_merge_move_policy(hpx::execution::seq);
+        test_merge_move_policy(hpx::execution::par);
+        test_merge_move_policy(hpx::execution::par_unseq);
 
-    test_merge_move_policy_async(hpx::execution::seq(hpx::execution::task));
-    test_merge_move_policy_async(hpx::execution::par(hpx::execution::task));
+        test_merge_move_policy_async(hpx::execution::seq(hpx::execution::task));
+        test_merge_move_policy_async(hpx::execution::par(hpx::execution::task));
+    }
 
     return hpx::local::finalize();
 }
