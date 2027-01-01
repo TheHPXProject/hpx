@@ -1162,6 +1162,8 @@ namespace hpx::parallel::detail {
             Sent end, Pred& pred, Proj1& proj1, Proj2& proj2)
         {
             using value_type = std::iter_value_t<Iter>;
+            // Measurements favored combined masks for 2- and 4-byte keys
+            // and scans of at least 64 elements.
             if constexpr (std::contiguous_iterator<Iter> &&
                 std::contiguous_iterator<Needle> &&
                 std::sized_sentinel_for<Sent, Needle> &&
