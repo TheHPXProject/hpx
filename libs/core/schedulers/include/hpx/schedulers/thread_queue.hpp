@@ -799,6 +799,12 @@ namespace hpx::threads::policies {
 
         ~thread_queue()
         {
+            // Threads may still be on the list of terminated ones, e.g. if
+            // something outside the pool held the last reference until the
+            // workers had left. This frees them, or moves them to the heaps
+            // below.
+            cleanup_terminated(true);
+
             for (auto const& t : thread_heap_small_)
                 deallocate(get_thread_id_data(t));
 

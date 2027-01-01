@@ -272,6 +272,14 @@ namespace hpx::threads::detail {
         {
             if (scheduler_.SchedulingPolicy::may_leave())
             {
+                // Another worker may have ended threads of this one's queues
+                // after this one had started to wait. No worker runs threads
+                // anymore. What something outside the pool adds later, as it
+                // held the last reference to a thread, is left to the
+                // destructor of the queue.
+                scheduler_.SchedulingPolicy::cleanup_terminated(
+                    num_thread_, true);
+
                 this_state.store(hpx::state::stopped);
                 return true;
             }
