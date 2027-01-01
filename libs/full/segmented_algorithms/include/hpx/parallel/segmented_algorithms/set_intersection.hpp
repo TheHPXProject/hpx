@@ -93,8 +93,8 @@ namespace hpx::parallel::detail {
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    // Waits for the given operations if there are as many as the policy allows
-    // at the same time.
+    // If there are as many operations as the policy allows at the same time,
+    // waits until at least one of them has finished, and removes those.
     HPX_CXX_EXPORT template <typename ExPolicy,
         bool OneByOne = hpx::is_sequenced_execution_policy_v<ExPolicy>>
     void limit_set_intersection_window(
@@ -103,8 +103,17 @@ namespace hpx::parallel::detail {
         constexpr std::size_t limit = OneByOne ? 1 : set_intersection_window;
         if (pending.size() >= limit)
         {
-            wait_for_started(pending);
-            get_capture_results<ExPolicy>(std::exchange(pending, {}));
+            hpx::wait_any_nothrow(pending);
+
+            std::vector<hpx::future<std::size_t>> finished;
+            std::vector<hpx::future<std::size_t>> running;
+            for (auto& operation : pending)
+            {
+                (operation.is_ready() ? finished : running)
+                    .push_back(HPX_MOVE(operation));
+            }
+            pending = HPX_MOVE(running);
+            get_capture_results<ExPolicy>(HPX_MOVE(finished));
         }
     }
 
