@@ -9,8 +9,11 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/algorithms.hpp>
+#include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/modules/runtime_distributed.hpp>
 
+#include <hpx/parallel/segmented_algorithms/detail/capture_dispatch.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/dispatch.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -219,10 +222,120 @@ namespace hpx::parallel::detail {
             },
             HPX_MOVE(segments)));
     }
+
+    // Compare on the haystack owner. A match shortens the prefix that the
+    // remaining needle partitions must search.
+    template <typename LocalIter>
+    struct find_first_of_part
+      : algorithm<find_first_of_part<LocalIter>, LocalIter>
+    {
+        constexpr find_first_of_part() noexcept
+          : algorithm<find_first_of_part, LocalIter>("find_first_of_part")
+        {
+        }
+
+        template <typename Policy, typename Iter, typename Needles>
+        static Iter sequential(
+            Policy policy, Iter first, Iter last, Needles const& needles)
+        {
+            auto const& [ranges, pred] = needles;
+            auto const here = hpx::find_here();
+            for (auto const& range : ranges)
+            {
+                using needle_iterator = std::decay_t<decltype(range.first)>;
+                using traits = hpx::traits::segmented_local_iterator_traits<
+                    needle_iterator>;
+                using value_type = std::iter_value_t<needle_iterator>;
+                if (get_partition_locality(range.partition_id) == here)
+                {
+                    last = hpx::find_first_of(policy, first, last,
+                        traits::local(range.first), traits::local(range.last),
+                        pred);
+                }
+                else
+                {
+                    using difference = std::iter_difference_t<needle_iterator>;
+                    constexpr auto limit = static_cast<difference>(
+                        max_capture_batch_elements<value_type, value_type>());
+                    for (auto begin = range.first;
+                        begin != range.last && first != last;)
+                    {
+                        auto end = std::next(begin,
+                            (std::min) (std::distance(begin, range.last),
+                                limit));
+                        auto captured = get_capture_result<Policy>(
+                            capture_async<value_type, needle_iterator>(
+                                range.partition_id,
+                                {{0, {range.partition_id, begin, end}}}));
+                        using reference = std::iter_reference_t<
+                            typename traits::local_raw_iterator>;
+                        using values_type = decltype(captured.values);
+                        std::conditional_t<
+                            std::is_const_v<std::remove_reference_t<reference>>,
+                            values_type const, values_type>& values =
+                            captured.values;
+                        last = hpx::find_first_of(policy, first, last,
+                            values.begin(), values.end(), pred);
+                        begin = end;
+                    }
+                }
+                if (last == first)
+                    break;
+            }
+            return last;
+        }
+
+        template <typename Policy, typename Iter, typename Needles>
+        static Iter parallel(
+            Policy policy, Iter first, Iter last, Needles const& needles)
+        {
+            return sequential(HPX_MOVE(policy), first, last, needles);
+        }
+    };
 }    // namespace hpx::parallel::detail
 
 // The segmented iterators we support all live in namespace hpx::segmented
 namespace hpx::segmented {
+
+    HPX_CXX_EXPORT template <hpx::execution_policy Policy,
+        hpx::segmented_iterator Iter, hpx::segmented_iterator Needle,
+        typename Pred = hpx::parallel::detail::equal_to>
+    auto hpx_invoke(hpx::find_first_of_t, Policy policy, Iter first, Iter last,
+        Needle s_first, Needle s_last, Pred pred = {})
+    {
+        using result = parallel::util::detail::algorithm_result<Policy, Iter>;
+        if (first == last || s_first == s_last)
+            return result::get(HPX_MOVE(last));
+
+        auto run = [=, pred = HPX_MOVE(pred)]() mutable {
+            using local_iterator =
+                typename hpx::traits::segmented_iterator_traits<
+                    Iter>::local_iterator;
+            return parallel::detail::segmented_find(
+                parallel::detail::find_first_of_part<local_iterator>{},
+                hpx::execution::experimental::to_non_task(policy), first, last,
+                std::make_pair(
+                    parallel::detail::make_partition_ranges(s_first, s_last),
+                    HPX_MOVE(pred)),
+                hpx::is_sequenced_execution_policy<Policy>{});
+        };
+
+        if constexpr (hpx::is_async_execution_policy_v<Policy>)
+            return result::get(hpx::parallel::execution::async_execute(
+                policy.executor(), HPX_MOVE(run)));
+        else
+            return result::get(run());
+    }
+
+    HPX_CXX_EXPORT template <hpx::segmented_iterator Iter,
+        hpx::segmented_iterator Needle,
+        typename Pred = hpx::parallel::detail::equal_to>
+    Iter hpx_invoke(hpx::find_first_of_t tag, Iter first, Iter last,
+        Needle s_first, Needle s_last, Pred pred = {})
+    {
+        return hpx_invoke(tag, hpx::execution::seq, first, last, s_first,
+            s_last, HPX_MOVE(pred));
+    }
 
     HPX_CXX_EXPORT template <typename SegIter, typename T>
         requires(hpx::traits::is_iterator_v<SegIter> &&
