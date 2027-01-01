@@ -271,6 +271,14 @@ Breaking changes
   types that are named automatically. Registering two types under the same
   serialization name now throws a ``serialization_error``; give one of them
   another name with ``HPX_SERIALIZATION_REGISTER_CLASS_NAME``.
+- The outdated component for the performance counter
+  ``/runtime/average_power`` has been removed, together with its CMake option
+  ``HPX_WITH_POWER_COUNTER``. It needed the Power API library (``pwr``) and was
+  off by default. On Linux, two new counters need no other library:
+  ``/sensors/energy`` returns the energy the x86 processors of a machine have
+  used (see :ref:`its description <energy_sensor_counter>`), ``/sensors/power``
+  the current power of a device that has a sensor in ``/sys/class/hwmon`` (see
+  :ref:`its description <power_sensor_counter>`).
 - The deprecated Vc backend of the data-parallel algorithms has been removed
   (``HPX_WITH_DATAPAR_BACKEND=VC``, ``HPX_WITH_DATAPAR_VC_NO_LIBRARY``,
   ``HPX_HAVE_DATAPAR_VC``). Use ``EVE``, which supports MSVC now, or

@@ -1538,14 +1538,18 @@ should set that locale only after |hpx| has started.
 The ``hpx.sensors`` configuration section
 ............................................
 
-These settings are for the performance counter ``/sensors/power`` (see
-:ref:`its description <power_sensor_counter>`), which is available on Linux only.
+These settings are for the performance counters ``/sensors/power`` (see
+:ref:`its description <power_sensor_counter>`) and ``/sensors/energy`` (see
+:ref:`its description <energy_sensor_counter>`), which are available on Linux
+only. Normally none of them has to be set.
 
 .. code-block:: ini
 
     [hpx.sensors]
-    path = /sys/class/hwmon
-    max_power = 0
+    path = /sys
+
+    [hpx.sensors.max_power]
+    <device> = <watts>
 
 .. _ini_hpx_sensors:
 
@@ -1554,26 +1558,33 @@ These settings are for the performance counter ``/sensors/power`` (see
    * * Property
      * Description
    * * ``hpx.sensors.path``
-     * The directory with a directory for each device that has sensors. The
-       default is ``/sys/class/hwmon``.
-   * * ``hpx.sensors.max_power``
+     * The directory where Linux shows its devices. The sensors for the power
+       are looked for in ``class/hwmon`` there, the events for the energy of the
+       processors in ``bus/event_source/devices/power``. The default is
+       ``/sys``. Another one is mainly useful for tests.
+   * * ``hpx.sensors.max_power.<device>``
      * A device that has failed can show an impossibly high value, and reading
-       from it may be harmful. If this is a number of watts, a value above it is
-       invalid, and the process doesn't read the sensor again after the first
-       time that it doesn't get a valid value in time. Other processes, for
-       instance other localities on the same machine, can still read it, and so
-       can a new start of the application, or a counter created after the device
-       got another directory. The setting is used when a counter is created, so
-       it has no effect on counters that exist already. It is taken from the
-       configuration of the :term:`locality` that has the device.
-       ``/statistics`` counters go on with the values they have. The default is
-       ``0``, no limit.
+       from it may be harmful. If a number of watts is set for a device, a value
+       above it is invalid, and the process doesn't read the sensor again after
+       the first time that it doesn't get a valid value in time. Other
+       processes, for instance other localities on the same machine, can still
+       read it, and so can a new start of the application, or a counter created
+       after the device got another directory. ``<device>`` is the name of the
+       device or of its directory in ``/sys/class/hwmon``. The limit holds
+       whichever of the two names the counter uses; if both have one, the lower
+       one counts. The setting is used when a counter is created, so it has no
+       effect on counters that exist already. It is taken from the configuration
+       of the :term:`locality` that has the device. ``/statistics`` counters go
+       on with the values they have. ``0`` means no limit, which is the default
+       for all devices but ``blackhole``, for which it is ``600``. Only a
+       setting for the name ``blackhole`` can raise or remove that one. A name
+       with a dot in it needs the full key, it can't be used in a section.
 
 |hpx| doesn't know these settings before it has loaded the component that uses
 them. So on the command line they need ``!=`` instead of ``=``, as in
-``--hpx:ini=hpx.sensors.max_power!=300``. A misspelt name is not noticed then.
-The log of |hpx| tells the limit when a counter is created (level ``info``), and
-why a sensor isn't read any more (level ``warning``).
+``--hpx:ini=hpx.sensors.max_power.amdgpu!=300``. A misspelt name is not noticed
+then. The log of |hpx| tells the limit when a counter is created (level
+``info``), and why a sensor isn't read any more (level ``warning``).
 
 The ``hpx.components`` configuration section
 ............................................
