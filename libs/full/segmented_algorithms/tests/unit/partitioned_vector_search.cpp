@@ -1,0 +1,101 @@
+//  Copyright (c) 2027 Divyanshi Talreja
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#include <hpx/config.hpp>
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+#include <hpx/hpx_main.hpp>
+#include <hpx/include/partitioned_vector_predef.hpp>
+#include <hpx/include/runtime.hpp>
+#include <hpx/modules/algorithms.hpp>
+#include <hpx/modules/segmented_algorithms.hpp>
+#include <hpx/modules/testing.hpp>
+
+#include <algorithm>
+#include <stdexcept>
+#include <vector>
+
+#if defined(HPX_HAVE_STATIC_LINKING)
+HPX_REGISTER_PARTITIONED_VECTOR(int)
+#endif
+
+struct compare_magnitude
+{
+    bool operator()(int a, int b) const
+    {
+        return a == -b;
+    }
+};
+
+struct throw_on_compare
+{
+    bool operator()(int, int) const
+    {
+        throw std::runtime_error("comparison");
+    }
+};
+
+struct remote_equal
+{
+    bool operator()(int a, int b) const
+    {
+        return hpx::get_locality_id() != 0 && a == b;
+    }
+};
+
+int main()
+{
+    auto sites = hpx::find_all_localities();
+    // The first and last matches span partition boundaries; they overlap.
+    std::vector<int> values{9, 4, 1, 2, 1, 2, 1, 2, 8, 0};
+    hpx::partitioned_vector<int> input(
+        values.size(), hpx::container_layout(5, sites));
+    std::copy(values.begin(), values.end(), input.begin());
+    std::reverse(sites.begin(), sites.end());
+    std::vector<int> keys{9, 1, 2, 1, 2, 9};
+    hpx::partitioned_vector<int> pattern(
+        keys.size(), hpx::container_layout(3, sites));
+    std::copy(keys.begin(), keys.end(), pattern.begin());
+
+    auto a = input.cbegin(), b = input.cend();
+    auto x = pattern.cbegin() + 1, y = pattern.cend() - 1;
+    auto expected = a +
+        (std::search(
+             values.begin(), values.end(), keys.begin() + 1, keys.end() - 1) -
+            values.begin());
+    using namespace hpx::execution;
+    HPX_TEST(hpx::search(a, b, x, y) == expected);
+    HPX_TEST(hpx::search(par, a + 1, b - 1, x, y) == expected);
+    HPX_TEST(hpx::search(seq(task), a, b, x, y).get() == expected);
+    HPX_TEST(hpx::search(par(task), a, b, x, y).get() == expected);
+    HPX_TEST(hpx::search(seq, a, b, x, x) == a);
+    HPX_TEST(hpx::search(par, a, a + 2, x, y) == a + 2);
+    HPX_TEST(hpx::search(par, a, b, x - 1, y + 1) == b);
+
+    std::transform(
+        keys.begin(), keys.end(), pattern.begin(), [](int v) { return -v; });
+    HPX_TEST(hpx::search(par, a, b, x, y, compare_magnitude{}) == expected);
+    auto failure = hpx::search(par(task), a, b, x, y, throw_on_compare{});
+    bool caught = false;
+    try
+    {
+        failure.get();
+    }
+    catch (hpx::exception_list const&)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
+    if (sites.size() > 1)
+    {
+        // A caller-side traversal would never satisfy this predicate.
+        hpx::partitioned_vector<int> remote(6, 4,
+            hpx::container_layout(std::vector<hpx::id_type>{sites.front()}));
+        HPX_TEST(hpx::search(remote.cbegin(), remote.cend(), remote.cbegin(),
+                     remote.cbegin() + 2, remote_equal{}) == remote.cbegin());
+    }
+    return hpx::util::report_errors();
+}
+#endif
