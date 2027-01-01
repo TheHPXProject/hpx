@@ -1,4 +1,4 @@
-//  Copyright (c) 2016-2025 Hartmut Kaiser
+//  Copyright (c) 2016-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -528,11 +528,7 @@ namespace hpx::plugins::parcel {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    // This function will be registered as a startup function for HPX below.
-    //
-    // That means it will be executed in a HPX-thread before hpx_main, but after
-    // the runtime has been initialized and started.
-    void startup()
+    void install_coalescing_counter_types()
     {
         using namespace hpx::performance_counters;
 
@@ -585,24 +581,6 @@ namespace hpx::plugins::parcel {
         // automatically.
         install_counter_types(counter_types, std::size(counter_types));
     }
-
-    ///////////////////////////////////////////////////////////////////////////
-    bool get_startup(
-        hpx::startup_function_type& startup_func, bool& pre_startup)
-    {
-        // return our startup-function if performance counters are required
-        startup_func = startup;    // function to run during startup
-        pre_startup = true;        // run 'startup' as pre-startup function
-        return true;
-    }
 }    // namespace hpx::plugins::parcel
-
-///////////////////////////////////////////////////////////////////////////////
-// Register a startup function which will be called as a HPX-thread during
-// runtime startup. We use this function to register our performance counter
-// type and performance counter instances.
-//
-// Note that this macro can be used not more than once in one module.
-HPX_REGISTER_STARTUP_MODULE_DYNAMIC(hpx::plugins::parcel::get_startup)
 
 #endif

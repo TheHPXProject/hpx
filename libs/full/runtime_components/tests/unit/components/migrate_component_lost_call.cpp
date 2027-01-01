@@ -121,11 +121,12 @@ struct fail_forwarded_write : hpx::parcelset::policies::message_handler
 template <>
 struct hpx::traits::action_message_handler<read_forwarded_action>
 {
-    static hpx::parcelset::policies::message_handler* call(
-        hpx::parcelset::locality const&) noexcept
+    static std::shared_ptr<hpx::parcelset::policies::message_handler> call(
+        hpx::parcelset::locality const&)
     {
-        static fail_forwarded_write handler;
-        return fail_forwarded_write::armed.exchange(false) ? &handler : nullptr;
+        if (fail_forwarded_write::armed.exchange(false))
+            return std::make_shared<fail_forwarded_write>();
+        return nullptr;
     }
 };
 

@@ -81,13 +81,18 @@ namespace hpx::parallel::detail {
                     found = true;
                     output = traits::compose(sit, out);
                 }
-            }
-            FwdIter ending = traits::compose(sit, std::prev(end));
-            if (!found &&
-                HPX_INVOKE(pred_projected, *ending, *std::next(ending)))
-            {
-                found = true;
-                output = traits::compose(sit, std::prev(end));
+
+                if (!found)
+                {
+                    FwdIter const ending = traits::compose(sit, std::prev(end));
+                    FwdIter const next_elem = std::next(ending);
+                    if (next_elem != last &&
+                        HPX_INVOKE(pred_projected, *ending, *next_elem))
+                    {
+                        found = true;
+                        output = ending;
+                    }
+                }
             }
 
             // handle all the full partitions
@@ -107,15 +112,17 @@ namespace hpx::parallel::detail {
                             output = traits::compose(sit, out);
                             break;
                         }
-                    }
-                    ending = traits::compose(sit, std::prev(end));
-                    if (HPX_INVOKE(
-                            pred_projected, *ending, *std::next(ending)) &&
-                        !found)
-                    {
-                        found = true;
-                        output = traits::compose(sit, std::prev(end));
-                        break;
+
+                        FwdIter const ending =
+                            traits::compose(sit, std::prev(end));
+                        FwdIter const next_elem = std::next(ending);
+                        if (next_elem != last &&
+                            HPX_INVOKE(pred_projected, *ending, *next_elem))
+                        {
+                            found = true;
+                            output = ending;
+                            break;
+                        }
                     }
                 }
             }
@@ -249,12 +256,14 @@ namespace hpx::parallel::detail {
                     ExPolicy>::call(r, errors);
                 std::vector<FwdIter> res = hpx::unwrap(HPX_MOVE(r));
                 auto it = res.begin();
-                int i = 0;
+                std::size_t i = 0;
                 while (it != res.end())
                 {
                     if (*it != last)
                         return *it;
-                    if (HPX_INVOKE(pred_projected,
+                    // there is no boundary after the last segment
+                    if (i != between_segments.size() &&
+                        HPX_INVOKE(pred_projected,
                             *std::prev(between_segments[i]),
                             *(between_segments[i])))
                     {

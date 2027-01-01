@@ -8,7 +8,6 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/futures.hpp>
-#include <hpx/modules/performance_counters.hpp>
 #include <hpx/modules/synchronization.hpp>
 
 #include <atomic>
@@ -88,23 +87,3 @@ namespace hpx::performance_counters::sensors {
         std::thread thread_;
     };
 }    // namespace hpx::performance_counters::sensors
-
-namespace hpx::performance_counters::sensors::server {
-
-    // The counter /sensors{locality#N/total}/power@<device>. HPX's raw_counter
-    // doesn't fit, it has no way to say that there is no value.
-    class power_sensor : public base_performance_counter<power_sensor>
-    {
-    public:
-        // Components have to be default constructible.
-        power_sensor() = default;
-
-        power_sensor(counter_info const& info, std::string const& path,
-            std::optional<std::int64_t> limit);
-
-        counter_value get_counter_value(bool reset);
-
-    private:
-        std::optional<sensor_reader> reader_;
-    };
-}    // namespace hpx::performance_counters::sensors::server
