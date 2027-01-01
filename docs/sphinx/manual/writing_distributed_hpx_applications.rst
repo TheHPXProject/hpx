@@ -1278,6 +1278,18 @@ Which is equivalent to::
         *it = count;
     }
 
+Segmented algorithms on partitioned vectors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Include ``<hpx/modules/segmented_algorithms.hpp>`` to use these overloads.
+Task policies return futures. A task policy bound to a scheduler executor
+returns a sender.
+
+* ``hpx::search_n`` finds the first run of matching values, including a
+  run that spans several partitions. Each owner searches its own elements.
+  Parallel policies combine chunk summaries locally before returning one
+  summary per partition.
+
 .. _partitioned_vector_views:
 
 Using views

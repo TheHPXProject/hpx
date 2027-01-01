@@ -10,6 +10,7 @@
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/iterator_support.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/capture_dispatch.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/segmented_policy.hpp>
 
@@ -33,6 +34,26 @@ namespace hpx::parallel::detail {
         std::ptrdiff_t found = -1;
     };
 
+    // Concatenate two consecutive ranges, preserving the earliest match.
+    inline equal_run_summary join_equal_runs(equal_run_summary left,
+        equal_run_summary const& right, std::ptrdiff_t count)
+    {
+        if (left.found < 0)
+        {
+            if (right.prefix >= count - left.suffix)
+                left.found = left.length - left.suffix;
+            else if (right.found >= 0)
+                left.found = left.length + right.found;
+        }
+        if (left.prefix == left.length)
+            left.prefix += right.prefix;
+        left.suffix = right.suffix == right.length ?
+            left.suffix + right.length :
+            right.suffix;
+        left.length += right.length;
+        return left;
+    }
+
     struct summarize_equal_run
       : algorithm<summarize_equal_run, equal_run_summary>
     {
@@ -45,7 +66,8 @@ namespace hpx::parallel::detail {
         template <typename Policy, typename Iter, typename Value, typename Pred,
             typename Proj>
         static equal_run_summary sequential(Policy, Iter first, Iter last,
-            std::ptrdiff_t count, Value const& value, Pred pred, Proj proj)
+            std::ptrdiff_t count, Value const& value, Pred pred, Proj proj,
+            std::ptrdiff_t)
         {
             equal_run_summary result;
             for (; first != last; ++first)
@@ -64,12 +86,45 @@ namespace hpx::parallel::detail {
             }
             return result;
         }
+
+        template <typename Policy, typename Iter, typename Value, typename Pred,
+            typename Proj>
+        static equal_run_summary parallel(Policy policy, Iter first, Iter last,
+            std::ptrdiff_t count, Value const& value, Pred pred, Proj proj,
+            std::ptrdiff_t chunk_size)
+        {
+            auto const length = std::distance(first, last);
+            auto const chunks =
+                length / chunk_size + (length % chunk_size != 0);
+            std::vector<equal_run_summary> summaries(
+                static_cast<std::size_t>(chunks));
+            auto begin = hpx::util::counting_iterator<std::ptrdiff_t>(0);
+#if defined(HPX_HAVE_DATAPAR)
+            auto const& scalar_policy =
+                hpx::execution::experimental::to_non_simd(policy);
+#else
+            auto const& scalar_policy = policy;
+#endif
+            hpx::transform(scalar_policy, begin, begin + chunks,
+                summaries.begin(), [=, &value](std::ptrdiff_t index) {
+                    auto const offset = index * chunk_size;
+                    auto lo = std::next(first, offset);
+                    auto hi =
+                        std::next(lo, (std::min) (chunk_size, length - offset));
+                    return sequential(
+                        policy, lo, hi, count, value, pred, proj, chunk_size);
+                });
+            equal_run_summary result;
+            for (auto const& part : summaries)
+                result = join_equal_runs(result, part, count);
+            return result;
+        }
     };
 
     template <typename Policy, typename Iter, typename Size, typename T,
         typename Pred, typename Proj>
     auto segmented_search_n(Policy policy, Iter first, Iter last, Size count,
-        T const& value, Pred pred, Proj proj)
+        T const& value, Pred pred, Proj proj, std::ptrdiff_t chunk_size = 65536)
     {
         using result = util::detail::algorithm_result<Policy, Iter>;
         if (count <= 0)
@@ -79,70 +134,46 @@ namespace hpx::parallel::detail {
         auto run = [=, pred = HPX_MOVE(pred), proj = HPX_MOVE(proj)]() mutable {
             auto sync = hpx::execution::experimental::to_non_task(policy);
             auto const needed = static_cast<std::ptrdiff_t>(count);
-            constexpr std::size_t window =
-                hpx::is_sequenced_execution_policy_v<Policy> ? 1 : 8;
+            equal_run_summary combined;
             std::vector<hpx::future<equal_run_summary>> pending;
-            pending.reserve(window);
-            auto position = first;
-            std::ptrdiff_t preceding = 0;
-            Iter found = last;
-            auto join = [&] {
-                wait_for_started(pending);
-                auto summaries =
-                    get_capture_results<Policy>(std::exchange(pending, {}));
-                for (auto const& summary : summaries)
-                {
-                    if (summary.prefix >= needed - preceding)
-                    {
-                        found = std::prev(position, preceding);
-                        break;
-                    }
-                    if (summary.found >= 0)
-                    {
-                        found = std::next(position, summary.found);
-                        break;
-                    }
-                    preceding = summary.suffix == summary.length ?
-                        preceding + summary.length :
-                        summary.suffix;
-                    std::advance(position, summary.length);
-                }
-                pending.reserve(window);
-            };
-
-            // Work is linear in the input length. Only prefix/suffix lengths
-            // and the first complete run travel back from the owners.
             hpx::detail::try_catch_exception_ptr(
                 [&] {
                     auto projected = HPX_INVOKE(proj, value);
-                    for (auto const& range : make_partition_ranges(first, last))
+                    auto ranges = make_partition_ranges(first, last);
+                    using is_seq = hpx::is_sequenced_execution_policy<Policy>;
+                    if constexpr (!is_seq::value)
+                        pending.reserve(ranges.size());
+                    for (auto const& range : ranges)
                     {
-                        for (auto begin = range.first; begin != range.last;)
+                        auto operation = dispatch_async(range.partition_id,
+                            summarize_equal_run{}, sync, is_seq{}, range.first,
+                            range.last, needed, projected, pred, proj,
+                            chunk_size);
+                        if constexpr (is_seq::value)
                         {
-                            constexpr std::ptrdiff_t limit = 65536;
-                            auto end = std::next(begin,
-                                (std::min) (limit,
-                                    std::distance(begin, range.last)));
-                            pending.emplace_back(dispatch_async(
-                                range.partition_id, summarize_equal_run{}, sync,
-                                std::true_type{}, begin, end, needed, projected,
-                                pred, proj));
-                            begin = end;
-                            if (pending.size() == window)
-                                join();
-                            if (found != last)
-                                return;
+                            combined = join_equal_runs(combined,
+                                get_capture_result<Policy>(HPX_MOVE(operation)),
+                                needed);
+                            if (combined.found >= 0)
+                                break;
                         }
+                        else
+                            pending.emplace_back(HPX_MOVE(operation));
                     }
-                    if (!pending.empty())
-                        join();
+                    if constexpr (!is_seq::value)
+                    {
+                        wait_for_started(pending);
+                        for (auto const& part :
+                            get_capture_results<Policy>(HPX_MOVE(pending)))
+                            combined = join_equal_runs(combined, part, needed);
+                    }
                 },
                 [&](std::exception_ptr e) {
                     wait_for_started(pending);
                     handle_exception<std::decay_t<decltype(sync)>>::call(
                         HPX_MOVE(e));
                 });
-            return found;
+            return combined.found < 0 ? last : std::next(first, combined.found);
         };
         if constexpr (hpx::is_async_execution_policy_v<Policy>)
             return result::get(hpx::parallel::execution::async_execute(

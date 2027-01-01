@@ -80,6 +80,18 @@ struct throw_on_needle
 
 int main()
 {
+    // Force multiple owner-local chunks in a single partition. The run
+    // starts in one chunk, fills the next, and finishes in a third.
+    hpx::partitioned_vector<int> one(12, 0,
+        hpx::container_layout(std::vector<hpx::id_type>{hpx::find_here()}));
+    for (int i = 2; i < 9; ++i)
+        one[i] = 1;
+    HPX_TEST(hpx::parallel::detail::segmented_search_n(hpx::execution::par,
+                 one.cbegin(), one.cend(), 7, 1, std::equal_to<int>{},
+                 hpx::identity{}, 3) == one.cbegin() + 2);
+    HPX_TEST(hpx::parallel::detail::segmented_search_n(hpx::execution::par,
+                 one.cbegin(), one.cend(), 8, 1, std::equal_to<int>{},
+                 hpx::identity{}, 3) == one.cend());
     auto sites = hpx::find_all_localities();
     std::vector<int> data{0, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 1};
     hpx::partitioned_vector<int> input(
