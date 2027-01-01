@@ -1282,8 +1282,10 @@ Segmented algorithms on partitioned vectors
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Include ``<hpx/modules/segmented_algorithms.hpp>`` to use these overloads.
-Task policies return futures. A task policy bound to a scheduler executor
-returns a sender.
+The partition-owner behavior below applies to the segmented overloads.
+Policies bound to a scheduler executor use generic algorithm dispatch.
+Task policies return futures with ``scheduler_executor`` and senders with
+``explicit_scheduler_executor``. Ordinary task policies return futures.
 
 * ``hpx::search`` and ``hpx::find_end`` find the first and last occurrence
   of a pattern, respectively. A match may span several partitions. Each
