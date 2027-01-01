@@ -1276,7 +1276,7 @@ namespace hpx::parallel::util {
             ///////////////////////////////////////////////////////////////////
             // handle sequences of non-futures
             template <typename Iter, typename F>
-            HPX_HOST_DEVICE HPX_FORCEINLINE static Iter call(
+            HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Iter call(
                 std::size_t base_idx, Iter start, std::size_t num, F&& f)
             {
                 if (num == 0)
