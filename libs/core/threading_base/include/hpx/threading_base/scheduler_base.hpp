@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2026 Hartmut Kaiser
+//  Copyright (c) 2007-2027 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -692,13 +692,14 @@ namespace hpx::threads::policies {
         // last one to wait finds all others waiting, so nobody creates or moves
         // threads while it counts them again. If none is left, may_leave
         // returns true from then on. Otherwise wait_for_leaving returns false,
-        // and this worker has to go on.
+        // and this worker has to go on. resume_work returns false if all may
+        // leave by now: then the worker keeps waiting, and leaves.
         //
         // abandon_scheduling_loop is for a worker that exits the loop in any
         // other way (on an error).
         void enter_scheduling_loop() noexcept;
         [[nodiscard]] bool wait_for_leaving();
-        void resume_work() noexcept;
+        [[nodiscard]] bool resume_work() noexcept;
         [[nodiscard]] bool may_leave() const noexcept
         {
             return (workers_in_loop_.load(std::memory_order_acquire) &
