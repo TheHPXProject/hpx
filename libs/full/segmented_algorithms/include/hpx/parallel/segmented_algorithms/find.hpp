@@ -225,7 +225,10 @@ namespace hpx::parallel::detail {
     }
 
     // Compare on the haystack owner. A match shortens the prefix that the
-    // remaining needle partitions must search.
+    // remaining needle partitions must search. Each haystack partition
+    // currently fetches its own batches of remote needles. Sharing them
+    // across partitions on one owner needs a per-invocation cache that also
+    // bounds the total retained needle data.
     template <typename LocalIter>
     struct find_first_of_part
       : algorithm<find_first_of_part<LocalIter>, LocalIter>

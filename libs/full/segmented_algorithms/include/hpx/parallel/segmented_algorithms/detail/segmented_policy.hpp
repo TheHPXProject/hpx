@@ -10,9 +10,10 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
 
-#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES) &&                           \
-    defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
 #include <execution>
+#endif
 #endif
 
 namespace hpx::parallel::detail {
