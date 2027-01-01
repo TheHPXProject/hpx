@@ -344,24 +344,26 @@ namespace hpx::threads::policies {
     {
         HPX_ASSERT(period.count() > 0 && wake_cost >= 0.0f &&
             spin_weight >= 0.0f && max_age.count() >= 0);
-
-        settings_names_[num_settings_++] = "hpx.min_idle_backoff_time";
-        if (tune_rounds_scale_)
-        {
-            settings_names_[num_settings_++] = "hpx.idle_backoff_rounds_scale";
-        }
-        if (tune_sentinel_)
-        {
-            settings_names_[num_settings_++] =
-                "hpx.scheduler_policy.idle_sentinel";
-        }
     }
 
     std::span<std::string_view const> adaptive_spin_tuner::settings()
         const noexcept
     {
-        return std::span<std::string_view const>(settings_names_)
-            .first(num_settings_);
+        // the spin time always, then the rounds scale and the sentinel if
+        // the tuner chooses them, in this order
+        static constexpr std::string_view spin = "hpx.min_idle_backoff_time";
+        static constexpr std::string_view rounds =
+            "hpx.idle_backoff_rounds_scale";
+        static constexpr std::string_view sentinel =
+            "hpx.scheduler_policy.idle_sentinel";
+        static constexpr std::string_view names[4][3] = {
+            {spin}, {spin, rounds}, {spin, sentinel}, {spin, rounds, sentinel}};
+
+        std::size_t const which =
+            (tune_rounds_scale_ ? 1 : 0) + (tune_sentinel_ ? 2 : 0);
+        std::size_t const count =
+            1 + (tune_rounds_scale_ ? 1 : 0) + (tune_sentinel_ ? 1 : 0);
+        return {names[which], count};
     }
 
     void adaptive_spin_tuner::attach(scheduler_tuning_parameters& parameters)

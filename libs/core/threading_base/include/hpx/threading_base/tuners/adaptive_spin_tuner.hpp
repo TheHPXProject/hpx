@@ -317,9 +317,6 @@ namespace hpx::threads::policies {
         // whether the sentinel is on for one update to see whether it pays
         // (see decide_sentinel)
         bool sentinel_probing_ = false;
-        // the names of the settings the tuner writes (see settings)
-        std::array<std::string_view, 3> settings_names_{};
-        std::size_t num_settings_ = 0;
         std::size_t spin_time_ = scheduler_tuning_parameters::npos;
         std::size_t max_time_ = scheduler_tuning_parameters::npos;
         std::size_t rounds_scale_ = scheduler_tuning_parameters::npos;
