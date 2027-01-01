@@ -56,6 +56,23 @@ namespace {
         return hpx::parcelset::get_parcel_handler().get_parcel_send_count(
             "shm", false);
     }
+
+    // A send is counted once it has been published: its answer may arrive
+    // first. Waits up to 10 s for the count.
+    bool shm_parcels_sent_reach(std::int64_t const count)
+    {
+        auto const until =
+            std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (shm_parcels_sent() < count)
+        {
+            if (std::chrono::steady_clock::now() > until)
+            {
+                return false;
+            }
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return true;
+    }
 #endif
 }    // namespace
 
@@ -82,8 +99,8 @@ int hpx_main()
             hpx::naming::get_locality_id_from_id(other));
     });
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
-    HPX_TEST_LTE(sent_before + static_cast<std::int64_t>(others.size()),
-        shm_parcels_sent());
+    HPX_TEST(shm_parcels_sent_reach(
+        sent_before + static_cast<std::int64_t>(others.size())));
 #endif
     return hpx::finalize();
 }

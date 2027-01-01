@@ -64,9 +64,12 @@ namespace hpx::parcelset::policies::shm {
             return std::strerror(errno);
         }
 
-        // Reserves the memory of a shared memory object: ftruncate reserves
-        // nothing, and without this a full /dev/shm is a SIGBUS in whichever
-        // process writes a page first. 0 or the error.
+        // Sizes a shared memory object of size 0 and reserves its memory.
+        // ftruncate reserves nothing: a page that can't be had when it is
+        // first touched, in a full /dev/shm, is a SIGBUS in whichever process
+        // touches it. posix_fallocate sets the size only once all memory is
+        // reserved, and leaves it at 0 if it can't (tmpfs): another process
+        // sees an object of size 0 or one that is backed. 0 or the error.
         int reserve(int const fd, std::size_t const bytes) noexcept
         {
             int error = 0;
@@ -348,8 +351,7 @@ namespace hpx::parcelset::policies::shm {
 
         // Made anew: zeroed, all slots are free. The header is written last,
         // with a new node id.
-        if (::ftruncate(fd_, 0) != 0 ||
-            ::ftruncate(fd_, static_cast<off_t>(bytes_)) != 0)
+        if (::ftruncate(fd_, 0) != 0)
         {
             fail(hpx::error::network_error,
                 hpx::util::format("can't size the directory {}: {}", prefix_,
@@ -1061,7 +1063,10 @@ namespace hpx::parcelset::policies::shm {
                 // answer, and this looks again next time.
                 if (state != member_state::absent)
                 {
-                    if (p.answered != 0)
+                    // One that leaves (it has ended, see above) is made gone
+                    // by the mailbox once what it sent is read.
+                    if (p.answered != 0 &&
+                        members->state(pe) != member_state::leaving)
                     {
                         members->make_gone(pe, p.answered);
                     }
@@ -1194,12 +1199,6 @@ namespace hpx::parcelset::policies::shm {
             // finds it complete (the header is written last).
             std::string const why = [&]() -> std::string {
                 slot_directory::scoped_lock const lock(*dir);
-                if (::ftruncate(run.segment, static_cast<off_t>(bytes)) != 0)
-                {
-                    return hpx::util::format(
-                        "can't size the segment of slot {} to {} bytes: {}",
-                        run.slot, bytes, system_error());
-                }
                 if (int const error = reserve(run.segment, bytes); error != 0)
                 {
                     return hpx::util::format(
