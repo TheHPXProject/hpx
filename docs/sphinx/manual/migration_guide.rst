@@ -2238,8 +2238,9 @@ Existing code requires no changes
 The most important point: **existing code using** ``HPX_PLAIN_ACTION``,
 ``HPX_DEFINE_COMPONENT_ACTION``, and related macros requires zero source
 changes. When ``HPX_WITH_CXX26_REFLECTION=ON``, these macros automatically
-use the reflection-based implementation internally. No
-``HPX_REGISTER_ACTION`` calls are needed ? registration is automatic.
+use the reflection-based implementation internally. Keep the existing
+registration calls. An executable that only receives an action needs
+``HPX_REGISTER_ACTION``, or ``HPX_REGISTER_ACTION_ID`` instead, but never both.
 
 .. code-block:: c++
 
@@ -2252,16 +2253,19 @@ Explicit migration: plain actions
 ----------------------------------
 
 For new code or explicit migration, use ``HPX_ACTION`` or
-``reflect_action`` directly:
+``reflect_action`` directly. These only define the action type. The factory of
+an action is registered by the code that sends it. An executable that only
+receives an action needs ``HPX_REGISTER_ACTION``, or ``HPX_REGISTER_ACTION_ID``
+instead, but never both. The same holds for the other reflection macros below:
 
 .. code-block:: c++
 
     // Before: three-step macro sequence
-    HPX_PLAIN_ACTION(app::compute, compute_action)
+    HPX_DEFINE_PLAIN_ACTION(app::compute, compute_action)
     HPX_REGISTER_ACTION_DECLARATION(compute_action)
     HPX_REGISTER_ACTION(compute_action)
 
-    // After: single line, no registration required
+    // After: single line
     HPX_ACTION(app::compute, compute_action)
 
     // Or equivalently, using the template directly:
@@ -2290,7 +2294,7 @@ Explicit migration: direct plain actions
 .. code-block:: c++
 
     // Before: three-step macro sequence
-    HPX_PLAIN_DIRECT_ACTION(app::compute, compute_action)
+    HPX_DEFINE_PLAIN_DIRECT_ACTION(app::compute, compute_action)
     HPX_REGISTER_ACTION_DECLARATION(compute_action)
     HPX_REGISTER_ACTION(compute_action)
 
