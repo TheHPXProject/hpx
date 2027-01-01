@@ -167,7 +167,7 @@ void non_common_range()
     auto prefix = values | std::views::take_while([](int n) { return n != 0; });
 
     // The end of a take_while view is a sentinel, not an iterator.
-    auto check = [](auto& view) {
+    auto test_range = [](auto& view) {
         hpx::util::iterator_range const r(view);
         static_assert(std::is_same_v<decltype(r.end()),
             std::ranges::sentinel_t<decltype(view)>>);
@@ -178,8 +178,8 @@ void non_common_range()
         HPX_TEST_EQ(std::ranges::distance(legacy), 2);
     };
 
-    check(prefix);
-    check(std::as_const(prefix));
+    test_range(prefix);
+    test_range(std::as_const(prefix));
 }
 
 ///////////////////////////////////////////////////////////////////////////////
