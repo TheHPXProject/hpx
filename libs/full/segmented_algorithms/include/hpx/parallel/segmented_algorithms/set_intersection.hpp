@@ -289,7 +289,7 @@ namespace hpx::parallel::detail {
         }
 
         // Intersects the given pieces and keeps the results on this locality:
-        // the returned address owns them until it is passed to deliver.
+        // the returned address owns them until it is passed to release.
         static set_intersection_kept compute(ExPolicy policy,
             std::vector<piece_type> pieces, Comp comp, Proj1 proj1, Proj2 proj2)
         {
@@ -323,19 +323,18 @@ namespace hpx::parallel::detail {
             return kept;
         }
 
-        // Sends the kept results to the destination and releases them. If there
-        // are no targets, they are only released.
+        // Moves the kept results to the destination. They still have to be
+        // released: the caller can't know whether a failed call has started.
         static std::size_t deliver(ExPolicy policy, std::uint64_t address,
             std::vector<std::vector<target_type>> targets)
         {
-            std::unique_ptr<results_type> const results(
-                reinterpret_cast<results_type*>(address));
-            HPX_ASSERT(targets.empty() || targets.size() == results->size());
+            auto& results = *reinterpret_cast<results_type*>(address);
+            HPX_ASSERT(targets.size() == results.size());
 
             run_set_intersection_window<ExPolicy>([&](auto& pending) {
                 for (std::size_t i = 0; i != targets.size(); ++i)
                 {
-                    values_type values = HPX_MOVE((*results)[i]);
+                    values_type values = HPX_MOVE(results[i]);
                     auto next = std::make_move_iterator(values.begin());
                     for (auto const& target : targets[i])
                     {
@@ -368,6 +367,12 @@ namespace hpx::parallel::detail {
             });
             return 0;
         }
+
+        static void release(std::uint64_t address)
+        {
+            std::unique_ptr<results_type> const results(
+                reinterpret_cast<results_type*>(address));
+        }
     };
 
     HPX_CXX_EXPORT template <typename Worker, typename ExPolicy, typename Comp,
@@ -389,6 +394,13 @@ namespace hpx::parallel::detail {
                 std::vector<std::vector<typename Worker::target_type>>),
             &Worker::deliver,
             set_intersection_deliver_action<Worker, ExPolicy>>::type
+    {
+    };
+
+    HPX_CXX_EXPORT template <typename Worker>
+    struct set_intersection_release_action
+      : hpx::actions::make_action<void (*)(std::uint64_t), &Worker::release,
+            set_intersection_release_action<Worker>>::type
     {
     };
 
@@ -640,6 +652,7 @@ namespace hpx::parallel::detail {
             Comp, Proj1, Proj2>;
         using deliver_action =
             set_intersection_deliver_action<worker, ExPolicy>;
+        using release_action = set_intersection_release_action<worker>;
         using targets_type =
             std::vector<std::vector<typename worker::target_type>>;
 
@@ -771,13 +784,20 @@ namespace hpx::parallel::detail {
                         local_targets.push_back(HPX_MOVE(targets[i]));
 
                     delivering.push_back(hpx::async(deliver_action(), locality,
-                        policy, kept[k].address, HPX_MOVE(local_targets)));
-                    kept[k++].address = 0;
+                        policy, kept[k++].address, HPX_MOVE(local_targets)));
                     if constexpr (worker::seq_writes)
                         delivering.back().wait();
                 }
                 wait_for_started(delivering);
                 get_capture_results<ExPolicy>(std::exchange(delivering, {}));
+
+                // the values are gone already, there is no need to wait
+                k = 0;
+                for (auto const& group : groups)
+                {
+                    (void) hpx::async(release_action(), group.first,
+                        std::exchange(kept[k++].address, 0));
+                }
 
                 return std::next(dest, static_cast<std::ptrdiff_t>(total));
             },
@@ -785,12 +805,12 @@ namespace hpx::parallel::detail {
                 wait_for_started(computing);
                 wait_for_started(delivering);
 
-                // release the results that will not be delivered
-                std::vector<hpx::future<std::size_t>> releasing;
+                // nothing uses the results anymore, release all of them
+                std::vector<hpx::future<void>> releasing;
                 auto release = [&](hpx::id_type const& locality,
                                    std::uint64_t const address) {
-                    releasing.push_back(hpx::async(deliver_action(), locality,
-                        policy, address, targets_type()));
+                    releasing.push_back(
+                        hpx::async(release_action(), locality, address));
                 };
                 std::size_t k = 0;
                 for (auto const& group : groups)
