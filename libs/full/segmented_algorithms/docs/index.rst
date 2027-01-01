@@ -18,10 +18,19 @@ providing overloads that work with distributed containers, such as partitioned v
 input ranges and a segmented destination with sufficient space for the result.
 As with the ordinary set algorithms, the destination must not overlap either
 input range.
-The implementation transfers bounded blocks of input and output between
-localities. It merges those blocks on one locality, including with a parallel
-execution policy, so the final comparison stage does not scale across
-localities. The returned destination iterator points past the written result.
+Sequenced policies merge bounded blocks on the calling locality. Parallel
+policies with stateless, trivially copyable comparators and projections split
+the sorted inputs into key intervals, count their results on input-owning
+localities, and read them again to send bounded output blocks directly to
+destination owners. Equal keys stay in one interval. This two-pass method
+avoids retaining the complete result in memory, but reads both inputs twice.
+Ranges with at most 1 MiB of input values, an unsplittable key interval,
+one-locality runs, and stateful callables use the coordinator merge path.
+The byte limit is a heuristic to avoid the setup cost of the two-pass method
+for small ranges.
+The stateful-callable fallback preserves the existing API.
+The inputs must remain unchanged between the count and write passes. The
+returned destination iterator points past the written result.
 The segmented overload supports ordinary sequenced, parallel, and task
 policies; scheduler-backed policies retain their existing generic overload.
 If an exception occurs after a block has been written, earlier writes remain

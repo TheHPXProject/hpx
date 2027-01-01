@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <iterator>
 #include <numeric>
 #include <stdexcept>
@@ -34,8 +35,35 @@ namespace {
         }
     };
 
-    void assign_values(hpx::partitioned_vector<int>& destination,
-        std::vector<int> const& values)
+    struct stateful_compare
+    {
+        int offset;
+
+        bool operator()(int left, int right) const
+        {
+            return left + offset < right + offset;
+        }
+    };
+
+    struct int_key
+    {
+        long operator()(int value) const
+        {
+            return value;
+        }
+    };
+
+    struct double_key
+    {
+        double operator()(double value) const
+        {
+            return value;
+        }
+    };
+
+    template <typename T>
+    void assign_values(
+        hpx::partitioned_vector<T>& destination, std::vector<T> const& values)
     {
         auto sizes = destination.get_partition_sizes();
         std::vector<hpx::future<void>> operations;
@@ -46,16 +74,17 @@ namespace {
             auto last =
                 std::next(first, static_cast<std::ptrdiff_t>(sizes[partition]));
             operations.push_back(destination.set_values(
-                partition, positions, std::vector<int>(first, last)));
+                partition, positions, std::vector<T>(first, last)));
             first = last;
         }
         for (auto& operation : operations)
             operation.get();
     }
 
-    std::vector<int> collect_values(hpx::partitioned_vector<int> const& values)
+    template <typename T>
+    std::vector<T> collect_values(hpx::partitioned_vector<T> const& values)
     {
-        std::vector<int> result;
+        std::vector<T> result;
         for (std::size_t partition = 0;
             partition != values.get_partition_sizes().size(); ++partition)
         {
@@ -65,10 +94,10 @@ namespace {
         return result;
     }
 
-    template <typename Policy>
+    template <typename Policy, typename Comp = std::less<int>>
     void run_case(Policy policy, std::vector<int> const& first_values,
         std::vector<int> const& second_values,
-        std::vector<hpx::id_type> const& localities)
+        std::vector<hpx::id_type> const& localities, Comp comp = Comp())
     {
         auto const first_sizes =
             std::vector<std::size_t>{2, 1, first_values.size() - 3};
@@ -93,14 +122,14 @@ namespace {
         assign_values(second, second_values);
 
         std::vector<int> expected(first.size() + second.size(), -1);
-        auto expected_end =
-            std::set_union(first_values.begin(), first_values.end(),
-                second_values.begin(), second_values.end(), expected.begin());
+        auto expected_end = std::set_union(first_values.begin(),
+            first_values.end(), second_values.begin(), second_values.end(),
+            expected.begin(), comp);
         std::size_t const count = static_cast<std::size_t>(
             std::distance(expected.begin(), expected_end));
 
         auto result = hpx::set_union(policy, first.begin(), first.end(),
-            second.begin(), second.end(), output.begin());
+            second.begin(), second.end(), output.begin(), comp);
         if constexpr (hpx::is_async_execution_policy_v<Policy>)
             HPX_TEST(result.get() ==
                 std::next(output.begin(), static_cast<std::ptrdiff_t>(count)));
@@ -138,6 +167,30 @@ namespace {
         HPX_TEST(end == std::next(output.begin(), 6));
         HPX_TEST(collect_values(output) ==
             std::vector<int>({10, 11, 20, 20, 30, 40, -1, -1}));
+    }
+
+    void run_heterogeneous_case(std::vector<hpx::id_type> const& localities)
+    {
+        auto first_layout = hpx::explicit_container_layout(
+            {2, 2}, {localities[0], localities[1]});
+        auto second_layout = hpx::explicit_container_layout(
+            {2, 2}, {localities[1], localities[0]});
+        hpx::partitioned_vector<int> first(4, first_layout);
+        hpx::partitioned_vector<double> second(4, second_layout);
+        hpx::partitioned_vector<double> output(8, -1.0,
+            hpx::explicit_container_layout(
+                {3, 5}, {localities[1], localities[0]}));
+        assign_values(first, {1, 3, 3, 7});
+        assign_values(second, {2.0, 3.0, 4.0, 8.0});
+
+        auto result = hpx::ranges::set_union(hpx::execution::par, first.begin(),
+            first.end(), second.begin(), second.end(), output.begin(),
+            hpx::ranges::less{}, int_key{}, double_key{});
+        HPX_TEST(result.in1 == first.end());
+        HPX_TEST(result.in2 == second.end());
+        HPX_TEST(result.out == std::next(output.begin(), 7));
+        HPX_TEST(collect_values(output) ==
+            std::vector<double>({1, 2, 3, 3, 4, 7, 8, -1}));
     }
 
     void run_exception_case(std::vector<hpx::id_type> const& localities)
@@ -193,25 +246,38 @@ namespace {
 int main()
 {
     auto localities = hpx::find_all_localities();
-    HPX_TEST(localities.size() >= 2);
-    if (localities.size() < 2)
+    HPX_TEST(!localities.empty());
+    if (localities.empty())
         return hpx::util::report_errors();
+    if (localities.size() == 1)
+        localities.push_back(localities.front());
 
     std::vector<int> const first{1, 2, 2, 2, 4, 7, 8};
     std::vector<int> const second{2, 2, 3, 4, 9, 9};
     run_case(hpx::execution::seq, first, second, localities);
     run_case(hpx::execution::par, first, second, localities);
+    run_case(hpx::execution::par.on(hpx::execution::parallel_executor{}), first,
+        second, localities);
+    run_case(
+        hpx::execution::par, first, second, localities, stateful_compare{7});
     run_case(
         hpx::execution::seq(hpx::execution::task), first, second, localities);
     run_case(
         hpx::execution::par(hpx::execution::task), first, second, localities);
+    run_case(
+        hpx::execution::par, {10, 11, 12, 13, 14}, {0, 1, 2, 3, 4}, localities);
+    run_case(
+        hpx::execution::par, {0, 1, 2, 3, 4}, {10, 11, 12, 13, 14}, localities);
 
     std::vector<int> many1(17000);
     std::vector<int> many2(17000);
     std::iota(many1.begin(), many1.end(), 0);
     std::iota(many2.begin(), many2.end(), 0);
     run_case(hpx::execution::par, many1, many2, localities);
+    std::vector<int> equal_values(150000, 7);
+    run_case(hpx::execution::par, equal_values, equal_values, localities);
     run_ranges_case(localities);
+    run_heterogeneous_case(localities);
     run_exception_case(localities);
     run_subrange_case(localities);
     return hpx::util::report_errors();

@@ -31,8 +31,9 @@ namespace hpx::segmented {
         hpx::segmented_iterator<Iter> && std::random_access_iterator<Iter>;
 
     /// Return the union of two sorted distributed ranges in a distributed
-    /// destination. Input and output transfers are bounded; comparisons run
-    /// on one locality even for a parallel policy.
+    /// destination. For sufficiently large, splittable inputs and stateless
+    /// callables, parallel policies compare key intervals on input localities
+    /// and write directly to destination owners in bounded blocks.
     HPX_CXX_EXPORT template <typename ExPolicy, typename Iter1, typename Iter2,
         typename Iter3, typename Comp = hpx::parallel::detail::less>
         requires(hpx::execution_policy<ExPolicy> &&
