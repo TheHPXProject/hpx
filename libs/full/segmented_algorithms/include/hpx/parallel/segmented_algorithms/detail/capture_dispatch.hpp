@@ -1148,9 +1148,8 @@ namespace hpx::parallel::detail {
         using range_list2_type =
             std::decay_t<decltype(std::declval<chunk_type>().ranges2)>;
 
-        using dispatcher_type = dispatcher<std::decay_t<Algo>, ExPolicy,
-            buffer_iterator1, buffer_iterator1, buffer_iterator2,
-            buffer_iterator2, output_iterator, std::decay_t<Args>...>;
+        using output_traits =
+            hpx::traits::segmented_local_iterator_traits<output_iterator>;
 
         template <typename Value>
         static std::size_t estimate_input_bytes(std::size_t count) noexcept
@@ -1234,11 +1233,22 @@ namespace hpx::parallel::detail {
 
         template <typename... CallArgs>
         static auto invoke_dispatcher(
-            Algo const& algo, ExPolicy policy, CallArgs&&... args)
+            Algo const&, ExPolicy policy, CallArgs&&... args)
         {
-            return invoke_capture_dispatcher<output_iterator, is_seq,
-                dispatcher_type>(
-                algo, HPX_MOVE(policy), HPX_FORWARD(CallArgs, args)...);
+            // output iterator without the shared_ptr to the partition
+            using plain_iterator = std::decay_t<decltype(
+                output_traits::local(std::declval<output_iterator>()).base())>;
+
+            using plain_algorithm =
+                typename std::decay_t<Algo>::template rebind<plain_iterator>;
+
+            using dispatcher_type = dispatcher<plain_algorithm, ExPolicy,
+                buffer_iterator1, buffer_iterator1, buffer_iterator2,
+                buffer_iterator2, plain_iterator, std::decay_t<Args>...>;
+
+            return invoke_capture_dispatcher<plain_iterator, is_seq,
+                dispatcher_type>(plain_algorithm{}, HPX_MOVE(policy),
+                HPX_FORWARD(CallArgs, args)...);
         }
 
         // Copy the only non-empty input of a merge chunk into its destination.
@@ -1255,22 +1265,23 @@ namespace hpx::parallel::detail {
         static chunk_result_type copy_chunk(ExPolicy policy,
             InputIterator first, InputIterator last, output_iterator dest)
         {
-            using output_traits =
-                hpx::traits::segmented_local_iterator_traits<output_iterator>;
-
+            // raw_dest keeps the partition alive, plain_dest does the work
             auto raw_dest = output_traits::local(HPX_MOVE(dest));
-            auto raw_result = hpx::copy(policy, first, last, raw_dest);
+            auto plain_dest = raw_dest.base();
+
+            auto result = hpx::copy(policy, first, last, plain_dest);
 
             if constexpr (hpx::is_async_execution_policy_v<
                               std::decay_t<ExPolicy>>)
             {
-                return raw_result.then([](auto ready) {
-                    return output_traits::remote(ready.get());
+                return result.then([raw_dest, plain_dest](auto ready) {
+                    return output_traits::remote(
+                        raw_dest + (ready.get() - plain_dest));
                 });
             }
             else
             {
-                return output_traits::remote(HPX_MOVE(raw_result));
+                return output_traits::remote(raw_dest + (result - plain_dest));
             }
         }
 
@@ -1302,8 +1313,26 @@ namespace hpx::parallel::detail {
                 }
             }
 
-            return invoke_dispatcher(algo, HPX_MOVE(policy), first1, last1,
-                first2, last2, HPX_MOVE(dest), HPX_FORWARD(CallArgs, args)...);
+            // raw_dest keeps the partition alive, plain_dest does the work
+            auto raw_dest = output_traits::local(HPX_MOVE(dest));
+            auto plain_dest = raw_dest.base();
+
+            auto result = invoke_dispatcher(algo, HPX_MOVE(policy), first1,
+                last1, first2, last2, plain_dest,
+                HPX_FORWARD(CallArgs, args)...);
+
+            if constexpr (hpx::is_async_execution_policy_v<
+                              std::decay_t<ExPolicy>>)
+            {
+                return result.then([raw_dest, plain_dest](auto ready) {
+                    return output_traits::remote(
+                        raw_dest + (ready.get() - plain_dest));
+                });
+            }
+            else
+            {
+                return output_traits::remote(raw_dest + (result - plain_dest));
+            }
         }
 
         // Execute the destination chunks in their original order.

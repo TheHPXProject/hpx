@@ -981,6 +981,9 @@ namespace hpx::parallel::detail {
     {
         static constexpr bool copy_empty_chunks = true;
 
+        template <typename Iterator>
+        using rebind = captured_merge<Iterator>;
+
         using result_type = util::in_in_out_result<hpx::util::unused_type,
             hpx::util::unused_type, OutIterator>;
 
