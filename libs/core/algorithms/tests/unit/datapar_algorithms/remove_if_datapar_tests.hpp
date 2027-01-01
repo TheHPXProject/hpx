@@ -122,6 +122,27 @@ struct counted_equal_to_two
     }
 };
 
+template <typename Iter>
+struct sized_end
+{
+    Iter end;
+
+    friend bool operator==(Iter it, sized_end sent)
+    {
+        return it == sent.end;
+    }
+
+    friend std::iter_difference_t<Iter> operator-(sized_end sent, Iter it)
+    {
+        return sent.end - it;
+    }
+
+    friend std::iter_difference_t<Iter> operator-(Iter it, sized_end sent)
+    {
+        return it - sent.end;
+    }
+};
+
 // a projection that takes the elements as non-const references (as the
 // iterator gives them) and packs as they are loaded, but no const element
 struct non_const_projection
@@ -238,6 +259,7 @@ void test_remove_if_calls()
     for (std::size_t const size : sizes)
     {
         std::vector<T> c = random_values<T>(size, 3);
+        std::vector<T> c_sized = c;
         std::vector<T> expected = c;
         auto const expected_end = std::remove_if(expected.begin(),
             expected.end(), [](T const& value) { return value == T(2); });
@@ -248,15 +270,26 @@ void test_remove_if_calls()
         HPX_TEST(end - c.begin() == expected_end - expected.begin());
         HPX_TEST(std::equal(expected.begin(), expected_end, c.begin()));
 
+        std::size_t sized_calls = 0;
+        auto const sized_result = hpx::ranges::remove_if(hpx::execution::simd,
+            c_sized.begin(), sized_end<iterator>{c_sized.end()},
+            counted_equal_to_two<T>{&sized_calls});
+        HPX_TEST(sized_result.begin() - c_sized.begin() ==
+            expected_end - expected.begin());
+        HPX_TEST(sized_result.end() == c_sized.end());
+        HPX_TEST(std::equal(expected.begin(), expected_end, c_sized.begin()));
+
         if constexpr (kernel)
         {
             constexpr std::size_t lanes =
                 hpx::parallel::traits::vector_pack_size_v<pack>;
             HPX_TEST_EQ(calls, size / lanes + size % lanes);
+            HPX_TEST_EQ(sized_calls, size / lanes + size % lanes);
         }
         else
         {
             HPX_TEST_EQ(calls, size);
+            HPX_TEST_EQ(sized_calls, size);
         }
     }
 }
