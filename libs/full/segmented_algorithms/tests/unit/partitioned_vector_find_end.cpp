@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
+#include <hpx/execution.hpp>
 #include <hpx/hpx_main.hpp>
 #include <hpx/include/partitioned_vector_predef.hpp>
 #include <hpx/include/runtime.hpp>
@@ -14,6 +15,9 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
+#include <execution>
+#endif
 #include <stdexcept>
 #include <vector>
 
@@ -74,6 +78,19 @@ int main()
     HPX_TEST(hpx::find_end(par, a, a + 2, x, y) == a + 2);
     HPX_TEST(hpx::find_end(par, a, b, x - 1, y + 1) == b);
 
+#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
+    HPX_TEST(hpx::find_end(std::execution::seq, a, b, x, y) == expected);
+    HPX_TEST(hpx::find_end(std::execution::par, a, b, x, y) == expected);
+#endif
+    namespace ex = hpx::execution::experimental;
+    auto scheduler = ex::thread_pool_policy_scheduler(hpx::launch::async);
+    auto policy = par(task).on(ex::explicit_scheduler_executor(scheduler));
+    auto match = hpx::this_thread::experimental::sync_wait(
+        hpx::find_end(policy, a, b, x, y));
+    HPX_TEST(match && hpx::get<0>(*match) == expected);
+    auto trivial = hpx::this_thread::experimental::sync_wait(
+        hpx::find_end(policy, a, b, x, x));
+    HPX_TEST(trivial && hpx::get<0>(*trivial) == b);
     std::transform(
         keys.begin(), keys.end(), pattern.begin(), [](int v) { return -v; });
     HPX_TEST(hpx::find_end(par, a, b, x, y, compare_magnitude{}) == expected);
