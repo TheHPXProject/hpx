@@ -15,6 +15,7 @@
 #include <hpx/modules/futures.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/capture_dispatch.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/segmented_algorithms/detail/segmented_policy.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -24,9 +25,6 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
-#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
-#include <execution>
-#endif
 #endif
 
 namespace hpx::parallel::detail {
@@ -142,24 +140,21 @@ namespace hpx::parallel::detail {
         }
     };
 
-    // Start at most eight chunks and join every started action, including
-    // when allocating a result or starting a later action fails.
+    // Join every started action, including when starting a later action fails.
     template <typename Policy, typename T, typename Start, typename Consume>
     void run_selection_windows(
-        std::vector<std::size_t> const& order, Start start, Consume consume)
+        std::size_t size, std::size_t window, Start start, Consume consume)
     {
-        constexpr std::size_t window =
-            hpx::is_sequenced_execution_policy_v<Policy> ? 1 : 8;
         std::vector<hpx::future<T>> pending;
 
-        for (std::size_t pos = 0; pos != order.size();)
+        for (std::size_t pos = 0; pos != size;)
         {
-            auto const length = (std::min) (window, order.size() - pos);
+            auto const length = (std::min) (window, size - pos);
             pending.reserve(length);
             hpx::detail::try_catch_exception_ptr(
                 [&] {
                     for (std::size_t j = 0; j != length; ++j)
-                        pending.push_back(start(order[pos + j]));
+                        pending.push_back(start(pos + j));
                 },
                 [&](std::exception_ptr e) {
                     wait_for_started(pending);
@@ -169,7 +164,7 @@ namespace hpx::parallel::detail {
             auto results =
                 get_capture_results<Policy>(std::exchange(pending, {}));
             for (std::size_t j = 0; j != length; ++j)
-                consume(order[pos + j], HPX_MOVE(results[j]));
+                consume(pos + j, HPX_MOVE(results[j]));
             pos += length;
         }
     }
@@ -177,27 +172,8 @@ namespace hpx::parallel::detail {
     template <typename ExPolicy, typename F>
     auto with_selection_policy(ExPolicy&& policy, F op)
     {
-        auto sync = [&] {
-#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
-            using policy_type = std::decay_t<ExPolicy>;
-            if constexpr (std::is_same_v<policy_type,
-                              std::execution::sequenced_policy>)
-                return hpx::execution::seq;
-            else if constexpr (std::is_same_v<policy_type,
-                                   std::execution::parallel_policy>)
-                return hpx::execution::par;
-            else if constexpr (std::is_same_v<policy_type,
-                                   std::execution::parallel_unsequenced_policy>)
-                return hpx::execution::par_unseq;
-#if defined(HPX_HAVE_CXX20_STD_EXECUTION_POLICES)
-            else if constexpr (std::is_same_v<policy_type,
-                                   std::execution::unsequenced_policy>)
-                return hpx::execution::unseq;
-#endif
-            else
-#endif
-                return hpx::execution::experimental::to_non_task(policy);
-        }();
+        auto sync = hpx::execution::experimental::to_non_task(
+            normalize_segmented_policy(HPX_FORWARD(ExPolicy, policy)));
 
         auto invoke = [sync, op = HPX_MOVE(op)]() mutable {
             using policy_type = decltype(sync);

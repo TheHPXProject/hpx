@@ -15,8 +15,9 @@
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
-#include <deque>
+#include <exception>
 #include <iterator>
+#include <list>
 #include <map>
 #include <ranges>
 #include <type_traits>
@@ -74,29 +75,6 @@ namespace hpx::parallel::detail {
         std::vector<selection_span<Output>> spans;
     };
 
-    using selection_queues = std::map<hpx::id_type, std::deque<std::size_t>>;
-
-    // A window should use several owners even if each owns many chunks.
-    inline std::vector<std::size_t> selection_order(
-        selection_queues& by_owner, std::size_t size)
-    {
-        std::vector<std::size_t> order;
-        order.reserve(size);
-        while (!by_owner.empty())
-        {
-            for (auto it = by_owner.begin(); it != by_owner.end();)
-            {
-                order.push_back(it->second.front());
-                it->second.pop_front();
-                if (it->second.empty())
-                    it = by_owner.erase(it);
-                else
-                    ++it;
-            }
-        }
-        return order;
-    }
-
     template <typename O, typename Chunk>
     void plan_selection_spans(O& dest, Chunk& c)
     {
@@ -140,7 +118,17 @@ namespace hpx::parallel::detail {
                     !hpx::traits::is_forward_iterator_v<I>>;
 
                 std::vector<selection_chunk<input, output>> chunks;
-                selection_queues by_owner;
+                // Several chunks on each input owner can copy concurrently.
+                // Bound each parallel copy to about one MiB of input data.
+                if constexpr (!hpx::is_sequenced_execution_policy_v<
+                                  policy_type>)
+                {
+                    constexpr auto bytes = 1024 * 1024;
+                    constexpr auto elements = (std::max) (std::size_t{1},
+                        bytes / sizeof(std::iter_value_t<I>));
+                    chunk_size = (std::min) (chunk_size,
+                        static_cast<std::iter_difference_t<I>>(elements));
+                }
                 auto&& remote_pred = [&]() -> decltype(auto) {
                     if constexpr (std::is_default_constructible_v<Pred>)
                         return (pred);
@@ -153,9 +141,8 @@ namespace hpx::parallel::detail {
                 }();
 
                 auto process = [&] {
-                    auto order = selection_order(by_owner, chunks.size());
                     run_selection_windows<policy_type, counted_selection>(
-                        order,
+                        chunks.size(), chunks.size(),
                         [&](std::size_t i) {
                             auto const& c = chunks[i];
                             return dispatch_async(c.partition,
@@ -172,18 +159,49 @@ namespace hpx::parallel::detail {
                     {
                         plan_selection_spans(dest, c);
                     }
-                    std::erase_if(order,
-                        [&](std::size_t i) { return chunks[i].spans.empty(); });
-                    run_selection_windows<policy_type, std::size_t>(
-                        order,
-                        [&](std::size_t i) {
-                            auto& c = chunks[i];
-                            return dispatch_async(c.partition,
-                                deliver_selection<input, output>{}, sync,
-                                std::true_type{}, c.begin,
-                                HPX_MOVE(c.selected.mask), HPX_MOVE(c.spans));
-                        },
-                        [](std::size_t, std::size_t) {});
+                    std::map<hpx::id_type, std::vector<std::size_t>> by_owner;
+                    for (std::size_t i = 0; i != chunks.size(); ++i)
+                    {
+                        if (!chunks[i].spans.empty())
+                            by_owner[chunks[i].owner].push_back(i);
+                    }
+                    auto write_owner = [&](auto const& indices) {
+                        run_selection_windows<policy_type, std::size_t>(
+                            indices.size(), 8,
+                            [&](std::size_t i) {
+                                auto& c = chunks[indices[i]];
+                                return dispatch_async(c.partition,
+                                    deliver_selection<input, output>{}, sync,
+                                    std::true_type{}, c.begin,
+                                    HPX_MOVE(c.selected.mask),
+                                    HPX_MOVE(c.spans));
+                            },
+                            [](std::size_t, std::size_t) {});
+                    };
+                    if (by_owner.size() == 1)
+                        write_owner(by_owner.begin()->second);
+                    else
+                    {
+                        std::vector<hpx::future<void>> writes;
+                        writes.reserve(by_owner.size());
+                        hpx::detail::try_catch_exception_ptr(
+                            [&] {
+                                for (auto const& owner : by_owner)
+                                    writes.push_back(
+                                        hpx::async(hpx::launch::async,
+                                            [&, indices = &owner.second] {
+                                                write_owner(*indices);
+                                            }));
+                            },
+                            [&](std::exception_ptr e) {
+                                wait_for_started(writes);
+                                std::rethrow_exception(e);
+                            });
+                        wait_for_started(writes);
+                        std::list<std::exception_ptr> errors;
+                        hpx::parallel::util::detail::handle_remote_exceptions<
+                            policy_type>::call(writes, errors);
+                    }
                     chunks.clear();
                 };
 
@@ -204,7 +222,6 @@ namespace hpx::parallel::detail {
                         {
                             auto next =
                                 std::ranges::next(begin, chunk_size, end);
-                            by_owner[owner].push_back(chunks.size());
                             chunks.push_back({id, owner, begin, next, {}, {}});
                             if constexpr (hpx::is_sequenced_execution_policy_v<
                                               policy_type>)

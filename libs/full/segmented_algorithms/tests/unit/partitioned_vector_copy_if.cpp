@@ -238,7 +238,7 @@ int main()
         test_payload_routing(b, localities[1]);
 
     // Multiple windows with alternating destinations. A chunk contains
-    // both matches and misses; round-robin writes must preserve input order.
+    // both matches and misses; independent owner windows preserve input order.
     hpx::partitioned_vector<int> interleaved(
         64, hpx::explicit_container_layout({32, 32}, {a, b}));
     hpx::partitioned_vector<int> compacted(
