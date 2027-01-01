@@ -2122,6 +2122,28 @@ set to ``ON``). See :ref:`openshmem_pp_settings` for their description.
    progress_interval = 16
    io_pool_size = 2
 
+The following settings relate to the shared-memory parcelport, which connects
+the localities of an application on one node. These settings take effect only if
+the compile time constant ``HPX_HAVE_PARCELPORT_SHM`` is set (the equivalent CMake
+variable is ``HPX_WITH_PARCELPORT_SHM`` and has to be set to ``ON``). See
+:ref:`modules_parcelport_shm` for their description.
+
+.. code-block:: ini
+
+   [hpx.parcel.shm]
+   enable = $[hpx.parcel.enable]
+   peers = ${HPX_PARCELPORT_SHM_PEERS:16}
+   key = ${HPX_PARCELPORT_SHM_KEY:}
+   mtu = 65536
+   slots = 8
+   control_period = 10
+   connect_timeout = 60
+   checksum = ${HPX_PARCELPORT_SHM_CHECKSUM:1}
+   worker_progress = 1
+   sendimm = 1
+   stop_timeout = 30
+   scan_window = 8
+
 .. _tcp_multiple_addresses:
 
 Localities on several networks

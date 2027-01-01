@@ -18,6 +18,7 @@ function(add_hpx_test category name)
       NO_PARCELPORT_LCW
       NO_PARCELPORT_GASNET
       NO_PARCELPORT_OPENSHMEM
+      NO_PARCELPORT_SHM
   )
   set(one_value_args EXECUTABLE LOCALITIES THREADS_PER_LOCALITY TIMEOUT
                      RUNWRAPPER PSEUDO_DEPS_NAME
@@ -314,6 +315,33 @@ function(add_hpx_test category name)
         add_test(NAME "${_full_name}" COMMAND ${cmd} "-p" "openshmem" "-r"
                                               "oshrun" ${args}
         )
+        set_tests_properties("${_full_name}" PROPERTIES RUN_SERIAL TRUE)
+        if(${name}_TIMEOUT)
+          set_tests_properties(
+            "${_full_name}" PROPERTIES TIMEOUT ${${name}_TIMEOUT}
+          )
+        endif()
+      endif()
+    endif()
+    # shm carries the parcels between the localities of one node, TCP starts
+    # them (hpxrun.py -p shm)
+    if(HPX_WITH_PARCELPORT_SHM
+       AND HPX_WITH_PARCELPORT_TCP
+       AND NOT ${name}_NO_PARCELPORT_SHM
+    )
+      set(_add_test FALSE)
+      if(DEFINED ${name}_PARCELPORTS)
+        set(PP_FOUND -1)
+        list(FIND ${name}_PARCELPORTS "shm" PP_FOUND)
+        if(NOT PP_FOUND EQUAL -1)
+          set(_add_test TRUE)
+        endif()
+      else()
+        set(_add_test TRUE)
+      endif()
+      if(_add_test)
+        set(_full_name "${category}.distributed.shm.${name}")
+        add_test(NAME "${_full_name}" COMMAND ${cmd} "-p" "shm" ${args})
         set_tests_properties("${_full_name}" PROPERTIES RUN_SERIAL TRUE)
         if(${name}_TIMEOUT)
           set_tests_properties(

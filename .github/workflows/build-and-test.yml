@@ -28,7 +28,9 @@ jobs:
     name: Clang
     uses: ./.github/workflows/sharded-build-and-test.yml
     with:
-      container: stellargroup/build_env:19
+      # the localities of the tests over the shm parcelport exchange their
+      # messages through /dev/shm, the default of 64 MB is too small for that
+      container: '{"image": "stellargroup/build_env:19", "options": "--shm-size=4g"}'
       base-targets: hpx_core core components
       shards: 25
       # the compiles of some tests (the algorithms, stdexec's when_all) need
@@ -107,6 +109,7 @@ jobs:
           -DHPX_WITH_DATAPAR_BACKEND=EMULATE \
           -DHPX_WITH_DEVICE_CONDUIT_UCX=On \
           -DHPX_WITH_PARCELPORT_COUNTERS=On \
+          -DHPX_WITH_PARCELPORT_SHM=On \
           -DHPX_WITH_COROUTINE_COUNTERS=On
 
           # Disable logging for now as otherwise we run out of diskspace on the

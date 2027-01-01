@@ -1513,7 +1513,7 @@ if(HPX_WITH_NETWORKING)
   )
   hpx_option(
     HPX_WITH_LCI_TAG STRING "LCI repository tag or branch"
-    "f72956b4609c796b5faac1c24a782dd8ac824ad6" # latest commit as of 2025-12-10
+    "4d17a7d6d51a1c84f1385a1fc6ab9b0f99d8d2ef" # latest commit as of 2026-12-31
     CATEGORY "Build Targets"
     ADVANCED
   )
@@ -1634,6 +1634,20 @@ if(HPX_WITH_NETWORKING)
       CATEGORY "Parcelport"
       ADVANCED
     )
+  endif()
+
+  hpx_option(
+    HPX_WITH_PARCELPORT_SHM
+    BOOL
+    "Enable the shared-memory parcelport for the localities on one node (Linux only)."
+    OFF
+    CATEGORY "Parcelport"
+  )
+  if(HPX_WITH_PARCELPORT_SHM)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      hpx_error("HPX_WITH_PARCELPORT_SHM=ON is supported on Linux only")
+    endif()
+    hpx_add_config_define(HPX_HAVE_PARCELPORT_SHM)
   endif()
 
   hpx_option(

@@ -40,6 +40,7 @@ set(_hpx_full_modules
     parcelport_mailbox
     parcelport_mpi
     parcelport_openshmem
+    parcelport_shm
     parcelport_tcp
     parcelports
     parcelset

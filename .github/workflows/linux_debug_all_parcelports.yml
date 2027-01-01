@@ -45,7 +45,7 @@ jobs:
       container: '{"image": "stellargroup/parcelport_build_env:1", "options": "--shm-size=4g --cap-add=SYS_PTRACE"}'
       base-targets: hpx_core core components
       shards: 1
-      include-regex: '\.modules\.(actions|async_distributed|device_conduit_ucx|parcelport_[a-z]+|parcelset)\.distributed\.|\.collectives\.distributed\.[a-z]+\.(all_to_all|barrier|broadcast|concurrent_collectives)$|\.runtime_components\.distributed\.[a-z]+\.migrate_polymorphic_component$|\.1d_stencil\.distributed\.'
+      include-regex: '\.modules\.(actions|async_distributed|device_conduit_ucx|parcelport_[a-z]+|parcelset)\.distributed\.|\.collectives\.distributed\.[a-z]+\.(all_to_all|barrier|broadcast|concurrent_collectives)$|\.runtime_components\.distributed\.[a-z]+\.migrate_polymorphic_component$|\.1d_stencil\.distributed\.|\.modules\.parcelport_shm\.'
       exclude-regex-files: .github/workflows/distributed.exclude.regex
       artifact-prefix: hpx-build-all-parcelports
       # std::stable_sort of the image's libstdc++ 12 uses the deprecated
@@ -81,5 +81,6 @@ jobs:
           -DHPX_WITH_PARCELPORT_GASNET_CONDUIT=mpi \
           -DHPX_WITH_PARCELPORT_OPENSHMEM=On \
           -DHPX_OPENSHMEM_REQUIRE_UCX=On \
+          -DHPX_WITH_PARCELPORT_SHM=On \
           -DHPX_WITH_PARCELPORT_COUNTERS=On \
           -DHPX_WITH_DEVICE_CONDUIT_UCX=On
