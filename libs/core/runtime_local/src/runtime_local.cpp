@@ -866,11 +866,23 @@ namespace hpx {
 
             // the last level, for the loops that take its rates
             auto const& topo = threads::get_topology();
+            std::size_t const pool_cores =
+                resource::get_partitioner().get_num_worker_cores();
             auto const [shared_level, max_footprint] =
                 ex::detail::get_cache_rate_level(
                     {{topo.get_cache_info(0, 1), topo.get_cache_info(0, 2),
                         topo.get_cache_info(0, 3)}},
-                    resource::get_partitioner().get_num_worker_cores());
+                    pool_cores);
+            std::size_t llc_threshold = 0;
+            if (shared_level != 0)
+            {
+                auto const cache = topo.get_cache_info(0, shared_level);
+                std::size_t const instances = cache.cores != 0 ?
+                    (std::max) (std::size_t(1), pool_cores / cache.cores) :
+                    1;
+                llc_threshold = cache.size * instances;
+            }
+            ex::detail::set_last_level_cache_size(llc_threshold);
 
             std::size_t const shared_rate = shared_level != 0 ?
                 level_rate(prefix + "l" + std::to_string(shared_level)) :

@@ -155,6 +155,12 @@ namespace hpx::execution::experimental::detail {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_memory_rates(
         std::vector<memory_rate> const& rates) noexcept;
 
+    // Last-level cache size in bytes detected at startup (0 if unknown).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void set_last_level_cache_size(
+        std::size_t bytes) noexcept;
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::size_t
+    get_last_level_cache_size() noexcept;
+
     // The rate at which a core copies the data of a loop of the given
     // footprint (the bytes all its iterations read and write), in bytes per
     // nanosecond: that of the first of the memory rates the footprint fits,

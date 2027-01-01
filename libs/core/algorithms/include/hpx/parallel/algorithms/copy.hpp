@@ -360,14 +360,24 @@ namespace hpx::parallel {
         {
             using execution_policy_type = std::decay_t<ExPolicy>;
 
+            bool use_nt_ = false;
+
             template <typename Iter>
             HPX_HOST_DEVICE HPX_FORCEINLINE constexpr void operator()(
                 Iter part_begin, std::size_t part_size, std::size_t) const
             {
                 using hpx::get;
                 auto iters = part_begin.get_iterator_tuple();
-                util::copy_n<execution_policy_type>(
-                    get<0>(iters), part_size, get<1>(iters));
+                if (use_nt_)
+                {
+                    util::copy_n_nt<execution_policy_type>(
+                        get<0>(iters), part_size, get<1>(iters));
+                }
+                else
+                {
+                    util::copy_n<execution_policy_type>(
+                        get<0>(iters), part_size, get<1>(iters));
+                }
             }
         };
 
@@ -376,10 +386,10 @@ namespace hpx::parallel {
         // the cost of the loop gives its time (see parts_iteration_cost).
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
             typename OutIter>
-        auto sized_copy_iteration()
+        auto sized_copy_iteration(bool const use_nt = false)
         {
             return hpx::threads::detail::with_task_size(
-                copy_iteration<ExPolicy>(),
+                copy_iteration<ExPolicy>{use_nt},
                 task_size_with_cost(parts_iteration_cost_v<
                                         util::copy_n_t<policy_kind_t<ExPolicy>>,
                                         InIter, OutIter>,
@@ -438,12 +448,29 @@ namespace hpx::parallel {
                 using zip_iterator =
                     hpx::util::zip_iterator<FwdIter1, FwdIter2>;
 
+                auto const count = detail::distance(first, last);
+                bool use_nt = false;
+                if constexpr (hpx::traits::is_contiguous_iterator_v<FwdIter2>)
+                {
+                    std::size_t const llc_bytes = hpx::execution::experimental::
+                        detail::get_last_level_cache_size();
+                    std::size_t const nt_threshold =
+                        llc_bytes != 0 ? llc_bytes : (std::size_t(64) << 20);
+                    use_nt = (static_cast<std::size_t>(count) *
+                                     sizeof(std::iter_value_t<FwdIter2>) >=
+                                 nt_threshold) &&
+                        (hpx::execution::experimental::processing_units_count(
+                             policy.parameters(), policy.executor(),
+                             hpx::chrono::null_duration,
+                             static_cast<std::size_t>(count)) > 1);
+                }
+
                 return util::detail::get_in_out_result(
                     util::foreach_partitioner<ExPolicy>::call(
                         HPX_FORWARD(ExPolicy, policy),
-                        zip_iterator(first, dest),
-                        detail::distance(first, last),
-                        sized_copy_iteration<ExPolicy, FwdIter1, FwdIter2>(),
+                        zip_iterator(first, dest), count,
+                        sized_copy_iteration<ExPolicy, FwdIter1, FwdIter2>(
+                            use_nt),
                         [](zip_iterator&& zlast) -> zip_iterator {
                             using hpx::get;
                             auto iters = zlast.get_iterator_tuple();
@@ -518,11 +545,26 @@ namespace hpx::parallel {
                 using zip_iterator =
                     hpx::util::zip_iterator<FwdIter1, FwdIter2>;
 
+                bool use_nt = false;
+                if constexpr (hpx::traits::is_contiguous_iterator_v<FwdIter2>)
+                {
+                    std::size_t const llc_bytes = hpx::execution::experimental::
+                        detail::get_last_level_cache_size();
+                    std::size_t const nt_threshold =
+                        llc_bytes != 0 ? llc_bytes : (std::size_t(64) << 20);
+                    use_nt = (count * sizeof(std::iter_value_t<FwdIter2>) >=
+                                 nt_threshold) &&
+                        (hpx::execution::experimental::processing_units_count(
+                             policy.parameters(), policy.executor(),
+                             hpx::chrono::null_duration, count) > 1);
+                }
+
                 return util::detail::get_in_out_result(
                     util::foreach_partitioner<ExPolicy>::call(
                         HPX_FORWARD(ExPolicy, policy),
                         zip_iterator(first, dest), count,
-                        sized_copy_iteration<ExPolicy, FwdIter1, FwdIter2>(),
+                        sized_copy_iteration<ExPolicy, FwdIter1, FwdIter2>(
+                            use_nt),
                         [](zip_iterator&& last) -> zip_iterator {
                             auto iters = last.get_iterator_tuple();
                             util::copy_synchronize(

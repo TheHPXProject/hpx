@@ -271,6 +271,41 @@ namespace hpx::parallel::util {
         detail::copy_synchronize_helper<category>::call(first, dest);
     }
 
+    namespace detail {
+
+        // Copies bytes from src to dst using non-temporal streaming stores on
+        // x86 (with scalar memcpy head/tail and sfence), falling back to memcpy
+        // on other architectures or small chunks.
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void copy_bytes_nt(
+            void* dst, void const* src, std::size_t bytes) noexcept;
+    }    // namespace detail
+
+    // Non-temporal copy_n for non-overlapping trivially copyable contiguous
+    // ranges; falls back to util::copy_n otherwise.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
+        typename OutIter>
+    HPX_FORCEINLINE constexpr in_out_result<InIter, OutIter> copy_n_nt(
+        InIter first, std::size_t count, OutIter dest)
+    {
+        using category = detail::pointer_category_t<std::decay_t<InIter>,
+            std::decay_t<OutIter>>;
+        if constexpr (std::is_same_v<category,
+                          hpx::traits::trivially_copyable_pointer_tag>)
+        {
+            if (count != 0)
+            {
+                detail::copy_bytes_nt(std::addressof(*dest),
+                    std::addressof(*first),
+                    count * sizeof(std::iter_value_t<OutIter>));
+            }
+            return in_out_result<InIter, OutIter>{first + count, dest + count};
+        }
+        else
+        {
+            return util::copy_n<ExPolicy>(first, count, dest);
+        }
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     namespace detail {
 
