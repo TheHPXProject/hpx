@@ -14,6 +14,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <new>
 #include <stdexcept>
 #include <vector>
 
@@ -90,6 +91,19 @@ namespace {
 
         HPX_TEST(hpx::is_heap_until(hpx::execution::par, values.begin(),
                      values.end()) == values.begin() + 17000);
+
+        values[1] = 1;
+        values[16385] = 2;
+        auto throwing_less = [](int, int child) -> bool {
+            if (child == 1)
+                throw std::runtime_error("first heap block failed");
+            if (child == 2)
+                throw std::bad_alloc{};
+            return false;
+        };
+        HPX_TEST_THROW(hpx::is_heap_until(hpx::execution::par, values.begin(),
+                           values.end(), throwing_less),
+            std::bad_alloc);
     }
 
     void test_exception(std::vector<hpx::id_type> const& localities)

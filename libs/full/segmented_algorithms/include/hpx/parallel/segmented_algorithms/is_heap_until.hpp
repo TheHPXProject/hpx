@@ -9,6 +9,7 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/async_local.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
@@ -17,6 +18,7 @@
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <exception>
 #include <iterator>
 #include <stdexcept>
 #include <type_traits>
@@ -131,32 +133,37 @@ namespace hpx::parallel::detail {
                 {
                     std::vector<hpx::future<std::size_t>> pending;
                     pending.reserve(max_pending);
-                    try
-                    {
-                        for (std::size_t i = 0;
-                            i != max_pending && begin != length; ++i)
-                        {
-                            auto const end =
-                                (std::min) (length, begin + block_size);
-                            pending.push_back(hpx::async(policy.executor(),
-                                [policy, first, begin, end, length, comp,
-                                    proj]() mutable {
-                                    return segmented_heap_check_block(policy,
-                                        first, begin, end, length, comp, proj);
-                                }));
-                            begin = end;
-                        }
-                    }
-                    catch (...)
-                    {
-                        hpx::wait_all_nothrow(pending);
-                        throw;
-                    }
+                    hpx::detail::try_catch_exception_ptr(
+                        [&] {
+                            for (std::size_t i = 0;
+                                i != max_pending && begin != length; ++i)
+                            {
+                                auto const end =
+                                    (std::min) (length, begin + block_size);
+                                pending.push_back(hpx::async(policy.executor(),
+                                    [policy, first, begin, end, length, comp,
+                                        proj]() mutable {
+                                        return segmented_heap_check_block(
+                                            policy, first, begin, end, length,
+                                            comp, proj);
+                                    }));
+                                begin = end;
+                            }
+                        },
+                        [&](std::exception_ptr ep) {
+                            wait_for_started(pending);
+                            std::rethrow_exception(HPX_MOVE(ep));
+                        });
 
-                    hpx::wait_all_nothrow(pending);
+                    // Drain before collecting results: the collector may
+                    // allocate, but started workers must finish even if it
+                    // fails.
+                    wait_for_started(pending);
+                    auto completed =
+                        get_capture_results<ExPolicy>(HPX_MOVE(pending));
                     std::size_t failed = length;
-                    for (auto& operation : pending)
-                        failed = (std::min) (failed, operation.get());
+                    for (auto const index : completed)
+                        failed = (std::min) (failed, index);
                     if (failed != length)
                         return first + static_cast<std::ptrdiff_t>(failed);
                 }
