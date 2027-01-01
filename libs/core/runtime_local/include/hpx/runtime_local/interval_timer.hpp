@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2024 Hartmut Kaiser
+//  Copyright (c) 2007-2027 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -64,8 +64,10 @@ namespace hpx::util::detail {
         // schedule a high priority task after a given time interval
         void schedule_thread(std::unique_lock<mutex_type>& l);
 
-        threads::thread_result_type evaluate(
-            threads::thread_restart_state statex);
+        // Call the function and schedule the next call. scheduled: this is the
+        // thread created by schedule_thread, otherwise a direct call by start()
+        // or restart().
+        void evaluate(bool scheduled);
 
         void terminate();    // handle system shutdown
         bool stop_locked();
