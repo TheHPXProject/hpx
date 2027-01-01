@@ -16,6 +16,7 @@
 #include <hpx/parallel/segmented_algorithms/detail/set_operation.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <exception>
 #include <functional>
 #include <iterator>
@@ -25,16 +26,13 @@
 
 namespace hpx::parallel::detail {
 
-    HPX_CXX_EXPORT template <typename ExPolicy, typename Iter1, typename Iter2,
-        typename Comp, typename Proj1, typename Proj2>
-    bool run_segmented_includes(Iter1 first1, Iter1 last1, Iter2 first2,
-        Iter2 last2, Comp& comp, Proj1& proj1, Proj2& proj2)
+    template <typename Input1, typename Input2, typename Comp, typename Proj1,
+        typename Proj2>
+    bool compare_segmented_includes(Input1& superset, Input2& subset,
+        Comp& comp, Proj1& proj1, Proj2& proj2)
     {
-        segmented_set_input_stream<ExPolicy, Iter2> subset(first2, last2);
         if (!subset.has_value())
             return true;
-
-        segmented_set_input_stream<ExPolicy, Iter1> superset(first1, last1);
         bool has_superset_value = superset.has_value();
         do
         {
@@ -58,18 +56,142 @@ namespace hpx::parallel::detail {
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename Iter1, typename Iter2,
         typename Comp, typename Proj1, typename Proj2>
+    bool run_segmented_includes(Iter1 first1, Iter1 last1, Iter2 first2,
+        Iter2 last2, Comp& comp, Proj1& proj1, Proj2& proj2)
+    {
+        segmented_set_input_stream<ExPolicy, Iter1> superset(first1, last1);
+        segmented_set_input_stream<ExPolicy, Iter2> subset(first2, last2);
+        return compare_segmented_includes(superset, subset, comp, proj1, proj2);
+    }
+
+    template <typename ExPolicy, typename Iter1, typename Iter2, typename Comp,
+        typename Proj1, typename Proj2>
+    struct segmented_includes_piece_worker
+    {
+        using local1 = typename hpx::traits::segmented_iterator_traits<
+            Iter1>::local_iterator;
+        using local2 = typename hpx::traits::segmented_iterator_traits<
+            Iter2>::local_iterator;
+        using input1_type = std::vector<partition_range<local1>>;
+        using input2_type = std::vector<partition_range<local2>>;
+        using comp_type = Comp;
+        using proj1_type = Proj1;
+        using proj2_type = Proj2;
+
+        static bool call(input1_type first, input2_type second, Comp comp,
+            Proj1 proj1, Proj2 proj2)
+        {
+            segmented_set_input_stream<ExPolicy, Iter1> superset(
+                HPX_MOVE(first));
+            segmented_set_input_stream<ExPolicy, Iter2> subset(
+                HPX_MOVE(second));
+            return compare_segmented_includes(
+                superset, subset, comp, proj1, proj2);
+        }
+    };
+
+    HPX_CXX_EXPORT template <typename Worker>
+    struct segmented_includes_piece_action
+      : hpx::actions::make_action<
+            bool (*)(typename Worker::input1_type, typename Worker::input2_type,
+                typename Worker::comp_type, typename Worker::proj1_type,
+                typename Worker::proj2_type),
+            &Worker::call, segmented_includes_piece_action<Worker>>::type
+    {
+    };
+
+    template <typename ExPolicy, typename Iter1, typename Iter2, typename Comp,
+        typename Proj1, typename Proj2>
+    bool run_distributed_segmented_includes(Iter1 first1, Iter1 last1,
+        Iter2 first2, Iter2 last2, Comp& comp, Proj1& proj1, Proj2& proj2)
+    {
+        if (first2 == last2)
+            return true;
+        if (first1 == last1)
+            return false;
+
+        using worker = segmented_includes_piece_worker<ExPolicy, Iter1, Iter2,
+            Comp, Proj1, Proj2>;
+        using action = segmented_includes_piece_action<worker>;
+        auto const cuts = make_segmented_set_cuts<ExPolicy>(
+            first1, last1, first2, last2, comp, proj1, proj2);
+        constexpr std::size_t window = 8;
+        std::vector<hpx::future<bool>> pending;
+        pending.reserve(window);
+        bool included = true;
+        auto finish = [&]() {
+            auto results = get_capture_results<ExPolicy>(HPX_MOVE(pending));
+            pending.clear();
+            return std::find(results.begin(), results.end(), false) ==
+                results.end();
+        };
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                for (std::size_t i = 1; i != cuts.size() && included; ++i)
+                {
+                    auto const& previous = cuts[i - 1];
+                    auto const& next = cuts[i];
+                    if (previous.second == next.second)
+                        continue;
+                    segmented_set_piece<Iter1, Iter2> piece{
+                        make_partition_ranges(first1 +
+                                static_cast<std::ptrdiff_t>(previous.first),
+                            first1 + static_cast<std::ptrdiff_t>(next.first)),
+                        make_partition_ranges(first2 +
+                                static_cast<std::ptrdiff_t>(previous.second),
+                            first2 + static_cast<std::ptrdiff_t>(next.second)),
+                        hpx::invalid_id};
+                    piece.locality = choose_segmented_set_locality(piece);
+                    pending.push_back(hpx::async(action{}, piece.locality,
+                        HPX_MOVE(piece.input1), HPX_MOVE(piece.input2), comp,
+                        proj1, proj2));
+                    if (pending.size() == window)
+                        included = finish();
+                }
+                if (included && !pending.empty())
+                    included = finish();
+            },
+            [&](std::exception_ptr ep) {
+                wait_for_started(pending);
+                std::rethrow_exception(HPX_MOVE(ep));
+            });
+        return included;
+    }
+
+    HPX_CXX_EXPORT template <typename ExPolicy, typename Iter1, typename Iter2,
+        typename Comp, typename Proj1, typename Proj2>
     util::detail::algorithm_result_t<ExPolicy, bool> segmented_includes(
         ExPolicy policy, Iter1 first1, Iter1 last1, Iter2 first2, Iter2 last2,
         Comp comp, Proj1 proj1, Proj2 proj2)
     {
         using policy_type = std::decay_t<ExPolicy>;
-        auto run = [first1, last1, first2, last2, comp = HPX_MOVE(comp),
+        auto run = [policy, first1, last1, first2, last2, comp = HPX_MOVE(comp),
                        proj1 = HPX_MOVE(proj1),
                        proj2 = HPX_MOVE(proj2)]() mutable -> bool {
             try
             {
-                return run_segmented_includes<policy_type>(
-                    first1, last1, first2, last2, comp, proj1, proj2);
+                using parameters_type =
+                    typename policy_type::executor_parameters_type;
+                using executor_type = typename policy_type::executor_type;
+                hpx::parallel::util::detail::scoped_executor_parameters_ref<
+                    parameters_type, executor_type>
+                    scoped_params(policy.parameters(), policy.executor());
+
+                if constexpr (std::is_empty_v<Comp> &&
+                    std::is_trivially_copyable_v<Comp> &&
+                    std::is_empty_v<Proj1> &&
+                    std::is_trivially_copyable_v<Proj1> &&
+                    std::is_empty_v<Proj2> &&
+                    std::is_trivially_copyable_v<Proj2>)
+                {
+                    return run_distributed_segmented_includes<policy_type>(
+                        first1, last1, first2, last2, comp, proj1, proj2);
+                }
+                else
+                {
+                    return run_segmented_includes<policy_type>(
+                        first1, last1, first2, last2, comp, proj1, proj2);
+                }
             }
             catch (...)
             {
@@ -93,8 +215,9 @@ namespace hpx::segmented {
         hpx::segmented_iterator<Iter> && std::random_access_iterator<Iter>;
 
     /// Return whether the first sorted distributed range includes the second.
-    /// At most one bounded block from each range is held on the caller's
-    /// locality; comparisons run there even for parallel policies.
+    /// Sorted ranges are cut at matching keys. Independent comparisons run
+    /// on data-owning localities and stop after the first missing group.
+    /// Stateful comparators or projections use a bounded caller-local scan.
     HPX_CXX_EXPORT template <typename ExPolicy, typename Iter1, typename Iter2,
         typename Comp = hpx::parallel::detail::less>
         requires(hpx::execution_policy<ExPolicy> &&
