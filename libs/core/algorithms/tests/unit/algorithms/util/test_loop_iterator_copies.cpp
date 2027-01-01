@@ -195,7 +195,7 @@ struct test_data
 
     // dest[i] == f(i) for all elements
     template <typename F>
-    void check(F&& f) const
+    void test_dest(F&& f) const
     {
         std::size_t errors = 0;
         for (std::size_t i = 0; i != size; ++i)
@@ -251,25 +251,25 @@ void test_loops()
         util::transform_loop_n<policy>(
             first, size, dest, [](auto const& it) { return *it + 1; });
     });
-    data.check([](int i) { return i + 1; });
+    data.test_dest([](int i) { return i + 1; });
 
     test_copies("transform_loop_n_ind", [&] {
         util::transform_loop_n_ind<policy>(
             first, size, dest, [](int v) { return v + 2; });
     });
-    data.check([](int i) { return i + 2; });
+    data.test_dest([](int i) { return i + 2; });
 
     test_copies("transform_binary_loop_n", [&] {
         util::transform_binary_loop_n<policy>(first, size, first, dest,
             [](auto const& it1, auto const& it2) { return *it1 - *it2; });
     });
-    data.check([](int) { return 0; });
+    data.test_dest([](int) { return 0; });
 
     test_copies("transform_binary_loop_ind_n", [&] {
         util::transform_binary_loop_ind_n<policy>(first, size, first, dest,
             [](int v1, int v2) { return v1 - v2 + 1; });
     });
-    data.check([](int) { return 1; });
+    data.test_dest([](int) { return 1; });
 }
 
 // The loops that call the function with the elements use plain pointers for
@@ -304,7 +304,7 @@ void test_contiguous_loops()
         util::transform_loop_n_ind<policy>(
             first, size, dest, [](int v) { return v + 1; });
     });
-    data.check([](int i) { return i + 1; });
+    data.test_dest([](int i) { return i + 1; });
 }
 
 template <typename ExPolicy>
@@ -325,15 +325,15 @@ void test_algorithms(std::string const& name, ExPolicy&& policy)
     test_copies("transform, " + name, [&] {
         hpx::transform(policy, first, last, dest, [](int v) { return v + 1; });
     });
-    data.check([](int i) { return i + 1; });
+    data.test_dest([](int i) { return i + 1; });
 
     test_copies("replace_copy_if, " + name,
         [&] { hpx::replace_copy_if(policy, first, last, dest, is_odd, -1); });
-    data.check([&](int i) { return is_odd(i) ? -1 : i; });
+    data.test_dest([&](int i) { return is_odd(i) ? -1 : i; });
 
     test_copies("replace_copy, " + name,
         [&] { hpx::replace_copy(policy, first, last, dest, 7, -1); });
-    data.check([](int i) { return i == 7 ? -1 : i; });
+    data.test_dest([](int i) { return i == 7 ? -1 : i; });
 
     test_copies("is_sorted, " + name,
         [&] { HPX_TEST(hpx::is_sorted(policy, first, last)); });
