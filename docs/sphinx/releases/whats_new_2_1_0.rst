@@ -179,6 +179,12 @@ Breaking changes
   copyable search values in their asynchronous operation state. Noncopyable
   lvalues, including arrays, are borrowed and must remain valid until the
   returned future becomes ready, even if the future is discarded.
+- With ``par(task)``, the future returned by a parallel algorithm now also
+  holds an ``hpx::exception_list`` if a function passed to the algorithm throws
+  while the results of the tasks are combined, or while the size of the chunks
+  is measured. Before, it could hold the original exception in these cases. Code
+  that catches the original exception has to catch ``hpx::exception_list``
+  instead, as for ``par``. ``std::bad_alloc`` is still passed on as it is.
 - The task size facilities (``hpx::threads::task_size``,
   ``hpx::task_size_duration``, ``hpx::bulk_task_size``,
   ``hpx::traits::get_task_size`` and ``hpx::traits::get_task_size_for``) moved
