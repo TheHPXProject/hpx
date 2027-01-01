@@ -11,6 +11,13 @@
 |hpx| V2.1.0 (TBD)
 ==================
 
+Segmented algorithms
+====================
+
+``hpx::rotate_copy`` now copies between partitioned vectors across localities,
+including vectors with different partition layouts. Sequential, parallel, and
+task execution policies are supported.
+
 Heap algorithms
 ===============
 
