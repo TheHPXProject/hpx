@@ -228,6 +228,10 @@ int main()
         HPX_TEST_EQ(obj.test0(), "C");
     }
 
+    // Make sure AGAS kicked in...
+    hpx::agas::garbage_collect();
+    hpx::this_thread::yield();
+
     HPX_TEST(a_ctor);
     HPX_TEST(a_dtor);
     HPX_TEST(b_ctor);
@@ -245,6 +249,10 @@ int main()
         HPX_TEST_EQ(obj.test0(), "C");
         HPX_TEST_EQ(obj.test1(), "C");
     }
+
+    // Make sure AGAS kicked in...
+    hpx::agas::garbage_collect();
+    hpx::this_thread::yield();
 
     HPX_TEST(a_ctor);
     HPX_TEST(a_dtor);
@@ -264,6 +272,10 @@ int main()
         HPX_TEST_EQ(obj.test1(), "C");
         HPX_TEST_EQ(obj.test2(), "C");
     }
+
+    // Make sure AGAS kicked in...
+    hpx::agas::garbage_collect();
+    hpx::this_thread::yield();
 
     HPX_TEST(a_ctor);
     HPX_TEST(a_dtor);
