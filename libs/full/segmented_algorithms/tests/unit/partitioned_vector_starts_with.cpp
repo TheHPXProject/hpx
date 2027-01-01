@@ -10,18 +10,33 @@
 #include <hpx/hpx_main.hpp>
 #include <hpx/include/partitioned_vector_predef.hpp>
 #include <hpx/include/runtime.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/segmented_algorithms.hpp>
 #include <hpx/modules/testing.hpp>
-#include <hpx/parallel/segmented_algorithms/starts_with.hpp>
 
 #include <algorithm>
 #include <cstddef>
+#include <stdexcept>
 #include <vector>
+
+#if defined(HPX_HAVE_STATIC_LINKING)
+#include <hpx/include/partitioned_vector.hpp>
+HPX_REGISTER_PARTITIONED_VECTOR(int)
+#endif
 
 struct same_last_digit
 {
     bool operator()(int a, int b) const
     {
         return a % 10 == b % 10;
+    }
+};
+
+struct throwing_equal
+{
+    bool operator()(int, int) const
+    {
+        throw std::runtime_error("comparison failed");
     }
 };
 
@@ -50,6 +65,18 @@ int main()
     HPX_TEST(
         hpx::starts_with(par(task), first, last, sub, end, same_last_digit{})
             .get());
+    auto f =
+        hpx::starts_with(seq(task), first, last, sub, end, throwing_equal{});
+    bool caught = false;
+    try
+    {
+        f.get();
+    }
+    catch (hpx::exception_list const&)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
     return hpx::util::report_errors();
 }
 #endif

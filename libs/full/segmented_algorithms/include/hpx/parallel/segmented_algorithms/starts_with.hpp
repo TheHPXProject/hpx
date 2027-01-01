@@ -7,7 +7,8 @@
 #pragma once
 
 #include <hpx/config.hpp>
-#include <hpx/parallel/algorithms/starts_with.hpp>
+#include <hpx/modules/algorithms.hpp>
+#include <hpx/modules/executors.hpp>
 #include <hpx/parallel/segmented_algorithms/equal.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -33,8 +34,23 @@ namespace hpx::segmented {
             return result::get(false);
 
         last1 = std::next(first1, count2);
-        return hpx::equal(HPX_FORWARD(ExPolicy, policy), first1, last1, first2,
-            HPX_MOVE(pred));
+        if constexpr (hpx::is_sequenced_execution_policy_v<ExPolicy> &&
+            hpx::is_async_execution_policy_v<ExPolicy>)
+        {
+            return result::get(hpx::parallel::execution::async_execute(
+                policy.executor(),
+                [sync_policy =
+                        hpx::execution::experimental::to_non_task(policy),
+                    first1, last1, first2, pred = HPX_MOVE(pred)]() mutable {
+                    return hpx::equal(
+                        sync_policy, first1, last1, first2, HPX_MOVE(pred));
+                }));
+        }
+        else
+        {
+            return hpx::equal(HPX_FORWARD(ExPolicy, policy), first1, last1,
+                first2, HPX_MOVE(pred));
+        }
     }
 
     HPX_CXX_EXPORT template <hpx::segmented_iterator Iter1,
