@@ -37,6 +37,11 @@ namespace hpx {
     ///       parameter. The first parameter will correspond to the
     ///       index of the current \a future in the collection.
     ///
+    /// \note If the supplied function throws, it is still called for the
+    ///       remaining futures. \a wait_each rethrows the first of the
+    ///       exceptions after all futures were handled, \a wait_each_nothrow
+    ///       ignores them.
+    ///
     template <typename F, typename Future>
     void wait_each(F&& f, std::vector<Future>&& futures);
 
@@ -64,6 +69,11 @@ namespace hpx {
     ///       parameter. The first parameter will correspond to the
     ///       index of the current \a future in the collection.
     ///
+    /// \note If the supplied function throws, it is still called for the
+    ///       remaining futures. \a wait_each rethrows the first of the
+    ///       exceptions after all futures were handled, \a wait_each_nothrow
+    ///       ignores them.
+    ///
     template <typename F, typename Iterator>
     void wait_each(F&& f, Iterator begin, Iterator end);
 
@@ -87,6 +97,11 @@ namespace hpx {
     ///       first parameter and the \a future as the second
     ///       parameter. The first parameter will correspond to the
     ///       index of the current \a future in the collection.
+    ///
+    /// \note If the supplied function throws, it is still called for the
+    ///       remaining futures. \a wait_each rethrows the first of the
+    ///       exceptions after all futures were handled, \a wait_each_nothrow
+    ///       ignores them.
     ///
     template <typename F, typename... T>
     void wait_each(F&& f, T&&... futures);
@@ -112,6 +127,11 @@ namespace hpx {
     ///       first parameter and the \a future as the second
     ///       parameter. The first parameter will correspond to the
     ///       index of the current \a future in the collection.
+    ///
+    /// \note If the supplied function throws, it is still called for the
+    ///       remaining futures. \a wait_each_n rethrows the first of the
+    ///       exceptions after all futures were handled, \a wait_each_n_nothrow
+    ///       ignores them.
     ///
     template <typename F, typename Iterator>
     void wait_each_n(F&& f, Iterator begin, std::size_t count);

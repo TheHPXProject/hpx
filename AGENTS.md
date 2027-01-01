@@ -16,7 +16,7 @@ CMake, has a large test suite, and follows Boost-style coding conventions.
 ## Before changing code
 
 - Read `README.rst` and `.github/CONTRIBUTING.md`.
-- Do not update or rewrite `AGENT.md` unless explicitly asked.
+- Do not update or rewrite `AGENTS.md` unless explicitly asked.
 - Do not stage, commit, amend, or push unless explicitly asked.
 - Do not suggest staging, committing, amending, or pushing unless
   explicitly asked.
@@ -65,6 +65,13 @@ CMake, has a large test suite, and follows Boost-style coding conventions.
   of their library: `HPX_CORE_EXPORT` in `libs/core`, `HPX_EXPORT` in
   `libs/full`. A missing export macro links on Linux and fails only on
   Windows.
+- Never include the internal headers of another module (paths under
+  `libs/<module>/include/hpx/<module>/...`, for example
+  `hpx/serialization/serialize.hpp`). Only code that is itself part of a
+  module may include that module's internal headers. Everything else
+  (another module, a test, an example, an application) includes the
+  generated header `hpx/modules/<module>.hpp` instead, for example
+  `#include <hpx/modules/serialization.hpp>`.
 - List new headers and sources in the module's `CMakeLists.txt`
   (`<module>_headers`, `<module>_sources`).
 - Every header must compile on its own: the header tests
@@ -139,9 +146,50 @@ file type, as the HTML comment at the top of this file does for Markdown.
   `<test>_PARAMETERS` (e.g. `THREADS_PER_LOCALITY 4`). The target is named
   `<test>_test`, the CTest name is
   `tests.unit.modules.<module>.<test>`, so `ctest -R <test>` runs it.
+- Configure Debug builds with `-DHPX_WITH_VERIFY_LOCKS=ON`, as the CI does.
+  It finds locks that are held while an HPX thread suspends.
+- Changes to algorithms, executors, or partitioners also need the regression
+  tests (`tests.regressions.*`), the benchmarks, and the examples.
+- An HPX thread may continue on another OS thread after it was suspended.
+  Don't rely on `thread_local` data across such a point, and don't suspend
+  inside a `catch` block that rethrows with `throw;`.
 - Tests check with the `HPX_TEST*` macros from `hpx/modules/testing.hpp`
   and return `hpx::util::report_errors()`; a test of the local runtime
   starts it with `hpx::local::init`.
+
+## Before a push
+
+Check the changed files with these tools; the CI runs them, too, and fails on
+any finding:
+
+- `clang-format` and `cmake-format`, see "Formatting rules". Never run
+  `clang-format` on `CMakeLists.txt` or `*.cmake` files.
+- HPX's own `inspect` tool: configure with `-DHPX_WITH_TOOLS=ON`, build the
+  target `tools.inspect`, and run
+  `bin/inspect --all --output=report.html <source directory>`. Read the number
+  of problems in its output, don't rely on the exit code alone. Don't name
+  anything `check`, `verify`, or `require`, not even in tests: these are
+  macros on macOS, and `inspect` reports them.
+- `clang-tidy` with the repository's `.clang-tidy`
+  (`-DCMAKE_CXX_CLANG_TIDY=clang-tidy`), also for new tests.
+- `python tools/cmake_format_commands.py --check` after adding a CMake
+  function, and `reuse lint` after adding a file.
+
+Push several changes together instead of one by one: every push starts the
+whole CI again.
+
+## Report only what was checked
+
+- A test counts only if its build succeeded. `ctest` also runs the outdated
+  executable of an earlier build, and it may succeed if no test matches the
+  given pattern. Report how many tests ran, not only that none failed.
+- Say what was not run: platforms, build types, parcelports.
+- Before fixing a bug, show it: add a test that fails without the change and
+  passes with it. If that isn't possible, say so in the PR.
+- Performance claims need repeated runs against the unchanged code on the same
+  machine. Report the cases that became slower as well.
+- Review the diff for exception safety, lifetimes, and data races before
+  opening a PR. Passing tests don't show that these are correct.
 
 ## Debugging hangs
 
@@ -176,13 +224,3 @@ file type, as the HTML comment at the top of this file does for Markdown.
 - Match local patterns in nearby files.
 - Keep changes minimal.
 - Preserve existing APIs and behavior unless the task explicitly asks otherwise.
-
-## Additional guidelines
-
-- Never #include HPX module-internal headers (paths under
-  `libs/<module>/include/hpx/<module>/...`, e.g. `hpx/serialization/serialize.hpp`)
-  from outside that module. Only code that is itself part of a given module may
-  include its internal headers directly. Any other consumer (another module, a test
-  executable, or application code) must include the generated umbrella header
-  `hpx/modules/<module_name>.hpp` instead
-  (e.g. `#include <hpx/modules/serialization.hpp>`).

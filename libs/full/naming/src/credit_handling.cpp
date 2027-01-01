@@ -19,7 +19,7 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/serialization.hpp>
-#include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/threading_base.hpp>
 
 #include <hpx/naming/credit_handling.hpp>
 #include <hpx/naming/detail/loaded_gid_types.hpp>
@@ -679,8 +679,23 @@ namespace hpx::naming {
             }
             else if (hpx::id_type::management_type::managed_move_credit == type)
             {
+                // Reserve before removing the credit from the id so a failed
+                // archive can return it with the other consumed credits.
+                preprocess_gid_types* split_gids = nullptr;
+                if (ar.credit_tracking_enabled() &&
+                    naming::detail::has_credits(locked_copy(id_impl)))
+                {
+                    split_gids = &ar.get_extra_data<preprocess_gid_types>();
+                    split_gids->track_taken_gids();
+                    split_gids->reserve_moved_gid();
+                }
                 // all credits will be moved to the returned gid
                 new_gid = move_gid(const_cast<id_type_impl&>(id_impl));
+                if (split_gids != nullptr &&
+                    naming::detail::has_credits(new_gid))
+                {
+                    split_gids->record_moved_gid(new_gid);
+                }
                 type = hpx::id_type::management_type::managed;
             }
             else

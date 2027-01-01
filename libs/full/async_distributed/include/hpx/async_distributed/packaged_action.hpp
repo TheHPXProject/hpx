@@ -212,7 +212,10 @@ namespace hpx::lcos {
             }
             else if (destination.locality != agas::get_locality_id())
             {
-                shared_state.track(destination.locality);
+                if (!shared_state.track(destination.locality))
+                {
+                    return;    // completed already, the locality is leaving
+                }
             }
 
             try

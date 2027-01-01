@@ -16,6 +16,8 @@
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <iterator>
+#include <type_traits>
 #endif
 
 namespace hpx::parallel::detail {
@@ -82,4 +84,56 @@ namespace hpx::parallel::detail {
 
         std::ranges::iter_swap(first, itaux);
     }
+
+    // The pivot, the first element of a range, while the elements after it are
+    // compared with it: a copy if that's cheap (it can stay in a register),
+    // otherwise the element itself, which stays where it is until they are
+    // partitioned (and may be of a type that can't be copied). If the iterator
+    // returns a proxy, each comparison gets a new one: a proxy may convert to
+    // an element only as an rvalue, and a projection may take only proxies.
+    HPX_CXX_CORE_EXPORT template <typename Iter>
+    class pivot_element
+    {
+        using value_type = std::iter_value_t<Iter>;
+
+        static constexpr bool is_copied =
+            std::is_lvalue_reference_v<std::iter_reference_t<Iter>> &&
+            std::is_trivially_copyable_v<value_type>;
+
+    public:
+        explicit constexpr pivot_element(Iter const& first)
+          : pivot_([&]() -> decltype(auto) {
+              if constexpr (is_copied)
+                  return *first;
+              else
+                  return (first);
+          }())
+        {
+        }
+
+        constexpr decltype(auto) operator*() const
+        {
+            if constexpr (is_copied)
+                return (pivot_);
+            else
+                return *pivot_;
+        }
+
+    private:
+        std::conditional_t<is_copied, value_type, Iter> pivot_;
+    };
+
+    // Whether an element goes before the pivot.
+    HPX_CXX_CORE_EXPORT template <typename Iter, typename Comp>
+    struct before_pivot
+    {
+        pivot_element<Iter> pivot;
+        Comp& comp;
+
+        template <typename T>
+        constexpr auto operator()(T&& elem) const
+        {
+            return HPX_INVOKE(comp, HPX_FORWARD(T, elem), *pivot);
+        }
+    };
 }    // namespace hpx::parallel::detail

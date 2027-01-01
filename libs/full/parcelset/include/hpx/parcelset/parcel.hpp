@@ -120,7 +120,7 @@ namespace hpx::parcelset::detail {
 
 #if defined(HPX_HAVE_NETWORKING)
         serialization::binary_filter* get_serialization_filter() const override;
-        policies::message_handler* get_message_handler(
+        std::shared_ptr<policies::message_handler> get_message_handler(
             locality const& loc) const override;
         bool needs_preprocessing() const override;
 #endif

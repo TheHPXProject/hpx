@@ -210,15 +210,17 @@ namespace hpx::tuning {
                     price, options.min_break_even_us, options.max_break_even_us,
                     weight);
             }
-            settings.push_back(tuned_setting{"hpx.scheduler_tuner.wake_cost",
+            settings.push_back(tuned_setting{
+                "hpx.scheduler_tuner.adaptive-spin.wake_cost",
                 hpx::util::format("{:.1f}", price), HPX_MOVE(reason), false});
         }
 
         if (spin_measured)
         {
-            settings.push_back(tuned_setting{"hpx.scheduler_tuner.spin_weight",
-                hpx::util::format("{:.2f}", weight), HPX_MOVE(weight_reason),
-                false});
+            settings.push_back(
+                tuned_setting{"hpx.scheduler_tuner.adaptive-spin.spin_weight",
+                    hpx::util::format("{:.2f}", weight),
+                    HPX_MOVE(weight_reason), false});
         }
         return settings;
     }

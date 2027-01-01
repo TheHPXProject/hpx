@@ -213,9 +213,12 @@ namespace hpx::parallel {
 
         // \brief this function is the work assigned to each thread in the
         //        parallel process
+        // The policy is taken by value: some executors call the function of a
+        // task with copies of its arguments, others with the arguments as they
+        // were passed.
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename RandomIt,
             typename Comp>
-        hpx::future<RandomIt> sort_thread(ExPolicy&& policy, RandomIt first,
+        hpx::future<RandomIt> sort_thread(ExPolicy policy, RandomIt first,
             RandomIt last, Comp comp, std::size_t chunk_size)
         {
             std::ptrdiff_t const N = last - first;
@@ -253,7 +256,9 @@ namespace hpx::parallel {
             }
             while (c_first < c_last)
             {
-                std::ranges::iter_swap(c_first++, c_last--);
+                std::ranges::iter_swap(c_first, c_last);
+                ++c_first;
+                --c_last;
                 while (c_first < last && comp(*c_first, val))
                 {
                     ++c_first;
@@ -1338,6 +1343,9 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename RandomIt>
         struct sort : public algorithm<sort<RandomIt>, RandomIt>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             static constexpr bool uses_legacy_futures = true;
             constexpr sort() noexcept
               : algorithm<sort, RandomIt>("sort")

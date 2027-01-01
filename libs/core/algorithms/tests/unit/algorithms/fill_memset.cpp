@@ -119,7 +119,7 @@ bool same_bytes(std::unique_ptr<T[]> const& a, std::unique_ptr<T[]> const& b,
 template <typename T, typename ExPolicy, typename V>
 void test_fill_value(ExPolicy const& policy, V const value, T const init)
 {
-    for (std::size_t const size : {0, 1, 7, 1000, 100007})
+    for (std::uint32_t const size : {0u, 1u, 7u, 1000u, 100007u})
     {
         auto const expected = make_array(size + 2, init);
         for (std::size_t i = 1; i != size + 1; ++i)

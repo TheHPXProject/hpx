@@ -919,6 +919,23 @@ namespace hpx::performance_counters {
                     complemented_info, base_counter_name, sample_interval,
                     window_size, reset_base_counter);
             }
+            else if (p.countername_ == "percentile")
+            {
+                using counter_t = hpx::components::component<
+                    hpx::performance_counters::server::statistics_counter<
+                        hpx::util::percentile_histogram>>;
+
+                std::size_t percent = 99;    // default percentile
+                if (parameters.size() > 1)
+                    percent = parameters[1];
+
+                if (parameters.size() > 2)
+                    reset_base_counter = parameters[2] != 0;
+
+                gid = components::server::construct<counter_t>(
+                    complemented_info, base_counter_name, sample_interval,
+                    percent, reset_base_counter);
+            }
             else
             {
                 HPX_THROWS_IF(ec, hpx::error::bad_parameter,

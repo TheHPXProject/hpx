@@ -14,6 +14,7 @@
 #include <hpx/modules/async_combinators.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/execution_base.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/util/detail/handle_local_exceptions.hpp>
 #include <hpx/parallel/util/detail/scoped_executor_parameters.hpp>
@@ -24,6 +25,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <exception>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <tuple>
@@ -38,6 +40,129 @@ namespace hpx::parallel::util {
 
     ///////////////////////////////////////////////////////////////////////////
     namespace detail {
+
+        ///////////////////////////////////////////////////////////////////////
+        // The functions the partitioner below passes to senders. These aren't
+        // lambdas to keep the names of the types of the senders short, see
+        // functional::get_pair.
+
+        // Calls f, returns its result or the exception it has thrown.
+        HPX_CXX_CORE_EXPORT template <typename FwdIter, typename F>
+        struct variant_result_function
+        {
+            F f;
+
+            template <typename... Args>
+            auto operator()(FwdIter it, Args&&... args) noexcept
+            {
+                using result_type =
+                    std::decay_t<decltype(f(it, HPX_FORWARD(Args, args)...))>;
+                using nonvoid_result_type =
+                    std::conditional_t<std::is_void_v<result_type>,
+                        std::monostate, result_type>;
+                using variant_type =
+                    std::variant<nonvoid_result_type, std::exception_ptr>;
+
+                try
+                {
+                    if constexpr (std::is_void_v<result_type>)
+                    {
+                        f(it, HPX_FORWARD(Args, args)...);
+                        return variant_type{
+                            std::in_place_index<0>, std::monostate{}};
+                    }
+                    else
+                    {
+                        return variant_type{std::in_place_index<0>,
+                            f(it, HPX_FORWARD(Args, args)...)};
+                    }
+                }
+                catch (...)
+                {
+                    return variant_type{
+                        std::in_place_index<1>, std::current_exception()};
+                }
+            }
+        };
+
+        // Calls f with the results of all partitions. If one of them has failed
+        // it calls cleanup for each of the others and rethrows.
+        HPX_CXX_CORE_EXPORT template <typename Result, typename F,
+            typename Cleanup>
+        struct combine_variant_results
+        {
+            F f;
+            Cleanup cleanup;
+
+            template <typename Parts>
+            auto operator()(Parts&& all_parts)
+            {
+                namespace ex = hpx::execution::experimental;
+
+                using item_type = std::decay_t<decltype(*all_parts.begin())>;
+                static_assert(std::is_same_v<item_type,
+                                  std::variant<Result, std::exception_ptr>>,
+                    "Expected variant with std::exception_ptr "
+                    "alternative");
+
+                hpx::exception_list ex_list;
+                for (auto&& item : all_parts)
+                {
+                    if (std::holds_alternative<std::exception_ptr>(item))
+                    {
+                        auto e = std::get<std::exception_ptr>(item);
+                        ex_list.add(e);
+                    }
+                }
+
+                if (ex_list.size() > 0)
+                {
+                    for (auto&& item : all_parts)
+                    {
+                        if (!std::holds_alternative<std::exception_ptr>(item))
+                        {
+                            using result_t =
+                                std::variant_alternative_t<0, item_type>;
+                            if constexpr (!std::is_same_v<std::monostate,
+                                              result_t>)
+                            {
+                                cleanup(HPX_MOVE(std::get<0>(item)));
+                            }
+                        }
+                    }
+
+                    for (auto const& ex : ex_list)
+                    {
+                        try
+                        {
+                            std::rethrow_exception(ex);
+                        }
+                        catch (std::bad_alloc const&)
+                        {
+                            throw;
+                        }
+                        catch (...)
+                        {
+                            // NOLINT(bugprone-empty-catch)
+                            HPX_UNUSED(ex_list);
+                        }
+                    }
+
+                    throw HPX_MOVE(ex_list);
+                }
+
+                using original_t = std::variant_alternative_t<0, item_type>;
+                auto values = std::vector<original_t>{};
+                values.reserve(all_parts.size());
+
+                for (auto&& item : all_parts)
+                {
+                    values.emplace_back(std::get<0>(HPX_MOVE(item)));
+                }
+
+                return ex::just(HPX_MOVE(f(values)));
+            }
+        };
 
         ///////////////////////////////////////////////////////////////////////
         // The static partitioner with cleanup spawns several chunks of
@@ -82,40 +207,8 @@ namespace hpx::parallel::util {
                     if constexpr (has_scheduler_executor)
                     {
                         // Wrap f1 in a variant type to handle exceptions
-                        auto wrapped_f1 = [f1 = HPX_FORWARD(F1, f1)](FwdIter it,
-                                              auto&&... args) mutable noexcept {
-                            using result_type = std::decay_t<decltype(f1(
-                                it, HPX_FORWARD(decltype(args), args)...))>;
-                            using nonvoid_result_type =
-                                std::conditional_t<std::is_void_v<result_type>,
-                                    std::monostate, result_type>;
-                            using variant_type =
-                                std::variant<nonvoid_result_type,
-                                    std::exception_ptr>;
-
-                            try
-                            {
-                                if constexpr (std::is_void_v<result_type>)
-                                {
-                                    f1(it,
-                                        HPX_FORWARD(decltype(args), args)...);
-                                    return variant_type{std::in_place_index<0>,
-                                        std::monostate{}};
-                                }
-                                else
-                                {
-                                    return variant_type{std::in_place_index<0>,
-                                        f1(it,
-                                            HPX_FORWARD(
-                                                decltype(args), args)...)};
-                                }
-                            }
-                            catch (...)
-                            {
-                                return variant_type{std::in_place_index<1>,
-                                    std::current_exception()};
-                            }
-                        };
+                        variant_result_function<FwdIter, std::decay_t<F1>>
+                            wrapped_f1{HPX_FORWARD(F1, f1)};
 
                         // Use variant type as the Result template parameter
                         using nonvoid_result =
@@ -166,81 +259,9 @@ namespace hpx::parallel::util {
                 if constexpr (ex::is_sender_v<decayed_items> && !is_future)
                 {
                     return ex::let_value(HPX_FORWARD(Items, workitems),
-                        [f = HPX_FORWARD(F, f),
-                            cleanup = HPX_FORWARD(Cleanup, cleanup)](
-                            auto&& all_parts) mutable {
-                            using item_type =
-                                std::decay_t<decltype(*all_parts.begin())>;
-                            static_assert(
-                                std::is_same_v<item_type,
-                                    std::variant<Result, std::exception_ptr>>,
-                                "Expected variant with std::exception_ptr "
-                                "alternative");
-
-                            hpx::exception_list ex_list;
-                            for (auto&& item : all_parts)
-                            {
-                                if (std::holds_alternative<std::exception_ptr>(
-                                        item))
-                                {
-                                    auto e = std::get<std::exception_ptr>(item);
-                                    ex_list.add(e);
-                                }
-                            }
-
-                            if (ex_list.size() > 0)
-                            {
-                                for (auto&& item : all_parts)
-                                {
-                                    if (!std::holds_alternative<
-                                            std::exception_ptr>(item))
-                                    {
-                                        using result_t =
-                                            std::variant_alternative_t<0,
-                                                item_type>;
-                                        if constexpr (!std::is_same_v<
-                                                          std::monostate,
-                                                          result_t>)
-                                        {
-                                            cleanup(
-                                                HPX_MOVE(std::get<0>(item)));
-                                        }
-                                    }
-                                }
-
-                                for (auto const& ex : ex_list)
-                                {
-                                    try
-                                    {
-                                        std::rethrow_exception(ex);
-                                    }
-                                    catch (std::bad_alloc const&)
-                                    {
-                                        throw;
-                                    }
-                                    catch (...)
-                                    {
-                                        // NOLINT(bugprone-empty-catch)
-                                        HPX_UNUSED(ex_list);
-                                    }
-                                }
-
-                                throw HPX_MOVE(ex_list);
-                            }
-
-                            using original_t =
-                                std::variant_alternative_t<0, item_type>;
-                            auto values = std::vector<original_t>{};
-                            values.reserve(all_parts.size());
-
-                            for (auto&& item : all_parts)
-                            {
-                                values.emplace_back(
-                                    std::get<0>(HPX_MOVE(item)));
-                            }
-
-                            return ex::just(HPX_MOVE(f(values)));
-                        });
+                        combine_variant_results<Result, std::decay_t<F>,
+                            std::decay_t<Cleanup>>{
+                            HPX_FORWARD(F, f), HPX_FORWARD(Cleanup, cleanup)});
                 }
                 else
                 {
@@ -406,5 +427,63 @@ namespace hpx::parallel::util {
             detail::task_static_partitioner_with_cleanup>::template apply<R,
             Result>
     {
+    };
+
+    ///////////////////////////////////////////////////////////////////////////
+    namespace detail {
+
+        // Calls f and drops its result. Constrained, as the partitioner detects
+        // which arguments f takes.
+        HPX_CXX_CORE_EXPORT template <typename F>
+        struct drop_result_function
+        {
+            F f;
+
+            template <typename... Ts>
+                requires(hpx::is_invocable_v<F&, Ts...>)
+            void operator()(Ts&&... ts)
+            {
+                HPX_INVOKE(f, HPX_FORWARD(Ts, ts)...);
+            }
+        };
+    }    // namespace detail
+
+    // Whether the elements that one part of a parallel algorithm has
+    // constructed in the sequence of Iter have to be destroyed if another part
+    // fails: not if neither constructing an element (reading its value
+    // included) nor using the iterator can throw, and not if destroying an
+    // element does nothing.
+    HPX_CXX_CORE_EXPORT template <typename Iter, bool NothrowConstruct>
+    inline constexpr bool constructing_needs_cleanup_v =
+        !(NothrowConstruct && noexcept(*std::declval<Iter&>()) &&
+            noexcept(++std::declval<Iter&>())) &&
+        !std::is_trivially_destructible_v<std::iter_value_t<Iter>>;
+
+    // The partitioner for algorithms that construct elements. If NeedsCleanup
+    // is false (see constructing_needs_cleanup_v) nobody asks for what each
+    // part has constructed (Result): the algorithm then runs as any other that
+    // returns nothing from its parts, on one core or with the executor's
+    // synchronous bulk execution where possible.
+    HPX_CXX_CORE_EXPORT template <bool NeedsCleanup, typename ExPolicy,
+        typename R, typename Result>
+    struct construct_partitioner : partitioner_with_cleanup<ExPolicy, R, Result>
+    {
+    };
+
+    template <typename ExPolicy, typename R, typename Result>
+    struct construct_partitioner<false, ExPolicy, R, Result>
+    {
+        template <typename ExPolicy_, typename FwdIter, typename F1,
+            typename F2, typename Cleanup>
+        static decltype(auto) call(ExPolicy_&& policy, FwdIter first,
+            std::size_t count, F1&& f1, F2&& f2, Cleanup&&)
+        {
+            // (the size is read before f1 is moved)
+            return partitioner<ExPolicy, R, void>::call(
+                HPX_FORWARD(ExPolicy_, policy), first, count,
+                hpx::threads::detail::with_task_size_of(
+                    detail::drop_result_function<std::decay_t<F1>>{f1}, f1),
+                HPX_FORWARD(F2, f2));
+        }
     };
 }    // namespace hpx::parallel::util

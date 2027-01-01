@@ -15,6 +15,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/naming.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_local.hpp>
@@ -427,7 +428,7 @@ namespace hpx::parcelset::detail {
         return p->get_serialization_filter();
     }
 
-    policies::message_handler* parcel::get_message_handler(
+    std::shared_ptr<policies::message_handler> parcel::get_message_handler(
         locality const& loc) const
     {
         hpx::optional<parcelset::parcel> const p =
@@ -842,9 +843,24 @@ namespace hpx::parcelset::detail {
         {
             auto shared_f =
                 std::make_shared<hpx::move_only_function<void()>>(HPX_MOVE(f));
-            completion->when_done([shared_f, c = completion.get()]() {
+            std::uint32_t const source =
+                naming::get_locality_id_from_gid(data_.source_id_);
+            completion->when_done([shared_f, source, c = completion.get()]() {
                 if (std::exception_ptr const failed = c->error())
                 {
+                    // no fault of this locality if the one the data comes
+                    // from has left before all of it was here: the parcel is
+                    // dropped
+                    if (hpx::get_error(failed) ==
+                            hpx::error::locality_was_disconnected ||
+                        parcelset::locality_was_disconnected(source))
+                    {
+                        LPT_(warning).format(
+                            "parcel::on_receive_complete: dropped a parcel "
+                            "from locality {}, its data wasn't received: {}",
+                            source, hpx::get_error_what(failed));
+                        return;
+                    }
                     hpx::report_error(failed);
                     return;
                 }

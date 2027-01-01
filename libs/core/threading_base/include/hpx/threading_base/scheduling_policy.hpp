@@ -23,6 +23,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <limits>
 #include <memory>
@@ -101,9 +102,9 @@
 //       thread without a hint goes to the next worker in round-robin order,
 //       which may be the caller (see rule 4).
 //
-// Idle workers (idle_step_for, free_pass_after_wake)
+// Idle workers (idle_step_for, free_pass_after_wake, idle_sentinel)
 //
-//    Rules 6 and 7 hold for all schedulers, rule 8 for those with early
+//    Rules 6, 7 and 9 hold for all schedulers, rule 8 for those with early
 //    minima. scheduler_base applies them with the configured values (see
 //    scheduler_base::idle_step_for); the local-priority-tuned-fifo scheduler
 //    takes them from scheduling_policy.
@@ -131,6 +132,11 @@
 //    8. A worker woken up by a notification may steal once without the early
 //       minima of the scheduler.
 //       hpx.scheduler_policy.free_pass_after_wake (1), pool
+//
+//    9. An idle worker that would sleep spins through the period as the
+//       sentinel if no other worker of the pool does. Only the
+//       local-priority-tuned-fifo scheduler can turn this off.
+//       hpx.scheduler_policy.idle_sentinel (1), pool
 
 namespace hpx::threads::policies {
 
@@ -205,6 +211,9 @@ namespace hpx::threads::policies {
         // rule 8 (hpx.scheduler_policy.free_pass_after_wake)
         bool free_pass_after_wake_ = true;
 
+        // rule 9 (hpx.scheduler_policy.idle_sentinel)
+        bool idle_sentinel_ = true;
+
         // rule 7 (hpx.idle_backoff_spin_round_pauses)
         std::uint32_t idle_backoff_spin_round_pauses_ = 16;
 
@@ -225,8 +234,8 @@ namespace hpx::threads::policies {
     {
         explicit constexpr fixed_scheduling_rules(std::size_t) noexcept {}
 
-        // rules 6 to 8 come from the scheduler's configuration (see
-        // scheduler_base::idle_callback_with_rules)
+        // rules 6 to 8 come from the scheduler's configuration, rule 9
+        // always holds (see scheduler_base::idle_callback_with_rules)
         static constexpr bool tunes_idle = false;
 
         // No tuner, so nothing is counted (see scheduler_tuning_counters).
@@ -278,7 +287,7 @@ namespace hpx::threads::policies {
         /// (see scheduler_base).
         static constexpr std::uint32_t calibration_pauses_per_round = 16;
 
-        /// Register the settings of the rules for idle workers (6 to 8), with
+        /// Register the settings of the rules for idle workers (6 to 9), with
         /// the values of the given configuration. Done by every scheduler.
         void register_idle_parameters(scheduler_tuning_parameters& parameters,
             thread_queue_init_parameters const& init,
@@ -505,6 +514,15 @@ namespace hpx::threads::policies {
             return parameters.get<std::uint32_t>(free_pass_after_wake_) != 0;
         }
 
+        /// Rule 9: an idle worker that would sleep spins through the period
+        /// as the sentinel if no other worker of the pool does
+        /// (hpx.scheduler_policy.idle_sentinel).
+        [[nodiscard]] bool idle_sentinel(
+            scheduler_tuning_parameters const& parameters) const noexcept
+        {
+            return parameters.get<std::uint32_t>(idle_sentinel_) != 0;
+        }
+
     private:
         std::size_t wake_one_max_size_ = scheduler_tuning_parameters::npos;
         std::size_t wake_target_only_ = scheduler_tuning_parameters::npos;
@@ -520,6 +538,7 @@ namespace hpx::threads::policies {
         std::size_t rounds_scale_ = scheduler_tuning_parameters::npos;
         std::size_t cap_time_ = scheduler_tuning_parameters::npos;
         std::size_t free_pass_after_wake_ = scheduler_tuning_parameters::npos;
+        std::size_t idle_sentinel_ = scheduler_tuning_parameters::npos;
     };
 
     /// The rules of scheduling_policy together with their tunable settings
@@ -535,7 +554,7 @@ namespace hpx::threads::policies {
         {
         }
 
-        // rules 6 to 8 come from the tunable settings (see
+        // rules 6 to 9 come from the tunable settings (see
         // scheduler_base::idle_callback_with_rules)
         static constexpr bool tunes_idle = true;
 
@@ -738,7 +757,8 @@ namespace hpx::threads::policies {
         }
 
         /// The worker spun through the step as the sentinel instead of
-        /// sleeping; if it found work, that is also counted by its step.
+        /// sleeping, counted by its step (sentinel_spun); if it found work,
+        /// that is also counted by its step (sentinel_found_work).
         /// Called after the sentinel's spin, for a step the worker would
         /// have slept through, when no other worker was the sentinel. For
         /// the tuner it stands for a sleeping worker that was woken up
@@ -751,6 +771,8 @@ namespace hpx::threads::policies {
             bool const found_work) const noexcept
         {
             counters_.add(worker, scheduler_counter::idle_sentinel);
+            counters_.add_step(
+                worker, scheduler_step_counter::sentinel_spun, step);
             if (found_work)
             {
                 counters_.add_step(
@@ -852,6 +874,16 @@ namespace hpx::threads::policies {
             policy_.register_wake_parameters(parameters_, policy_init);
         }
 
+        /// Let the tuner see the scheduler's polling role (see
+        /// scheduler_tuning_counters::watch_polling_role). Called before
+        /// set_tuner.
+        void watch_polling_role(std::atomic<std::uint32_t> const& holders,
+            std::uint32_t (*polls)(void const*) noexcept = nullptr,
+            void const* context = nullptr) noexcept
+        {
+            counters_.watch_polling_role(holders, polls, context);
+        }
+
         /// Set once the scheduler is constructed, before its workers start:
         /// the tuner that decides the values of the settings (see
         /// hpx.scheduler_tuner).
@@ -949,6 +981,12 @@ namespace hpx::threads::policies {
         [[nodiscard]] bool free_pass_after_wake() const noexcept
         {
             return policy_.free_pass_after_wake(parameters_);
+        }
+
+        // rule 9 from the tunable settings
+        [[nodiscard]] bool idle_sentinel() const noexcept
+        {
+            return policy_.idle_sentinel(parameters_);
         }
 #endif
 

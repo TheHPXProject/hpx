@@ -51,6 +51,16 @@ namespace hpx_tune {
             std::string tuner;
         };
 
+        // the tuner a configuration's rows are named for: the one the
+        // runtime reads them for (hpx::threads::policies::idle_tuning_tuner),
+        // empty for a scheduler without a tuner ("none")
+        std::string row_of(configuration const& c)
+        {
+            return c.tuner.empty() ?
+                std::string() :
+                hpx::threads::policies::idle_tuning_tuner(c.tuner);
+        }
+
         // the scheduler whose tuner is named in its rows; all other
         // schedulers' rows have the tuner "none" (see #8259)
         char const* const tuned_scheduler = "local-priority-tuned-fifo";
@@ -229,7 +239,7 @@ namespace hpx_tune {
                     {"scheduler", tuning::json_string(c.scheduler)},
                     {"tuner",
                         tuning::json_string(
-                            c.tuner.empty() ? "none" : c.tuner)},
+                            c.tuner.empty() ? "none" : row_of(c))},
                 }));
             }
             // the pool sizes asked for, empty for pools of any size
@@ -365,7 +375,23 @@ namespace hpx_tune {
             for (auto const& c :
                 vm["configuration"].as<std::vector<std::string>>())
             {
-                configurations.push_back(parse_configuration(c));
+                configuration parsed = parse_configuration(c);
+                // two tuner lists the runtime reads the same rows for (as
+                // adaptive-spin and adaptive-spin,record) would write them
+                // twice
+                if (auto const same = std::ranges::find_if(configurations,
+                        [&](configuration const& other) {
+                            return other.scheduler == parsed.scheduler &&
+                                row_of(other) == row_of(parsed);
+                        });
+                    same != configurations.end())
+                {
+                    throw std::invalid_argument(hpx::util::format(
+                        "hpx_tune: --configuration {} and {}: the runtime "
+                        "reads the same rows for both",
+                        name_of(*same), c));
+                }
+                configurations.push_back(HPX_MOVE(parsed));
             }
         }
         else
@@ -385,8 +411,9 @@ namespace hpx_tune {
         // what spinning takes from busy cores, for a tuner that weighs it
         // (adaptive-spin's spin_weight); a few seconds, so only if asked for
         bool const weigh_spin = std::any_of(configurations.begin(),
-            configurations.end(),
-            [](configuration const& c) { return c.tuner == "adaptive-spin"; });
+            configurations.end(), [](configuration const& c) {
+                return row_of(c) == "adaptive-spin";
+            });
         if (weigh_spin)
         {
             measured.spin = tuning::measure_spin_cost(
@@ -504,13 +531,14 @@ namespace hpx_tune {
             tuner_settings;
         for (configuration const& c : configurations)
         {
+            std::string const row_tuner = row_of(c);
             tuning::tuning_row any_size{
-                c.scheduler, c.tuner, tuning::any_pool_size, settings};
+                c.scheduler, row_tuner, tuning::any_pool_size, settings};
 
             // the tuner's own settings (adaptive-spin: the wake cost and
             // the spin weight)
             for (tuning::tuned_setting& s :
-                tuning::derive_tuner_settings(measured, c.tuner))
+                tuning::derive_tuner_settings(measured, row_tuner))
             {
                 tuner_settings.emplace_back(name_of(c), s);
                 any_size.settings.push_back(HPX_MOVE(s));
@@ -522,10 +550,10 @@ namespace hpx_tune {
             for (cap_measurement const& m : caps)
             {
                 if (m.config.scheduler == c.scheduler &&
-                    m.config.tuner == c.tuner)
+                    row_of(m.config) == row_tuner)
                 {
                     by_size.push_back(tuning::tuning_row{
-                        c.scheduler, c.tuner, m.pool_size, {m.cap.setting}});
+                        c.scheduler, row_tuner, m.pool_size, {m.cap.setting}});
                 }
             }
             for (tuning::tuning_row& row :
@@ -574,7 +602,7 @@ namespace hpx_tune {
         char const* const spin_key = "min_idle_backoff_time";
         char const* const cap_key = "fast_idle_cap_time";
         char const* const rounds_scale_key = "idle_backoff_rounds_scale";
-        char const* const wake_cost_key = "wake_cost";
+        char const* const wake_cost_key = "adaptive-spin.wake_cost";
 
         // The plain settings the children of the check run with: values the
         // tool doesn't write (it writes a longest step of whole milliseconds,
@@ -656,8 +684,14 @@ namespace hpx_tune {
                     scheduler_section.get_sections())
                 {
                     idle_rows& r = rows[{scheduler, tuner}];
-                    if (!tuner_section.get_entries().empty())
+                    // a row for any size, also one with only a tuner's
+                    // setting (adaptive-spin.wake_cost is an entry of a
+                    // section below it)
+                    if (!tuner_section.get_entries().empty() ||
+                        tuner_section.has_entry(wake_cost_key))
+                    {
                         r.any_size = read_row(tuner_section);
+                    }
                     for (auto const& [size, size_section] :
                         tuner_section.get_sections())
                     {
@@ -809,9 +843,10 @@ namespace hpx_tune {
                     scale_id == policies::scheduler_tuning_parameters::npos ?
                     -1.0 :
                     static_cast<double>(parameters.get<float>(0, scale_id));
-                auto const* const adaptive =
-                    dynamic_cast<policies::adaptive_spin_tuner const*>(
-                        tuned->get_tuner());
+                auto const* const tuner = tuned->get_tuner();
+                auto const* const adaptive = tuner == nullptr ?
+                    nullptr :
+                    tuner->find<policies::adaptive_spin_tuner>();
                 double const wake = adaptive == nullptr ?
                     -1.0 :
                     static_cast<double>(adaptive->wake_cost(0));
@@ -995,7 +1030,8 @@ namespace hpx_tune {
                 args.push_back("--hpx:ini=hpx.scheduler_tuner=" + tuner);
                 args.push_back("--hpx:ini=hpx.idle_backoff_rounds_scale=" +
                     value_text(plain_rounds_scale));
-                args.push_back("--hpx:ini=hpx.scheduler_tuner.wake_cost=" +
+                args.push_back(
+                    "--hpx:ini=hpx.scheduler_tuner.adaptive-spin.wake_cost=" +
                     value_text(plain_wake_cost));
                 args.push_back("--hpx:ini=hpx.scheduler_tuner.period=3600000");
             }

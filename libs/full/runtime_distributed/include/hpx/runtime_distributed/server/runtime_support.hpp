@@ -223,8 +223,14 @@ namespace hpx::components::server {
 #endif
 
         /// \brief Gracefully shutdown this runtime system instance
+        ///
+        /// \param force_disconnect  Whether another locality removes this one
+        ///                  with hpx::force_disconnect().
+        /// \param notify_timeout  How long that locality waits for this one, in
+        ///                  seconds. Negative: the default (see
+        ///                  remove_locality()).
         void shutdown(double timeout, hpx::id_type const& respond_to,
-            bool force_disconnect);
+            bool force_disconnect, double notify_timeout);
 
         /// \brief Gracefully shutdown runtime system instances on all localities
         ///
@@ -303,6 +309,12 @@ namespace hpx::components::server {
         void remove_from_connection_cache(naming::gid_type const& gid,
             parcelset::endpoints_type const& eps, bool forced);
 
+        /// \brief The given locality is about to leave (hpx::disconnect).
+        ///        Returns once no call of this locality to it is on its way
+        ///        anymore, so that it can stop its threads. New calls to it
+        ///        fail from now on.
+        void finish_calls_to_leaving_locality(std::uint32_t locality_id);
+
         /// \brief termination detection
 #if defined(HPX_HAVE_NETWORKING)
         //
@@ -350,6 +362,8 @@ namespace hpx::components::server {
         HPX_DEFINE_COMPONENT_ACTION(runtime_support, create_performance_counter)
         HPX_DEFINE_COMPONENT_ACTION(
             runtime_support, remove_from_connection_cache)
+        HPX_DEFINE_COMPONENT_ACTION(
+            runtime_support, finish_calls_to_leaving_locality)
 
 #if defined(HPX_HAVE_NETWORKING)
         HPX_DEFINE_COMPONENT_ACTION(runtime_support, dijkstra_termination)
@@ -379,13 +393,16 @@ namespace hpx::components::server {
         ///        support component.
         ///
         /// \param locality  The locality to be removed.
+        /// \param notify_timeout  How long to wait for that locality to
+        ///                  acknowledge its shutdown, in seconds. Negative: a
+        ///                  few seconds, the default of hpx::force_disconnect().
         /// \param ec        Used to hold error code value originating from
         ///                  the AGAS operations invoked by this function.
         ///
         /// \note This function must be called locally only; it is not
         ///       exposed as a component action.
-        bool remove_locality(
-            hpx::id_type const& locality, error_code& ec = hpx::throws);
+        bool remove_locality(hpx::id_type const& locality,
+            double notify_timeout, error_code& ec = hpx::throws);
         void stopped();
         void notify_waiting_main();
 
@@ -558,6 +575,17 @@ namespace hpx::components::server {
             std::chrono::milliseconds send_timeout, bool dijkstra_token,
             bool send_timed_out);
 
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // Asks the localities in \a ring that connected late whether they can
+        // still be reached, waiting at most \a timeout, and removes those that
+        // refuse parcels now and are in \a suspects, i.e. did so the previous
+        // time as well. On return, \a suspects holds those that refuse them
+        // now. Call this on the console only, it is the one that can remove
+        // localities.
+        void remove_lost_localities(std::vector<std::uint32_t> const& ring,
+            std::vector<std::uint32_t>& suspects,
+            std::chrono::milliseconds timeout);
+#endif
 #endif
 
     private:
@@ -575,6 +603,13 @@ namespace hpx::components::server {
 
         std::thread::id main_thread_id_;
         std::atomic<bool> shutdown_all_invoked_;
+
+        // This locality leaves by itself, and none of its threads waits for a
+        // call anymore, see finish_calls_to_leaving_locality()
+        std::atomic<bool> leaving_{false};
+
+        // Waits until no other locality has a call to this one on its way
+        void tell_others_of_leaving();
 
         // The shutdown after an error (see shutdown_all_after_error()), as
         // far as this locality knows it. Guarded by error_shutdown_mtx_,
@@ -1036,6 +1071,9 @@ HPX_REGISTER_ACTION_DECLARATION(
 HPX_REGISTER_ACTION_DECLARATION(hpx::components::server::runtime_support::
                                     remove_from_connection_cache_action,
     remove_from_connection_cache_action)
+HPX_REGISTER_ACTION_DECLARATION(hpx::components::server::runtime_support::
+                                    finish_calls_to_leaving_locality_action,
+    finish_calls_to_leaving_locality_action)
 #if defined(HPX_HAVE_NETWORKING)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::runtime_support::dijkstra_termination_action,

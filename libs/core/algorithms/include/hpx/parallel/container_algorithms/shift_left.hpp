@@ -269,7 +269,8 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::shift_left<
                 std::ranges::iterator_t<Rng>>()
-                .call(hpx::execution::seq, std::begin(rng), std::end(rng), n);
+                .call(hpx::execution::seq, std::ranges::begin(rng),
+                    std::ranges::end(rng), n);
         }
 
         template <typename ExPolicy, typename Rng, typename Size>
@@ -289,8 +290,8 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::shift_left<
                 std::ranges::iterator_t<Rng>>()
-                .call(HPX_FORWARD(ExPolicy, policy), std::begin(rng),
-                    std::end(rng), n);
+                .call(HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng),
+                    std::ranges::end(rng), n);
         }
     } shift_left{};
 }    // namespace hpx::ranges

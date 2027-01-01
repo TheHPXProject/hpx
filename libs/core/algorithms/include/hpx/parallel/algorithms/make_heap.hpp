@@ -204,25 +204,29 @@ namespace hpx {
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/iterator_support.hpp>
+#include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/timing.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/for_each.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
-#include <hpx/parallel/util/detail/chunk_size.hpp>
 #include <hpx/parallel/util/detail/handle_local_exceptions.hpp>
-#include <hpx/parallel/util/detail/scoped_executor_parameters.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
+#include <hpx/parallel/util/partitioner.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <bit>
+#include <chrono>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <iterator>
-#include <list>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -266,10 +270,11 @@ namespace hpx::parallel {
                 return;
             }
 
-            typename std::iterator_traits<RndIter>::value_type top = *start;
+            typename std::iterator_traits<RndIter>::value_type top =
+                std::ranges::iter_move(start);
             do
             {
-                *start = *child_i;
+                *start = std::ranges::iter_move(child_i);
                 start = child_i;
 
                 if ((len - 2) / 2 < child)
@@ -289,7 +294,7 @@ namespace hpx::parallel {
             } while (!HPX_INVOKE(
                 comp, HPX_INVOKE(proj, *child_i), HPX_INVOKE(proj, top)));
 
-            *start = top;
+            *start = HPX_MOVE(top);
         }
 
         HPX_CXX_CORE_EXPORT template <typename RndIter, typename Comp,
@@ -324,10 +329,108 @@ namespace hpx::parallel {
             return end;
         }
 
+        // The parallel make_heap works on bands of levels of the heap, from the
+        // bottom to the top. The nodes of a band are the disjoint subtrees
+        // below the nodes of its first level, the roots: a core takes whole
+        // subtrees, which need no synchronization inside of the band.
+        HPX_CXX_CORE_EXPORT struct heap_band
+        {
+            std::size_t first_root = 0;
+            std::size_t roots = 0;
+            std::size_t height = 0;    // the number of levels
+
+            // the nodes of a full subtree
+            [[nodiscard]] constexpr std::size_t subtree_nodes() const noexcept
+            {
+                return (std::size_t(1) << height) - 1;
+            }
+        };
+
+        // The lowest band of the nodes [0, end), of at least the given number
+        // of levels if there are that many. It has at most 1024 subtrees,
+        // which are enough to give each core several of them and leave few
+        // nodes to the bands above.
+        HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr heap_band lowest_heap_band(
+            std::size_t const end, std::size_t const min_height) noexcept
+        {
+            constexpr std::size_t max_depth = 10;
+
+            auto const levels = static_cast<std::size_t>(std::bit_width(end));
+            std::size_t const depth = (std::min) (max_depth,
+                levels - (std::min) (levels, min_height));
+            std::size_t const first_root = (std::size_t(1) << depth) - 1;
+            return {first_root, (std::min) (first_root + 1, end - first_root),
+                levels - depth};
+        }
+
+        // The number of levels the subtrees of a band have at least, for nodes
+        // of the given size: starting a band costs as much as many short sift
+        // operations, but the fewer nodes a subtree has the more of them can be
+        // handled at the same time.
+        HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr std::size_t
+        min_heap_band_height(
+            hpx::threads::task_size_and_time const& size) noexcept
+        {
+            if (size.time.count() <= 0)
+            {
+                return 5;
+            }
+            constexpr hpx::chrono::picoseconds subtree_time =
+                std::chrono::microseconds(5);
+            return (std::clamp) (static_cast<std::size_t>(
+                                     std::bit_width(static_cast<std::uint64_t>(
+                                         subtree_time / size.time))),
+                std::size_t(1), std::size_t(9));
+        }
+
+        // The chunk function of hpx::make_heap: makes heaps of the subtrees of
+        // a band. An iteration is a node, a chunk consists of whole subtrees. A
+        // named type, so that executors can recognize the chunks.
+        HPX_CXX_CORE_EXPORT template <typename RndIter, typename Comp,
+            typename Proj>
+        struct make_heap_iteration
+        {
+            RndIter first;
+            typename std::iterator_traits<RndIter>::difference_type len;
+            heap_band band;
+            HPX_NO_UNIQUE_ADDRESS Comp comp;
+            HPX_NO_UNIQUE_ADDRESS Proj proj;
+
+            void make_subtree(std::size_t const root)
+            {
+                // the nodes that have children
+                auto const inner = static_cast<std::size_t>(len) / 2;
+                for (std::size_t level = band.height; level != 0; --level)
+                {
+                    std::size_t const begin = ((root + 1) << (level - 1)) - 1;
+                    std::size_t const end =
+                        (std::min) (((root + 2) << (level - 1)) - 1, inner);
+                    if (begin < end)
+                    {
+                        sift_down_range(first, comp, proj, len,
+                            first + (end - 1), end - begin);
+                    }
+                }
+            }
+
+            void operator()(hpx::util::counting_iterator<std::size_t> const it,
+                std::size_t const count, std::size_t = 0)
+            {
+                std::size_t const nodes = band.subtree_nodes();
+                hpx::util::counting_iterator<std::size_t> const root(
+                    band.first_root + *it / nodes);
+                std::for_each(root, detail::next(root, count / nodes),
+                    [this](std::size_t const i) { make_subtree(i); });
+            }
+        };
+
         //////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct make_heap : public algorithm<make_heap<Iter>, Iter>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr make_heap() noexcept
               : algorithm<make_heap, Iter>("make_heap")
             {
@@ -342,184 +445,76 @@ namespace hpx::parallel {
                     HPX_FORWARD(Comp, comp), HPX_FORWARD(Proj, proj));
             }
 
+            // Runs the bands one after the other, for policies that aren't
+            // asynchronous.
+            template <typename ExPolicy, typename RndIter, typename Sent,
+                typename Comp, typename Proj>
+            static RndIter make_heap_bands(ExPolicy&& policy, RndIter first,
+                Sent last, Comp&& comp, Proj&& proj)
+            {
+                using index_iterator =
+                    hpx::util::counting_iterator<std::size_t>;
+
+                RndIter end = first;
+                auto const n = detail::advance_and_get_distance(end, last);
+
+                // an iteration has the size of the comparison of a node with
+                // its children, it reads the node and writes it back
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<RndIter, Proj>,
+                    task_size_argument_t<RndIter, Proj>>(
+                    iteration_factors::make_heap, comp, detail::updates(first));
+                std::size_t const min_height = min_heap_band_height(size);
+
+                make_heap_iteration<RndIter, std::decay_t<Comp>,
+                    std::decay_t<Proj>>
+                    f{first, n, {}, HPX_FORWARD(Comp, comp),
+                        HPX_FORWARD(Proj, proj)};
+
+                std::size_t nodes = static_cast<std::size_t>(n) / 2;
+                while (nodes != 0)
+                {
+                    f.band = lowest_heap_band(nodes, min_height);
+                    if (f.band.roots == 1)
+                    {
+                        f.make_subtree(f.band.first_root);
+                    }
+                    else
+                    {
+                        std::size_t const stride = f.band.subtree_nodes();
+                        util::partitioner<ExPolicy, void,
+                            void>::call_with_index(policy,
+                            index_iterator(std::size_t(0)),
+                            f.band.roots * stride, stride,
+                            hpx::threads::detail::with_task_size(f, size),
+                            [](auto&&...) {});
+                    }
+                    nodes = f.band.first_root;
+                }
+                return end;
+            }
+
             template <typename ExPolicy, typename RndIter, typename Sent,
                 typename Comp, typename Proj>
             static util::detail::algorithm_result_t<ExPolicy, RndIter>
             make_heap_thread(ExPolicy&& policy, RndIter first, Sent last,
                 Comp&& comp, Proj&& proj)
             {
-                RndIter end = first;
-                std::list<std::exception_ptr> errors;
-
+                using result =
+                    util::detail::algorithm_result<ExPolicy, RndIter>;
                 try
                 {
-                    typename std::iterator_traits<RndIter>::difference_type n =
-                        detail::advance_and_get_distance(end, last);
-                    if (n <= 1)
-                    {
-                        return util::detail::algorithm_result<ExPolicy,
-                            RndIter>::get(HPX_MOVE(end));
-                    }
-
-                    using execution_policy = std::decay_t<ExPolicy>;
-                    using parameters_type =
-                        typename execution_policy::executor_parameters_type;
-                    using executor_type =
-                        typename execution_policy::executor_type;
-
-                    using scoped_executor_parameters =
-                        util::detail::scoped_executor_parameters_ref<
-                            parameters_type, executor_type>;
-
-                    scoped_executor_parameters scoped_params(
-                        policy.parameters(), policy.executor());
-
-                    using tuple_type = hpx::tuple<RndIter, std::size_t>;
-
-                    auto op = [=](tuple_type const& t) {
-                        sift_down_range(first, comp, proj,
-                            static_cast<std::size_t>(n), hpx::get<0>(t),
-                            hpx::get<1>(t));
-                    };
-
-                    std::size_t const cores =
-                        hpx::execution::experimental::processing_units_count(
-                            policy.parameters(), policy.executor(),
-                            hpx::chrono::null_duration, n);
-
-                    // Take a standard chunk size (amount of work / cores), and only
-                    // take a quarter of that. If our chunk size is too large a LOT
-                    // of the work will be done sequentially due to the level
-                    // barrier of heap parallelism. 1/4 of the standard chunk size
-                    // is an estimate to lower the average number of levels done
-                    // sequentially
-                    std::size_t chunk_size =
-                        hpx::execution::experimental::get_chunk_size(
-                            policy.parameters(), policy.executor(),
-                            hpx::chrono::null_duration, cores, n);
-                    chunk_size /= 4;
-
-                    std::size_t max_chunks =
-                        hpx::execution::experimental::maximal_number_of_chunks(
-                            policy.parameters(), policy.executor(), cores, n);
-
-                    util::detail::adjust_chunk_size_and_max_chunks(
-                        cores, n, chunk_size, max_chunks);
-
-                    // parent of last node
-                    // last node has index (n-1)
-                    // parent of x is floor of (x-1)/2
-                    std::size_t start = (n - 2) / 2;
-                    while (start > 0)
-                    {
-                        /*
-                            helps find number of elements
-                            in parent level of start
-                            The following are indexes of
-                            elements in the heap, not the
-                            value of the elements
-                                    0
-                                1       2
-                              3   4   5   6
-                            (size of heap) n = 7
-                            (parent of last element) start = 2
-                            end_exclusive =>
-                                last element index in
-                                    parent level of start
-                        */
-                        std::size_t end_exclusive =
-                            std::bit_floor(start + 1) - 2;
-                        std::size_t level_items = start - end_exclusive;
-
-                        // If we can't at least run two chunks in parallel,
-                        // don't bother parallelizing and simply run
-                        // sequentially
-                        if (chunk_size * 2 > level_items)
-                        {
-                            op(hpx::make_tuple(first + start, level_items));
-                        }
-                        else
-                        {
-                            std::vector<tuple_type> shapes;
-                            shapes.reserve(level_items / chunk_size + 1);
-
-                            std::size_t cnt = 0;
-                            while (cnt + chunk_size < level_items)
-                            {
-                                shapes.push_back(hpx::make_tuple(
-                                    first + start - cnt, chunk_size));
-                                cnt += chunk_size;
-                            }
-
-                            // Schedule any left-over work
-                            if (cnt < level_items)
-                            {
-                                shapes.push_back(hpx::make_tuple(
-                                    first + start - cnt, level_items - cnt));
-                            }
-
-                            // Reserve items/chunk_size spaces for async calls
-                            auto&& workitems = execution::bulk_async_execute(
-                                policy.executor(), op, shapes);
-
-                            // Required synchronization per level
-                            if (hpx::wait_all_nothrow(workitems))
-                            {
-                                // collect exceptions
-                                util::detail::handle_local_exceptions<
-                                    ExPolicy>::call(workitems, errors, false);
-                            }
-                        }
-
-                        if (!errors.empty())
-                            break;    // stop on errors
-
-                        start = end_exclusive;
-                    }
-
-                    if (errors.empty())
-                    {
-                        scoped_params.mark_end_of_scheduling();
-
-                        // Perform sift down for the head node
-                        sift_down(first, comp = HPX_FORWARD(Comp, comp),
-                            HPX_FORWARD(Proj, proj), n, first);
-                    }
-                }
-                catch ([[maybe_unused]] std::bad_alloc const& e)
-                {
-                    if constexpr (hpx::is_async_execution_policy_v<ExPolicy>)
-                    {
-                        return hpx::make_exceptional_future<RndIter>(e);
-                    }
-                    else
-                    {
-                        throw;
-                    }
+                    return result::get(make_heap_bands(
+                        hpx::execution::experimental::to_non_task(policy),
+                        first, last, HPX_FORWARD(Comp, comp),
+                        HPX_FORWARD(Proj, proj)));
                 }
                 catch (...)
                 {
-                    util::detail::handle_local_exceptions<ExPolicy>::call(
-                        std::current_exception(), errors);
+                    return result::get(
+                        detail::handle_exception<ExPolicy, RndIter>::call(
+                            std::current_exception()));
                 }
-
-                // rethrow exceptions, if any
-                if (!errors.empty())
-                {
-                    if constexpr (hpx::is_async_execution_policy_v<ExPolicy>)
-                    {
-                        return hpx::make_exceptional_future<RndIter>(
-                            hpx::exception_list(HPX_MOVE(errors)));
-                    }
-                    else
-                    {
-                        util::detail::handle_local_exceptions<ExPolicy>::call(
-                            errors);
-                    }
-                }
-
-                return util::detail::algorithm_result<ExPolicy, RndIter>::get(
-                    HPX_MOVE(end));
             }
 
             template <typename ExPolicy, typename RndIter, typename Sent,
@@ -533,37 +528,36 @@ namespace hpx::parallel {
 
                 RndIter end = first;
                 auto const n = detail::advance_and_get_distance(end, last);
-                auto sift = [first, n, comp = HPX_FORWARD(Comp, comp),
-                                proj = HPX_FORWARD(Proj, proj)](
-                                std::size_t i) mutable {
-                    sift_down(first, comp, proj, n, first + i);
-                };
+                make_heap_iteration<RndIter, std::decay_t<Comp>,
+                    std::decay_t<Proj>>
+                    f{first, n, {}, HPX_FORWARD(Comp, comp),
+                        HPX_FORWARD(Proj, proj)};
 
-                // The number of levels is only known at runtime. Type erasure
+                // The number of bands is only known at runtime. Type erasure
                 // lets us chain their nested sender types without blocking
-                // between levels.
-                ex::unique_any_sender<> levels(ex::just());
-                std::size_t level_end = static_cast<std::size_t>(n) / 2;
-                while (level_end != 0)
+                // between bands.
+                ex::unique_any_sender<> bands(ex::just());
+                std::size_t nodes = static_cast<std::size_t>(n) / 2;
+                while (nodes != 0)
                 {
-                    auto const level_begin = std::bit_floor(level_end) - 1;
-                    levels =
-                        ex::unique_any_sender<>(ex::let_value(HPX_MOVE(levels),
-                            [policy, sift, level_begin, level_end]() mutable {
-                                // Nodes at the same depth have disjoint subtrees.
-                                // Complete this level before allowing its parents
-                                // to sift down.
-                                for_each_n<index_iterator> for_each;
-                                auto work = for_each.call(policy,
-                                    index_iterator(level_begin),
-                                    level_end - level_begin, HPX_MOVE(sift),
-                                    hpx::identity_v);
-                                return HPX_MOVE(work) |
-                                    ex::then([](index_iterator) {});
-                            }));
-                    level_end = level_begin;
+                    f.band = lowest_heap_band(nodes, min_heap_band_height({}));
+                    bands = ex::unique_any_sender<>(
+                        ex::let_value(HPX_MOVE(bands), [policy, f]() mutable {
+                            heap_band const band = f.band;
+                            for_each_n<index_iterator> for_each;
+                            auto work = for_each.call(
+                                policy, index_iterator(band.first_root),
+                                band.roots,
+                                [f = HPX_MOVE(f)](std::size_t const i) mutable {
+                                    f.make_subtree(i);
+                                },
+                                hpx::identity_v);
+                            return HPX_MOVE(work) |
+                                ex::then([](index_iterator) {});
+                        }));
+                    nodes = f.band.first_root;
                 }
-                return HPX_MOVE(levels) | ex::then([end]() { return end; });
+                return HPX_MOVE(bands) | ex::then([end]() { return end; });
             }
 
             template <typename ExPolicy, typename RndIter, typename Sent,

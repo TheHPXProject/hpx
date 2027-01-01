@@ -35,9 +35,9 @@ using par_policy = hpx::execution::parallel_policy;
 // hpx::traits::is_memory_bound_builtin_operation): an int is 4 bytes, 0.125 ns
 // at the default 16 bytes per nanosecond (two ints 0.25 ns): a chunk of 100
 // iterations is nano and the worker's call of 100 chunks small.
-// minmax_element's element-wise loop has 8 times the run time of the int it
-// reads (see hpx::experimental::iteration_factors::minmax_element), 1 ns: a
-// chunk of 100 iterations is small and the worker's call of 100 chunks
+// minmax_element's element-wise loop has 6 times the run time of the int it
+// reads (see hpx::experimental::iteration_factors::minmax_element), 0.75 ns: a
+// chunk of 200 iterations is small and the worker's call of 100 chunks
 // medium.
 #if defined(HPX_HAVE_DATAPAR)
 // Where the parts run the datapar kernel instead (contiguous builtin elements,
@@ -77,9 +77,13 @@ void test_multi_call_sizes()
         task_size::small_);
 
     // minmax_element runs its element-wise loop on a deque
-    std::deque<int> const d(10000, 1);
+    auto const by_200 =
+        hpx::execution::par(hpx::execution::task)
+            .with(hpx::execution::experimental::static_chunk_size(200));
+    std::vector<int> const w(20000, 1);
+    std::deque<int> const d(20000, 1);
     check_only_size(
-        [&] { hpx::minmax_element(by_100, d.begin(), d.end()).get(); },
+        [&] { hpx::minmax_element(by_200, d.begin(), d.end()).get(); },
         task_size::medium);
 
 #if defined(HPX_HAVE_DATAPAR)
@@ -90,14 +94,14 @@ void test_multi_call_sizes()
         !same_factor(hpx::experimental::iteration_factors::minmax_element,
             detail::parts_iteration_cost_v<
                 detail::sequential_minmax_element_t<
-                    detail::policy_kind_t<std::decay_t<decltype(by_100)>>>,
-                std::vector<int>::iterator, detail::less, hpx::identity>);
+                    detail::policy_kind_t<std::decay_t<decltype(by_200)>>>,
+                std::vector<int>::const_iterator, detail::less, hpx::identity>);
     check_only_size(
-        [&] { hpx::minmax_element(by_100, v.begin(), v.end()).get(); },
+        [&] { hpx::minmax_element(by_200, w.begin(), w.end()).get(); },
         minmax_kernel ? task_size::small_ : task_size::medium);
 #else
     check_only_size(
-        [&] { hpx::minmax_element(by_100, v.begin(), v.end()).get(); },
+        [&] { hpx::minmax_element(by_200, w.begin(), w.end()).get(); },
         task_size::medium);
 #endif
 
@@ -152,6 +156,23 @@ void test_multi_call_sizes()
     check_only_size(
         [&] { hpx::search_n(by_100, v.begin(), v.end(), 100, 2).get(); },
         task_size::large);
+
+    // a comparison that gives its own time: 100 of 0.2 ns each make 20 ns
+    auto const timed_equal = hpx::timed_task(
+        [](int a, int b) { return a == b; }, hpx::chrono::picoseconds(200));
+    check_only_size(
+        [&] {
+            hpx::find_first_of(by_100, v.begin(), v.end(), hundred.begin(),
+                hundred.end(), timed_equal)
+                .get();
+        },
+        task_size::medium);
+    check_only_size(
+        [&] {
+            hpx::search_n(by_100, v.begin(), v.end(), 100, 2, timed_equal)
+                .get();
+        },
+        task_size::medium);
 
     // a size given to the comparison wins, one without a size has none
     auto const less = [](int a, int b) { return a < b; };
@@ -353,6 +374,18 @@ void test_accesses()
         detail::reads(second, true), detail::writes(second));
     HPX_TEST_EQ(over_second.footprint, std::size_t(8));
 
+    // or all three may be the same
+    auto const over_both = size(detail::reads(first, true),
+        detail::reads(first, true), detail::writes(first));
+    HPX_TEST_EQ(over_both.bytes, std::size_t(12));
+    HPX_TEST_EQ(over_both.footprint, std::size_t(4));
+
+    // an element that is only read twice isn't changed in place
+    auto const read_twice = size(detail::reads(first, true),
+        detail::reads(first, true), detail::writes(second));
+    HPX_TEST_EQ(read_twice.bytes, std::size_t(12));
+    HPX_TEST_EQ(read_twice.footprint, std::size_t(0));
+
     auto const updated = size(detail::updates(first));
     HPX_TEST_EQ(updated.bytes, std::size_t(8));
     HPX_TEST_EQ(updated.footprint, std::size_t(4));
@@ -437,10 +470,29 @@ void test_kernel_costs()
         detail::parts_iteration_cost_v<detail::sequential_is_heap_until_t<kind>,
             iterator, lambda_type, hpx::identity>;
 
+    // the vectorpack policies search packs where the iterator allows it, but
+    // packs of one element as the element-wise loop does
+    auto const find_cost = []<typename Policy, typename Iter>(
+                               Policy const&, Iter) {
+        return detail::parts_iteration_cost_v<
+            detail::sequential_find_t<detail::policy_kind_t<Policy>>, Iter,
+            double, hpx::identity>;
+    };
+    using hpx::execution::par_fixed_size_simd;
+    HPX_TEST(same_factor(
+        find_cost(par_fixed_size_simd<4>, iterator()), factors::find_kernel));
+    HPX_TEST(same_factor(
+        find_cost(par_fixed_size_simd<1>, iterator()), factors::find));
+    HPX_TEST(same_factor(
+        find_cost(par_fixed_size_simd<4>, std::deque<double>::iterator()),
+        factors::find));
+
 #if defined(HPX_HAVE_DATAPAR_DEFAULT_EVE)
     // EVE has the kernels for doubles on every target it supports
     HPX_TEST(same_factor(adjacent_find_cost, factors::adjacent_find_kernel));
     HPX_TEST(same_factor(is_heap_cost, factors::is_heap_kernel));
+    HPX_TEST(same_factor(
+        find_cost(hpx::execution::par_simd, iterator()), factors::find_kernel));
 #endif
     HPX_TEST(same_factor(adjacent_find_cost, factors::adjacent_find_kernel) ||
         same_factor(adjacent_find_cost, factors::adjacent_find));

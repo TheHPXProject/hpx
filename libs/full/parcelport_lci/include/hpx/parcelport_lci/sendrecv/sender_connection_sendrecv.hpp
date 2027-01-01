@@ -32,7 +32,7 @@ namespace hpx::parcelset::policies::lci {
         {
         }
         ~sender_connection_sendrecv() {}
-        void load(handler_type&& handler,
+        bool load(handler_type&& handler,
             postprocess_handler_type&& parcel_postprocess);
         return_t send_nb();
         void done();

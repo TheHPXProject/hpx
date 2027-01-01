@@ -16,13 +16,21 @@ namespace hpx::parcelset {
         // clang-format off
         inline constexpr char const* const parcelport_background_mode_names[] = {
             "unknown",
-            "parcelport_background_mode_flush::buffers",
+            "parcelport_background_mode::flush_buffers",
             "unknown",
             "parcelport_background_mode::send",
             "parcelport_background_mode::receive",
             "unknown",
             "unknown",
             "parcelport_background_mode::all",
+            "unknown",
+            "parcelport_background_mode::flush_buffers|no_poll",
+            "unknown",
+            "parcelport_background_mode::send|no_poll",
+            "parcelport_background_mode::receive|no_poll",
+            "unknown",
+            "unknown",
+            "parcelport_background_mode::all|no_poll",
         };
         // clang-format on
     }    // namespace strings
@@ -31,7 +39,8 @@ namespace hpx::parcelset {
         parcelport_background_mode mode)
     {
         if (mode < parcelport_background_mode::flush_buffers ||
-            mode > parcelport_background_mode::all)
+            mode > (parcelport_background_mode::all |
+                       parcelport_background_mode::no_poll))
         {
             return "unknown";
         }

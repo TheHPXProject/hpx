@@ -84,7 +84,11 @@ namespace hpx::lcos::detail {
 
             hpx::detail::try_catch_exception_ptr(
                 [&]() {
-                    f_();            // trigger action
+                    // The task may refer to this state, and it is released
+                    // here even if it doesn't send the call (e.g. as the
+                    // destination is about to leave).
+                    hpx::move_only_function<void()> f = HPX_MOVE(f_);
+                    f();             // trigger action
                     this->wait();    // wait for value to come back
                     return;
                 },

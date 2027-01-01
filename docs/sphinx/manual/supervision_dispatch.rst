@@ -258,6 +258,9 @@ lifecycle, at a newer epoch:
     // once the application is done with the locality
     registry.leave(new_locality, joined).get();
 
+Several registries on one locality share the state it mirrors for a peer. That
+state is removed only when the last of them has left the peer.
+
 ``auto_join`` is off by default: it makes a locality supervise, and so
 possibly fence, localities it did not supervise before, which existing
 applications may not expect. The announcements are always sent; a locality
@@ -593,6 +596,9 @@ runtime tells the other localities that it is gone, and their shutdown
 (``hpx::finalize()``, ``hpx::disconnect()``) would only wait for it. Without
 help, a locality whose locality 0 died just hangs, or has to call
 locality 0 every so often and end itself if no answer comes.
+
+(This is about a locality that runs. One that is still starting is ended by
+``hpx.startup_timeout`` instead, see :ref:`the settings of HPX <ini_hpx>`.)
 
 Supervision notices it instead, with the heartbeats and time limits it has
 anyway. A locality other than locality 0 that has joined locality 0 (with

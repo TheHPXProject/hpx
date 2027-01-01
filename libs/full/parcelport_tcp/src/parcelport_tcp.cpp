@@ -46,7 +46,8 @@ struct hpx::traits::plugin_config_data<
     // system (see connection_handler::create_connection)
     static constexpr char const* call() noexcept
     {
-        return "connect_timeout = ${HPX_PARCEL_TCP_CONNECT_TIMEOUT:10000}";
+        return "connect_timeout = ${HPX_PARCEL_TCP_CONNECT_TIMEOUT:10000}"
+               "\nflush_timeout = ${HPX_PARCEL_TCP_FLUSH_TIMEOUT:30000}";
     }
 };    // namespace hpx::traits
 

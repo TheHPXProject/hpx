@@ -37,6 +37,10 @@ namespace hpx {
     ///       parameter. The first parameter will correspond to the
     ///       index of the current \a future in the collection.
     ///
+    /// \note If the supplied function throws, it is still called for the
+    ///       remaining futures. The returned future holds the first of the
+    ///       exceptions.
+    ///
     /// \return   Returns a future representing the event of all input futures
     ///           being ready.
     ///
@@ -66,6 +70,10 @@ namespace hpx {
     ///       parameter. The first parameter will correspond to the
     ///       index of the current \a future in the collection.
     ///
+    /// \note If the supplied function throws, it is still called for the
+    ///       remaining futures. The returned future holds the first of the
+    ///       exceptions.
+    ///
     /// \return   Returns a future representing the event of all input futures
     ///           being ready.
     ///
@@ -91,6 +99,10 @@ namespace hpx {
     ///       first parameter and the \a future as the second
     ///       parameter. The first parameter will correspond to the
     ///       index of the current \a future in the collection.
+    ///
+    /// \note If the supplied function throws, it is still called for the
+    ///       remaining futures. The returned future holds the first of the
+    ///       exceptions.
     ///
     /// \return   Returns a future representing the event of all input futures
     ///           being ready.
@@ -120,6 +132,10 @@ namespace hpx {
     ///       parameter. The first parameter will correspond to the
     ///       index of the current \a future in the collection.
     ///
+    /// \note If the supplied function throws, it is still called for the
+    ///       remaining futures. The returned future holds the first of the
+    ///       exceptions.
+    ///
     /// \return   Returns a future holding the iterator pointing to the first
     ///           element after the last one.
     ///
@@ -132,6 +148,7 @@ namespace hpx {
 #include <hpx/config.hpp>
 #include <hpx/modules/async_base.hpp>
 #include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/memory.hpp>
@@ -140,6 +157,7 @@ namespace hpx {
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <exception>
 #include <iterator>
 #include <type_traits>
 #include <utility>
@@ -187,7 +205,7 @@ namespace hpx::lcos::detail {
         {
             if constexpr (is_end_v<I>)
             {
-                this->set_data(util::unused);
+                finish();
             }
             else
             {
@@ -253,19 +271,11 @@ namespace hpx::lcos::detail {
                     }
                 }
 
-                // call supplied callback with or without index
-                if constexpr (hpx::is_invocable_v<F, std::size_t, future_type>)
-                {
-                    f_(count_, HPX_MOVE(*next));
-                }
-                else
-                {
-                    f_(HPX_MOVE(*next));
-                }
+                invoke_callback<future_type>(*next);
 
                 if (++count_ == needed_count_)
                 {
-                    this->set_data(util::unused);
+                    finish();
 
                     // explicitly destruct iterators as those might
                     // become dangling after we make ourselves ready
@@ -309,19 +319,11 @@ namespace hpx::lcos::detail {
                 }
             }
 
-            // call supplied callback with or without index
-            if constexpr (hpx::is_invocable_v<F, std::size_t, future_type>)
-            {
-                f_(count_, HPX_MOVE(fut));
-            }
-            else
-            {
-                f_(HPX_MOVE(fut));
-            }
+            invoke_callback<future_type>(fut);
 
             if (++count_ == needed_count_)
             {
-                this->set_data(util::unused);
+                finish();
                 return;
             }
 
@@ -329,10 +331,49 @@ namespace hpx::lcos::detail {
         }
 
     private:
+        // Call the supplied callback with or without index. This may run in
+        // the continuation of a future, which must not throw: the first
+        // exception goes into the returned future once all futures were
+        // handled.
+        template <typename Future, typename Element>
+        void invoke_callback(Element& fut)
+        {
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    if constexpr (hpx::is_invocable_v<F, std::size_t, Future>)
+                    {
+                        f_(count_, HPX_MOVE(fut));
+                    }
+                    else
+                    {
+                        f_(HPX_MOVE(fut));
+                    }
+                },
+                [&](std::exception_ptr const& e) {
+                    if (!exception_)
+                    {
+                        exception_ = e;
+                    }
+                });
+        }
+
+        void finish()
+        {
+            if (exception_)
+            {
+                this->set_exception(HPX_MOVE(exception_));
+            }
+            else
+            {
+                this->set_data(util::unused);
+            }
+        }
+
         Tuple t_;
         F f_;
         std::size_t count_;
         std::size_t needed_count_;
+        std::exception_ptr exception_;
     };
 }    // namespace hpx::lcos::detail
 

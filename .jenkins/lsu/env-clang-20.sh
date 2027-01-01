@@ -36,9 +36,6 @@ configure_extra_options+=" -DHPX_WITH_FETCH_EVE=ON"
 configure_extra_options+=" -DHPX_WITH_FETCH_JSON=ON"
 configure_extra_options+=" -DHPX_COMMAND_LINE_HANDLING_WITH_JSON_CONFIGURATION_FILES=ON"
 
-# The pwrapi library still needs to be set up properly on rostam
-# configure_extra_options+=" -DHPX_WITH_POWER_COUNTER=ON"
-
 # Make sure HWLOC does not report 'cores'. This is purely an option to enable
 # testing the topology code under conditions close to those on FreeBSD.
 configure_extra_options+=" -DHPX_TOPOLOGY_WITH_ADDITIONAL_HWLOC_TESTING=ON"

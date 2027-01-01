@@ -28,68 +28,77 @@ namespace hpx::tracing {
     hpx::tracy::region region::create_tracy_region(
         region_init_data const& data, std::size_t const num_thread) noexcept
     {
-        bool const enabled = data.name != nullptr && !data.is_stackless;
+        // Without a profiler the region is made as well, a disabled one. Don't
+        // choose between two regions with ?: instead: MSVC then wants to copy or
+        // move the chosen one, and the end of the temporary would end the zone.
+        bool const enabled = detail::is_profiler_connected() &&
+            data.name != nullptr && !data.is_stackless;
         return hpx::tracy::region(
             data.name, num_thread, data.thread_phase, enabled);
     }
 
     region::region(loop_context&, region_init_data const& data,
         std::size_t const num_thread) noexcept
-      : impl(detail::is_profiler_connected() ?
-                create_tracy_region(data, num_thread) :
-                hpx::tracy::region(nullptr, 0, 0, false))
+      : impl(create_tracy_region(data, num_thread))
     {
     }
 
     region::~region() = default;
 
     ////////////////////////////////////////////////////////////////////////////
-    // mark_event
-
-    mark_event::mark_event(char const* name) noexcept
-      : impl(name, detail::is_profiler_connected())
-    {
-    }
-
-    mark_event::~mark_event() = default;
-
-    ////////////////////////////////////////////////////////////////////////////
     // fiber_region
 
     hpx::tracy::fiber_region fiber_region::create_tracy_fiber_region(
-        fiber_region_init_data const& data,
-        std::size_t const num_thread) noexcept
+        fiber_region_init_data const& data, std::size_t const num_thread,
+        bool const on_demand) noexcept
     {
         // fiber_name is null if the profiler connected after the task's name
         // was looked up; that task enters a fiber from its next switch on.
+        // Without a profiler the region is made as well, a disabled one, see
+        // create_tracy_region.
+        // This asks for the connection only, not for enable_tracing: a task
+        // gets its fiber's name only while tracing is enabled, and then keeps
+        // its fiber until it ends. It can have zones open there, and their
+        // ends must not go to the row of the worker.
         bool const enabled = data.name != nullptr &&
-            data.fiber_name != nullptr && !data.is_stackless;
+            data.fiber_name != nullptr && !data.is_stackless &&
+            hpx::tracy::detail::is_profiler_connected();
         char const* fiber_name = enabled ? data.fiber_name : nullptr;
 
         // Use num_thread as color seed so each worker thread gets a distinct
         // color on the fiber track in Tracy.
         auto const color =
             static_cast<std::size_t>(num_thread + 1) * 0x9e3779b9;
-        return hpx::tracy::fiber_region(fiber_name, data.name, color, enabled);
+        return hpx::tracy::fiber_region(fiber_name, data.name, color, enabled,
+            data.is_stackless, on_demand);
     }
 
     fiber_region::fiber_region(fiber_region_init_data const& data,
         std::size_t const num_thread) noexcept
-      : impl(detail::is_profiler_connected() ?
-                create_tracy_fiber_region(data, num_thread) :
-                hpx::tracy::fiber_region(nullptr, nullptr, 0, false))
+      : impl(create_tracy_fiber_region(data, num_thread))
     {
     }
 
     fiber_region::~fiber_region() = default;
 
+    background_fiber_region::background_fiber_region(
+        fiber_region_init_data const& data,
+        std::size_t const num_thread) noexcept
+      : impl(fiber_region::create_tracy_fiber_region(data, num_thread, true))
+    {
+    }
+
+    background_fiber_region::~background_fiber_region() = default;
+
     ////////////////////////////////////////////////////////////////////////////
     // fiber_suspend_region -- inner impl runs suspend/resume unconditionally,
     // so we only construct it when active. When not active, we pass nullptr
-    // (see the inline ctor in tracy_tls.hpp, which gates on active).
+    // (see the inline ctor in tracy_tls.hpp, which gates on active). It does
+    // nothing for a task without a fiber; one that has a fiber keeps it if
+    // tracing is disabled, see create_tracy_fiber_region.
 
     fiber_suspend_region::fiber_suspend_region(char const* desc) noexcept
-      : fiber_suspend_region(desc, detail::is_profiler_connected())
+      : fiber_suspend_region(desc, hpx::tracy::detail::is_profiler_connected())
     {
     }
 
@@ -103,11 +112,28 @@ namespace hpx::tracing {
 
     ////////////////////////////////////////////////////////////////////////////
     // background_work_region -- inner impl always emits start/stop_region, so
-    // we forward the connected state explicitly.
+    // we forward explicitly whether the zone is wanted.
+
+    namespace {
+
+        // relaxed: nothing else depends on when a worker sees the change
+        std::atomic<bool> background_work_traced{true};
+    }    // namespace
+
+    void trace_background_work(bool const enable) noexcept
+    {
+        background_work_traced.store(enable, std::memory_order_relaxed);
+    }
+
+    bool is_background_work_traced() noexcept
+    {
+        return background_work_traced.load(std::memory_order_relaxed);
+    }
 
     background_work_region::background_work_region(
         std::size_t const num_thread) noexcept
-      : impl(num_thread, detail::is_profiler_connected())
+      : impl(num_thread,
+            is_background_work_traced() && detail::is_profiler_connected())
     {
     }
 
@@ -119,21 +145,28 @@ namespace hpx::tracing {
 
     lock_context::lock_context(
         char const* name, void const* /* addr */) noexcept
-      : active_(detail::is_profiler_connected())
-      , impl(hpx::tracy::create(name))
+      : impl(hpx::tracy::is_enabled() ? hpx::tracy::create(name) :
+                                        hpx::tracy::lock_data{})
+      , active_(impl.context != nullptr && detail::is_profiler_connected())
     {
     }
 
     lock_context::lock_context(
         char const* prefix, char const* suffix, void const* /* addr */) noexcept
-      : active_(detail::is_profiler_connected())
-      , impl(hpx::tracy::create(std::string(prefix) + suffix))
+      : impl(hpx::tracy::is_enabled() ?
+                hpx::tracy::create(std::string(prefix) + suffix) :
+                hpx::tracy::lock_data{})
+      , active_(impl.context != nullptr && detail::is_profiler_connected())
     {
     }
 
     lock_context::~lock_context()
     {
-        hpx::tracy::destroy(impl);
+        // null: created while tracing was disabled, Tracy doesn't know it
+        if (impl.context != nullptr)
+        {
+            hpx::tracy::destroy(impl);
+        }
     }
 
     bool lock_context::before_lock() const noexcept
@@ -618,7 +651,10 @@ namespace hpx::tracing {
     void sample_counter(std::string const&, std::string const& short_name,
         double value) noexcept
     {
-        hpx::tracy::sample_value(short_name, value);
+        if (detail::is_profiler_connected())
+        {
+            hpx::tracy::sample_value(short_name, value);
+        }
     }
 
     ////////////////////////////////////////////////////////////////////////////

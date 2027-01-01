@@ -395,6 +395,34 @@ void contains_bad_alloc_test()
     test_contains_bad_alloc<std::forward_iterator_tag>();
 }
 
+// a projection that can't be copied, and counts its calls
+struct counting_projection
+{
+    counting_projection() = default;
+    counting_projection(counting_projection const&) = delete;
+    counting_projection& operator=(counting_projection const&) = delete;
+
+    int operator()(int const i)
+    {
+        ++calls;
+        return -i;
+    }
+
+    std::size_t calls = 0;
+};
+
+// The caller's projection is called, not a copy.
+void contains_projection_test()
+{
+    std::vector<int> const c = {1, 2, 3, 4};
+
+    counting_projection proj;
+    HPX_TEST(hpx::ranges::contains(c.begin(), c.end(), -3, proj));
+    HPX_TEST_EQ(proj.calls, std::size_t(3));
+    HPX_TEST(!hpx::ranges::contains(c.begin(), c.end(), 3, proj));
+    HPX_TEST_EQ(proj.calls, std::size_t(7));
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.count("seed"))
@@ -406,6 +434,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     contains_test();
     contains_exception_test();
     contains_bad_alloc_test();
+    contains_projection_test();
 
     return hpx::local::finalize();
 }

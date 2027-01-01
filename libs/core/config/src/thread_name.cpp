@@ -11,8 +11,11 @@
 
 namespace hpx::detail {
 
-    std::string& thread_name()
+    // Not inlined, and with a fence: a task that was suspended can
+    // continue on another worker, and has to use that one's (see #6540)
+    HPX_NOINLINE std::string& thread_name()
     {
+        HPX_COMPILER_FENCE;
         thread_local std::string thread_name_;
         return thread_name_;
     }

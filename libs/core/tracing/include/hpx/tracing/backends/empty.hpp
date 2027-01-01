@@ -17,6 +17,7 @@
 #include <string_view>
 #endif
 
+#include <hpx/tracing/backends/empty_device_timeline.hpp>
 #include <hpx/tracing/backends/empty_lock_context.hpp>
 
 namespace hpx::tracing {
@@ -82,6 +83,18 @@ namespace hpx::tracing {
     {
         /// Constructs a no-op fiber region scope.
         constexpr explicit fiber_region(
+            fiber_region_init_data const&, std::size_t) noexcept
+        {
+        }
+    };
+
+    /// Scoped region for the background thread of a worker. It runs in every
+    /// round of the scheduling loop, mostly without anything to do, so its
+    /// fiber is entered only once it opens a zone.
+    HPX_CXX_CORE_EXPORT struct [[maybe_unused]] background_fiber_region
+    {
+        /// Constructs a no-op background fiber region scope.
+        constexpr explicit background_fiber_region(
             fiber_region_init_data const&, std::size_t) noexcept
         {
         }

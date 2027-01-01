@@ -32,8 +32,10 @@ namespace hpx::traits {
     // for the iterators of the standard library, is ambiguous with the
     // deleted one and doesn't count; pointers to arithmetic types have no
     // associated namespaces. A customization may take only lvalues or only
-    // rvalues, and callers pass either (std::ranges::iter_swap(first++,
-    // --last)), so the traits are true if one is found for any of them.
+    // rvalues, the traits are true if one is found for any of them. Callers
+    // should pass lvalues to std::ranges::iter_swap, as the algorithms of the
+    // standard library do: iter_swap(first++, --last) doesn't find a
+    // customization that takes references to its operands.
     namespace detail::iterator_customization {
 
         template <typename Iter1, typename Iter2>

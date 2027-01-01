@@ -13,11 +13,15 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/synchronization.hpp>
+#include <hpx/modules/threading.hpp>
 
 #include <hpx/parcelset_base/detail/outstanding_call.hpp>
+#include <hpx/parcelset_base/locality_interface.hpp>
 #include <hpx/parcelset_base/locality_lost_error.hpp>
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <mutex>
@@ -41,6 +45,35 @@ namespace hpx::parcelset::detail {
         // on is abandoned right away as well. Sequentially consistent, see
         // outstanding_call::track().
         std::atomic<bool> abandon_new_calls{false};
+
+        // The localities that are about to leave, see
+        // finish_calls_to_leaving_locality()
+        struct leaving_localities
+        {
+            hpx::spinlock mtx;
+            std::unordered_set<std::uint32_t> ids;
+
+            // Whether there are any, so that a call doesn't have to take the
+            // lock otherwise. Sequentially consistent for the same reason as
+            // abandon_new_calls.
+            std::atomic<bool> any{false};
+
+            bool contains(std::uint32_t const locality_id)
+            {
+                if (!any.load(std::memory_order_seq_cst))
+                {
+                    return false;
+                }
+                std::lock_guard<hpx::spinlock> l(mtx);
+                return ids.contains(locality_id);
+            }
+        };
+
+        leaving_localities& get_leaving_localities()
+        {
+            static leaving_localities leaving;
+            return leaving;
+        }
 
         std::exception_ptr make_abandoned_exception(
             std::uint32_t const locality_id)
@@ -75,6 +108,24 @@ namespace hpx::parcelset::detail {
                                   "others before the result of a call to "
                                   "locality {} arrived",
                     locality_id));
+        }
+
+        // Creating the exception allocates, which may fail. The calls it is
+        // for have to be completed nevertheless, nothing else would do it:
+        // returns that failure instead then.
+        template <typename MakeException>
+        std::exception_ptr make_exception_or_failure(
+            MakeException&& make_exception,
+            std::uint32_t const locality_id) noexcept
+        {
+            try
+            {
+                return make_exception(locality_id);
+            }
+            catch (...)
+            {
+                return std::current_exception();
+            }
         }
     }    // namespace
 
@@ -111,19 +162,8 @@ namespace hpx::parcelset::detail {
             if (!e || exception_locality_id != call->locality_id_)
             {
                 exception_locality_id = call->locality_id_;
-
-                // Creating the exception allocates, which may fail. This call
-                // and the ones after it in the list are detached already,
-                // nothing else would complete them: complete them with that
-                // failure instead.
-                try
-                {
-                    e = make_exception(exception_locality_id);
-                }
-                catch (...)
-                {
-                    e = std::current_exception();
-                }
+                e = make_exception_or_failure(
+                    make_exception, exception_locality_id);
             }
             return e;
         };
@@ -174,12 +214,12 @@ namespace hpx::parcelset::detail {
         }
     }
 
-    void outstanding_call::track(std::uint32_t const locality_id)
+    bool outstanding_call::track(std::uint32_t const locality_id)
     {
         HPX_ASSERT(!tracked_);
 
         locality_id_ = locality_id;
-        link();
+        return link();
     }
 
     void outstanding_call::track_object(naming::gid_type const& object)
@@ -195,7 +235,7 @@ namespace hpx::parcelset::detail {
         link();
     }
 
-    void outstanding_call::link()
+    bool outstanding_call::link()
     {
         tracked_ = true;
         add_call_reference();
@@ -222,6 +262,24 @@ namespace hpx::parcelset::detail {
                 [this](outstanding_call const* call) { return call == this; },
                 &make_left_exception);
         }
+        // The same for a locality that is about to leave: either
+        // finish_calls_to_leaving_locality() finds the call in its list and
+        // waits for it, or this finds the locality.
+        else if (!object_ && get_leaving_localities().contains(locality_id_))
+        {
+            std::exception_ptr const e = make_exception_or_failure(
+                &make_abandoned_exception, locality_id_);
+            if (claim_abandoned(locality_id_, false))
+            {
+                // The call isn't sent, so no late reply needs what would
+                // receive it: it can be released (see was_abandoned()). Nobody
+                // else looks at this call yet.
+                abandoned_ = false;
+                complete_abandoned_call(this, e);
+            }
+            return false;
+        }
+        return true;
     }
 
     // first is the head of the call's list, whose lock has to be held
@@ -420,19 +478,10 @@ namespace hpx::parcelset::detail {
             return;
         }
 
-        // Creating the exception allocates, which may fail. The collected
-        // calls hold references that have to be released either way: abandon
-        // the ones whose object lives on the lost locality with that failure
-        // instead.
-        std::exception_ptr e;
-        try
-        {
-            e = make_abandoned_exception(locality_id);
-        }
-        catch (...)
-        {
-            e = std::current_exception();
-        }
+        // The collected calls hold references that have to be released either
+        // way.
+        std::exception_ptr const e =
+            make_exception_or_failure(&make_abandoned_exception, locality_id);
 
         // Looking up where an object lives may take a while (it waits for a
         // migration to end), each call is looked at by a thread of its own.
@@ -488,10 +537,76 @@ namespace hpx::parcelset::detail {
             [](outstanding_call const*) { return true; }, &make_left_exception);
     }
 
+    bool finish_calls_to_leaving_locality(std::uint32_t const locality_id,
+        std::chrono::steady_clock::duration const timeout)
+    {
+        auto& leaving = get_leaving_localities();
+        {
+            std::lock_guard<hpx::spinlock> l(leaving.mtx);
+            leaving.ids.insert(locality_id);
+            leaving.any.store(true, std::memory_order_seq_cst);
+        }
+
+        // It may have left already, if this was held up: nothing would forget
+        // it anymore then.
+        if (parcelset::locality_was_disconnected(locality_id))
+        {
+            leaving_locality_gone(locality_id);
+        }
+
+        auto const any_open = [locality_id] {
+            bool found = false;
+            call_lists::for_each_entry([&](auto& list) {
+                std::lock_guard<hpx::spinlock> l(list.mtx);
+                for (outstanding_call const* call = list.data;
+                    !found && call != nullptr; call = call->next_)
+                {
+                    found = !call->object_ && call->locality_id_ == locality_id;
+                }
+            });
+            return found;
+        };
+
+        // Usually there is no open call, or its reply arrives at once: ask
+        // again soon first, then less and less often.
+        auto const deadline = std::chrono::steady_clock::now() + timeout;
+        std::chrono::microseconds pause(50);
+        while (any_open())
+        {
+            if (std::chrono::steady_clock::now() >= deadline)
+            {
+                return false;
+            }
+            hpx::this_thread::sleep_for(pause);
+            pause = (std::min) (2 * pause, std::chrono::microseconds(10000));
+        }
+        return true;
+    }
+
+    void leaving_locality_gone(std::uint32_t const locality_id)
+    {
+        auto& leaving = get_leaving_localities();
+        std::lock_guard<hpx::spinlock> l(leaving.mtx);
+        leaving.ids.erase(locality_id);
+        if (leaving.ids.empty())
+        {
+            // Publishes nothing: calls find the locality recorded as
+            // disconnected when they are sent.
+            leaving.any.store(false, std::memory_order_relaxed);
+        }
+    }
+
     void resume_outstanding_calls() noexcept
     {
         // Publishes nothing: it only stops abandoning calls tracked later.
         abandon_new_calls.store(false, std::memory_order_relaxed);
+
+        // The ids of localities that left the runtime before this one may be
+        // used again.
+        auto& leaving = get_leaving_localities();
+        std::lock_guard<hpx::spinlock> l(leaving.mtx);
+        leaving.ids.clear();
+        leaving.any.store(false, std::memory_order_relaxed);
     }
 
     namespace {

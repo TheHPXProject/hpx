@@ -94,6 +94,9 @@ namespace hpx::threads {
             hpx::util::get_entry_as<int>(rtcfg_,
                 "hpx.scheduler_policy.free_pass_after_wake",
                 policy_init.free_pass_after_wake_) != 0;
+        policy_init.idle_sentinel_ = hpx::util::get_entry_as<int>(rtcfg_,
+                                         "hpx.scheduler_policy.idle_sentinel",
+                                         policy_init.idle_sentinel_) != 0;
         policy_init.idle_backoff_spin_round_pauses_ =
             hpx::util::get_entry_as<std::uint32_t>(rtcfg_,
                 "hpx.idle_backoff_spin_round_pauses",

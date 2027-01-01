@@ -90,7 +90,7 @@ namespace hpx::parcelset::detail {
 
         virtual serialization::binary_filter* get_serialization_filter()
             const = 0;
-        virtual policies::message_handler* get_message_handler(
+        virtual std::shared_ptr<policies::message_handler> get_message_handler(
             locality const& loc) const = 0;
 
         // whether saving the parcel's action may need the preprocessing pass
@@ -222,7 +222,7 @@ namespace hpx::parcelset {
 #endif
 
         serialization::binary_filter* get_serialization_filter() const;
-        policies::message_handler* get_message_handler(
+        std::shared_ptr<policies::message_handler> get_message_handler(
             locality const& loc) const;
 
         // Whether saving the parcel may need the preprocessing pass of the

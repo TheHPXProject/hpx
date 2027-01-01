@@ -15,8 +15,10 @@
 
 #include <hpx/modules/parcelset_base.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -28,6 +30,7 @@ namespace hpx::parcelset {
 
         // the device conduit's sends of a message (see call_for_each.hpp)
         struct conduit_sends;
+        struct message_credits;
     }    // namespace detail
 
     // The data of a message. resize() doesn't zero the bytes it adds:
@@ -92,9 +95,34 @@ namespace hpx::parcelset {
             parcel_id_lsb_ = 0;
             num_parcels_ = 0;
 #endif
+            message_credits_.reset();
+            message_credits_transferred_.reset();
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
             data_point_ = parcelset::data_point();
 #endif
+        }
+
+        /// Record whether a TCP write reached the end of the archive.
+        /// The receiver can decode the archive before its chunks.
+        /// Once it can decode, the sender cannot know whether the receiver
+        /// owns the IDs. Conservatively leave their cleanup to the receiver
+        /// to avoid returning the same credits twice.
+        void note_written(std::size_t bytes) noexcept
+        {
+            if (message_credits_transferred_ == nullptr)
+            {
+                return;
+            }
+
+            std::size_t const archive_end = sizeof(size_) + sizeof(data_size_) +
+                sizeof(num_chunks_) +
+                transmission_chunks_.size() * sizeof(transmission_chunk_type) +
+                data_.size();
+            if (bytes >= archive_end)
+            {
+                message_credits_transferred_->store(
+                    true, std::memory_order_release);
+            }
         }
 
         BufferType data_;
@@ -123,6 +151,12 @@ namespace hpx::parcelset {
         std::uint64_t parcel_id_lsb_ = 0;
         std::uint64_t num_parcels_ = 0;
 #endif
+        // Credits serialized into this message, retained through its write.
+        std::shared_ptr<detail::message_credits> message_credits_;
+
+        // Shared with the write callback so a transport can record that the
+        // receiver may already have decoded the archive after a partial write.
+        std::shared_ptr<std::atomic<bool>> message_credits_transferred_;
 
         /// Counters and their data containers.
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)

@@ -423,6 +423,34 @@ if(DEFINED HPX_WITH_DYNAMIC_HPX_MAIN)
   unset(HPX_WITH_DYNAMIC_HPX_MAINCategory CACHE)
 endif()
 
+if(DEFINED HPX_WITH_RUN_MAIN_EVERYWHERE)
+  # OFF was the default and is what HPX always does now
+  if(HPX_WITH_RUN_MAIN_EVERYWHERE)
+    message(
+      WARNING
+        "HPX_WITH_RUN_MAIN_EVERYWHERE has been removed and is ignored. Define "
+        "HPX_HAVE_RUN_MAIN_EVERYWHERE for the targets that should run hpx_main "
+        "on all localities instead."
+    )
+  endif()
+  unset(HPX_WITH_RUN_MAIN_EVERYWHERE CACHE)
+  unset(HPX_WITH_RUN_MAIN_EVERYWHERECategory CACHE)
+endif()
+
+if(DEFINED HPX_WITH_POWER_COUNTER)
+  # OFF was the default
+  if(HPX_WITH_POWER_COUNTER)
+    message(
+      WARNING
+        "HPX_WITH_POWER_COUNTER has been removed and is ignored. On Linux, the "
+        "performance counter /sensors/energy returns the energy used by the "
+        "processors."
+    )
+  endif()
+  unset(HPX_WITH_POWER_COUNTER CACHE)
+  unset(HPX_WITH_POWER_COUNTERCategory CACHE)
+endif()
+
 # ##############################################################################
 # Some platforms do not support dynamic linking. Enable this to link all
 # libraries statically. This also changes some of the internals of HPX related
@@ -1036,6 +1064,15 @@ if(HPX_WITH_TASK_SIZE_DEFAULT_PARAMETERS)
 endif()
 
 hpx_option(
+  HPX_WITH_ITERATION_FACTORS_FILE
+  FILEPATH
+  "A file with iteration factors of the parallel algorithms measured on the machine HPX is built for, written by tools/iteration_factors.py (default: empty, HPX's own factors)"
+  ""
+  CATEGORY "Thread Manager"
+  ADVANCED
+)
+
+hpx_option(
   HPX_WITH_SUSPENDING_FORK_JOIN_EXECUTOR_AS_DEFAULT
   BOOL
   "Use a shared_suspending_fork_join_executor as the executor of the parallel execution policies par and par_unseq (default: ON)"
@@ -1264,6 +1301,10 @@ hpx_option(
 )
 
 if(HPX_WITH_TRACY)
+  hpx_option(
+    HPX_WITH_TRACY_REPOSITORY STRING "Tracy repository"
+    "https://github.com/wolfpld/tracy" CATEGORY "Profiling"
+  )
   hpx_option(
     HPX_WITH_TRACY_TAG STRING "Tracy repository tag or branch" "v0.14.1"
     CATEGORY "Profiling"
@@ -1983,21 +2024,6 @@ if(HPX_WITH_THREAD_DEBUG_INFO)
   hpx_add_config_define(HPX_HAVE_THREAD_MINIMAL_DEADLOCK_DETECTION)
 endif()
 
-# run hpx_main on all localities by default (will be removed after V1.11.0)
-hpx_option(
-  HPX_WITH_RUN_MAIN_EVERYWHERE
-  BOOL
-  "Run hpx_main by default on all localities (default: OFF, deprecated, will be removed)."
-  OFF
-  ADVANCED
-)
-if(HPX_WITH_RUN_MAIN_EVERYWHERE)
-  hpx_info("Note: the configuration parameter HPX_WITH_RUN_MAIN_EVERYWHERE is\n"
-           "     deprecated and will be removed in the future."
-  )
-  hpx_add_config_define(HPX_HAVE_RUN_MAIN_EVERYWHERE)
-endif()
-
 if(HPX_WITH_NETWORKING)
   # Options for our plugins
   hpx_option(
@@ -2351,6 +2377,16 @@ if(WIN32)
 
     # Runtime type information
     hpx_add_target_compile_option(-GR PUBLIC)
+
+    # Fiber-safe optimizations: a task that was suspended can continue on
+    # another thread, so the address of a thread_local must not be used again
+    # across a function call (see #6540). clang-cl doesn't have this option.
+    if(NOT (${CMAKE_CXX_COMPILER_ID} STREQUAL "Clang"
+            AND "x${CMAKE_CXX_SIMULATE_ID}" STREQUAL "xMSVC")
+    )
+      hpx_add_target_compile_option(-GT PUBLIC)
+    endif()
+
     # Multiprocessor build
     hpx_add_target_compile_option(-MP PUBLIC)
     # Increase the maximum size of object file sections

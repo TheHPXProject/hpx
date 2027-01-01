@@ -156,7 +156,7 @@ namespace single_loop {
     };
 
     // the data of a loop: inputs a and b (and their values, to write them
-    // back), the outputs c and rest, chars for equal on chars
+    // back), the outputs c and rest, chars for equal on chars, ones
     struct data
     {
         explicit data(std::size_t n, std::uint64_t seed = 42);
@@ -164,7 +164,11 @@ namespace single_loop {
         std::vector<double> a, b, c;
         std::vector<double> rest;
         std::vector<double> values_a, sorted_b;
+        // about every other element of the first half of b, in order
+        std::vector<double> some_b, values_some_b;
         std::vector<char> chars_a, chars_b;
+        // all the same: sorted, and a heap
+        std::vector<double> ones;
         std::vector<double> coin, values_coin;
         // whether a loop has changed coin since it got its values
         bool coin_changed = false;
@@ -176,7 +180,8 @@ namespace single_loop {
     {
         random,           // a
         sorted_halves,    // b
-        coin              // coin
+        coin,             // coin
+        ones              // ones
     };
 
     struct traits
@@ -241,6 +246,7 @@ namespace single_loop {
     std::vector<loop> all_any_none_loops();
     std::vector<loop> minmax_loops();
     std::vector<loop> merge_loops();
+    std::vector<loop> set_operation_loops();
     std::vector<loop> count_loops();
     std::vector<loop> replace_loops();
     std::vector<loop> remove_loops();
@@ -251,6 +257,7 @@ namespace single_loop {
     std::vector<loop> partition_loops();
     std::vector<loop> scan_loops();
     std::vector<loop> adjacent_difference_loops();
+    std::vector<loop> neighbours_loops();
 
     // gives coin its values back if the given loop reads it and an earlier one
     // changed it: whatever ran before, all loops named ..._coin read coin flips
@@ -286,6 +293,8 @@ namespace single_loop {
         cold
     };
 
+    char const* placement_name(placement p);
+
     // runs the loops round-robin with task_size_chunk_size for the time
     // given, so that the first case doesn't pay for the start of the
     // executor's workers, the first touch of the data and the clock speed
@@ -297,8 +306,9 @@ namespace single_loop {
     decision decide(executor const& exec, loop const& l, data& d);
 
     // The modes of the tool: the chosen shape against a sweep, the time per
-    // element of each loop (--per_element), and the factors (--factors), which
-    // look up copy and the loops the _scalar ones are named after in all.
+    // element of each loop (--per_element), the factors (--factors), which look
+    // up copy and the loops the _scalar ones are named after in all, and the
+    // time at other copy rates (--rates).
     void run_sweep(config const& cfg, executor const& exec,
         std::vector<loop> const& loops, std::vector<std::size_t> const& sizes,
         std::vector<placement> const& placements);
@@ -307,4 +317,7 @@ namespace single_loop {
     void run_factors(config const& cfg, executor const& exec,
         std::vector<loop> const& loops, std::vector<std::size_t> const& sizes,
         std::vector<loop> const& all);
+    void run_rates(config const& cfg, executor const& exec,
+        std::vector<loop> const& loops, std::vector<std::size_t> const& sizes,
+        std::vector<placement> const& placements);
 }    // namespace single_loop
