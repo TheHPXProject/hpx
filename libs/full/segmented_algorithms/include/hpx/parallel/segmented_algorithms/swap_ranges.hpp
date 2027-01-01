@@ -55,10 +55,14 @@ namespace hpx::parallel::detail {
             capture_async<value1, Local1>(id1, HPX_MOVE(ranges1)),
             capture_async<value2, Local2>(id2, HPX_MOVE(ranges2)));
 
-        dispatch(id1, captured_copy<Local2, Local1>{}, hpx::execution::seq,
-            forced_seq{}, HPX_MOVE(values.second.values), first1);
-        dispatch(id2, captured_copy<Local1, Local2>{}, hpx::execution::seq,
-            forced_seq{}, HPX_MOVE(values.first.values), first2);
+        // Apply the same iter_swap customization as the local path before
+        // writing the exchanged values back to their owning partitions.
+        std::swap_ranges(values.first.values.begin(), values.first.values.end(),
+            values.second.values.begin());
+        dispatch(id1, captured_copy<Local1, Local1>{}, hpx::execution::seq,
+            forced_seq{}, HPX_MOVE(values.first.values), first1);
+        dispatch(id2, captured_copy<Local2, Local2>{}, hpx::execution::seq,
+            forced_seq{}, HPX_MOVE(values.second.values), first2);
     }
 
     /// Split both segmented ranges at partition boundaries and exchange the
@@ -108,6 +112,7 @@ namespace hpx::parallel::detail {
             operations.push_back(hpx::make_ready_future());
         }
         std::size_t next_operation = 0;
+        hpx::future<result_type> completion;
 
         hpx::detail::try_catch_exception_ptr(
             [&] {
@@ -168,6 +173,27 @@ namespace hpx::parallel::detail {
                     std::advance(first2, count);
                     remaining -= count;
                 }
+
+                if constexpr (!(hpx::is_sequenced_execution_policy_v<
+                                    std::decay_t<ExPolicy>> &&
+                                  !hpx::is_async_execution_policy_v<ExPolicy>) )
+                {
+                    // Retain the originals until dataflow setup succeeds. If
+                    // setup throws, the cleanup handler can still wait for
+                    // every exchange already in flight.
+                    auto dependencies = operations;
+                    completion = hpx::dataflow(
+                        [first1, first2](std::vector<hpx::shared_future<void>>&&
+                                ready) mutable {
+                            (void) hpx::wait_all_nothrow(ready);
+                            std::list<std::exception_ptr> errors;
+                            util::detail::handle_remote_exceptions<
+                                ExPolicy>::call(ready, errors);
+                            return result_type{
+                                HPX_MOVE(first1), HPX_MOVE(first2)};
+                        },
+                        HPX_MOVE(dependencies));
+                }
             },
             [&](std::exception_ptr ep) {
                 wait_for_started(operations);
@@ -182,16 +208,7 @@ namespace hpx::parallel::detail {
         }
         else
         {
-            return result::get(hpx::dataflow(
-                [first1, first2](
-                    std::vector<hpx::shared_future<void>>&& ready) mutable {
-                    (void) hpx::wait_all_nothrow(ready);
-                    std::list<std::exception_ptr> errors;
-                    util::detail::handle_remote_exceptions<ExPolicy>::call(
-                        ready, errors);
-                    return result_type{HPX_MOVE(first1), HPX_MOVE(first2)};
-                },
-                HPX_MOVE(operations)));
+            return result::get(HPX_MOVE(completion));
         }
     }
 }    // namespace hpx::parallel::detail

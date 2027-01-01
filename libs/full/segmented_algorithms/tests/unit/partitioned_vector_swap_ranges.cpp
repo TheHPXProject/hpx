@@ -9,10 +9,34 @@
 #include <hpx/include/partitioned_vector.hpp>
 #include <hpx/include/partitioned_vector_predef.hpp>
 #include <hpx/modules/segmented_algorithms.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
+#include <utility>
 #include <vector>
+
+struct swap_record
+{
+    int value = 0;
+    int swaps = 0;
+
+    template <typename Archive>
+    void serialize(Archive& ar, unsigned)
+    {
+        ar & value & swaps;
+    }
+
+    friend void swap(swap_record& left, swap_record& right) noexcept
+    {
+        using std::swap;
+        swap(left.value, right.value);
+        ++left.swaps;
+        ++right.swaps;
+    }
+};
+
+HPX_REGISTER_PARTITIONED_VECTOR(swap_record)
 
 #if defined(HPX_HAVE_STATIC_LINKING)
 HPX_REGISTER_PARTITIONED_VECTOR(int)
@@ -132,6 +156,25 @@ void test_ranges(std::vector<hpx::id_type> const& localities)
     HPX_TEST_EQ(static_cast<int>(right[1]), 7);
 }
 
+void test_custom_swap(std::vector<hpx::id_type> const& localities)
+{
+    hpx::partitioned_vector<swap_record> left(
+        1, hpx::explicit_container_layout({1}, {localities.front()}));
+    hpx::partitioned_vector<swap_record> right(
+        1, hpx::explicit_container_layout({1}, {localities.back()}));
+    left[0] = swap_record{1, 0};
+    right[0] = swap_record{2, 0};
+
+    HPX_TEST(hpx::swap_ranges(left.begin(), left.end(), right.begin()) ==
+        right.end());
+    swap_record const left_result = left[0];
+    swap_record const right_result = right[0];
+    HPX_TEST_EQ(left_result.value, 2);
+    HPX_TEST_EQ(right_result.value, 1);
+    HPX_TEST_EQ(left_result.swaps, 1);
+    HPX_TEST_EQ(right_result.swaps, 1);
+}
+
 int main()
 {
     auto const localities = hpx::find_all_localities();
@@ -141,6 +184,7 @@ int main()
     test_policy(hpx::execution::seq(hpx::execution::task), localities);
     test_policy(hpx::execution::par(hpx::execution::task), localities);
     test_ranges(localities);
+    test_custom_swap(localities);
 
     return hpx::util::report_errors();
 }
