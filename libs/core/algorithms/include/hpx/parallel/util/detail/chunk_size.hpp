@@ -716,6 +716,13 @@ namespace hpx::parallel::util::detail {
             {
                 if (iteration_duration)
                 {
+                    // A one-group estimate is too small to amortize merge's
+                    // diagonal searches. Use one chunk per core instead.
+                    if (chunk_size == 1)
+                    {
+                        chunk_size = (groups + cores - 1) / cores;
+                    }
+
                     // A merge chunk locates both bounds with two binary
                     // searches. Give its merge work at least four times the
                     // searches' worst-case comparison count.

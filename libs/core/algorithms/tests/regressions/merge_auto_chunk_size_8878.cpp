@@ -134,10 +134,20 @@ void test_estimate_exceeds_target()
 
     HPX_TEST_EQ(auto_params.get_chunk_size(
                     exec, std::chrono::nanoseconds(1000), 4, 100000),
-        std::size_t(25000));
+        std::size_t(1));
     HPX_TEST_EQ(persistent_params.get_chunk_size(
                     exec, std::chrono::nanoseconds(1000), 4, 100000),
-        std::size_t(25000));
+        std::size_t(1));
+    auto const two_microsecond_auto =
+        exp::auto_chunk_size(std::chrono::microseconds(2));
+    HPX_TEST_EQ(two_microsecond_auto.get_chunk_size(
+                    exec, std::chrono::nanoseconds(1000), 4, 100000),
+        std::size_t(2));
+    auto const two_microsecond_persistent = exp::persistent_auto_chunk_size(
+        std::chrono::nanoseconds(0), std::chrono::microseconds(2));
+    HPX_TEST_EQ(two_microsecond_persistent.get_chunk_size(
+                    exec, std::chrono::nanoseconds(1000), 4, 100000),
+        std::size_t(2));
     HPX_TEST_EQ(
         auto_params.get_chunk_size(exec, hpx::chrono::null_duration, 4, 100000),
         std::size_t(25000));
