@@ -602,6 +602,18 @@ namespace hpx::execution::experimental::detail {
         memory_rate_count.store(count, std::memory_order_release);
     }
 
+    std::atomic<std::size_t> last_level_cache_size_bytes{0};
+
+    void set_last_level_cache_size(std::size_t const bytes) noexcept
+    {
+        last_level_cache_size_bytes.store(bytes, std::memory_order_relaxed);
+    }
+
+    std::size_t get_last_level_cache_size() noexcept
+    {
+        return last_level_cache_size_bytes.load(std::memory_order_relaxed);
+    }
+
     std::size_t get_copy_bytes_per_ns(std::size_t const footprint) noexcept
     {
         std::size_t const count =

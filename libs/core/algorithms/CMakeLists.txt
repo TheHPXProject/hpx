@@ -318,7 +318,9 @@ set(algorithms_compat_headers
 )
 # cmake-format: on
 
-set(algorithms_sources handle_exception_termination_handler.cpp task_group.cpp)
+set(algorithms_sources copy_nt.cpp handle_exception_termination_handler.cpp
+                       task_group.cpp
+)
 
 include(cmake/HPX_SetupIterationFactors.cmake)
 hpx_setup_iteration_factors(
