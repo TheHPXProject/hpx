@@ -412,8 +412,8 @@ namespace hpx::threads::policies {
             // the number of outstanding steal requests
             std::uint16_t requested_ = 0;
 
-            // handshake between this core (as a thief that is being stopped
-            // or suspended) and a victim sending tasks to it, see
+            // handshake between this core (as a thief that is being
+            // suspended) and a victim sending tasks to it, see
             // stop_accepting_tasks and handle_steal_request
             //
             // 32 bit wide to avoid emulated sub-word atomics (e.g. on
@@ -426,7 +426,7 @@ namespace hpx::threads::policies {
             {
                 accepting,    // victims may send tasks
                 sending,      // a victim is sending tasks right now
-                closed        // core is stopping, don't send tasks
+                closed        // core is being suspended, don't send tasks
             };
             util::aligned_line_data<std::atomic<task_channel_state>>
                 task_channel_state_{task_channel_state::accepting};
@@ -1155,10 +1155,10 @@ namespace hpx::threads::policies {
                 }
             }
 
-            // The requesting core may be stopping or suspended, in which case
-            // it would not pick up any tasks we send. Claim its task channel
-            // for sending, which fails if it does not accept tasks anymore
-            // (see stop_accepting_tasks for the other side of this handshake).
+            // The requesting core may be suspended, in which case it would not
+            // pick up any tasks we send. Claim its task channel for sending,
+            // which fails if it does not accept tasks anymore (see
+            // stop_accepting_tasks for the other side of this handshake).
             using channel_state = scheduler_data::task_channel_state;
             auto& thief_state =
                 data_[req.num_thread_].data_.task_channel_state_.data_;
@@ -1248,16 +1248,16 @@ namespace hpx::threads::policies {
             return false;
         }
 
-        // Called by a core that is being stopped or suspended: make sure no
-        // victim sends tasks to it anymore and wait for a send that may be in
-        // flight. Together with the check in handle_steal_request this
-        // guarantees that, once this returns, all tasks sent to this core are
-        // in its task channel.
+        // Called by a core that is being suspended: make sure no victim sends
+        // tasks to it anymore and wait for a send that may be in flight.
+        // Together with the check in handle_steal_request this guarantees
+        // that, once this returns, all tasks sent to this core are in its task
+        // channel.
         static void stop_accepting_tasks(scheduler_data& d) noexcept
         {
             using channel_state = scheduler_data::task_channel_state;
 
-            // this is called repeatedly while the core is stopping
+            // this is called repeatedly while the core is being suspended
             if (d.task_channel_state_.data_.load(std::memory_order_relaxed) ==
                 channel_state::closed)
             {
@@ -1634,7 +1634,14 @@ namespace hpx::threads::policies {
             if (!d.tasks_->is_empty() || !d.requests_->is_empty())
                 return true;
 
-            if (!may_steal || (!d.has_local_victims_ && !d.has_remote_victims_))
+            return may_steal && has_stealable_victim(d);
+        }
+
+        // Is there work in the queues of any worker the given one sends its
+        // steal requests to?
+        bool has_stealable_victim(scheduler_data const& d) const
+        {
+            if (!d.has_local_victims_ && !d.has_remote_victims_)
                 return false;
 
             for (std::size_t i = 0; i != num_queues_; ++i)
@@ -2126,89 +2133,6 @@ namespace hpx::threads::policies {
             }
         }
 
-        // True while a bound thread created on this worker has not
-        // terminated. It runs only here, so the worker must not leave its
-        // scheduling loop: a thread being woken is marked pending before it
-        // is queued, and in between neither the suspended threads nor the
-        // queue length show it (see scheduling_loop).
-        bool has_live_bound_threads(std::size_t num_thread) const
-        {
-            HPX_ASSERT(num_thread < num_queues_);
-            return data_[num_thread].data_.bound_queue_->get_thread_count() !=
-                0;
-        }
-
-        // Called by the scheduling loop during shutdown, by the last worker to
-        // leave and by workers that have to stay for their own threads (several
-        // may call this at the same time, see scheduling_loop). A worker that
-        // has left its scheduling loop doesn't answer steal requests anymore,
-        // and nobody but its owner runs a worker's bound threads: move the work
-        // left on its queues to the queues of this worker. This returns true if
-        // any work was moved.
-        bool take_over_work(std::size_t num_thread)
-        {
-            HPX_ASSERT(num_thread < num_queues_);
-
-            auto& d = data_[num_thread].data_;
-            std::size_t added = 0;
-
-            for (std::size_t i = 0; i != num_queues_; ++i)
-            {
-                if (i == d.num_thread_ ||
-                    this->get_state(i).load(std::memory_order_relaxed) !=
-                        hpx::state::stopped)
-                {
-                    continue;
-                }
-
-                auto const& victim = data_[i].data_;
-                if (i < num_high_priority_queues_)
-                {
-                    thread_queue_type* q =
-                        d.num_thread_ < num_high_priority_queues_ ?
-                        d.high_priority_queue_ :
-                        d.queue_;
-                    q->take_over_work(added, victim.high_priority_queue_);
-                }
-
-                // bound threads stay bound, to this worker now
-                d.bound_queue_->take_over_work(added, victim.bound_queue_);
-                d.queue_->take_over_work(added, victim.queue_);
-            }
-
-            // Only the last worker runs the low priority threads, and it
-            // doesn't look at them while the pool is stopping.
-            if (d.num_thread_ == num_queues_ - 1 ||
-                this->get_state(num_queues_ - 1)
-                        .load(std::memory_order_relaxed) == hpx::state::stopped)
-            {
-                d.queue_->take_over_work(added, &low_priority_queue_);
-            }
-            return added != 0;
-        }
-
-        // Called by the scheduling loop for a worker of a stopping pool: get a
-        // thread from one of the queues of this worker only, a different one
-        // each turn. This way threads that wait by yielding can't keep those on
-        // the other queues from running.
-        bool get_next_thread_in_turn(std::size_t num_thread,
-            std::size_t const turn, threads::thread_id_ref_type& thrd)
-        {
-            HPX_ASSERT(num_thread < num_queues_);
-
-            auto& d = data_[num_thread].data_;
-            switch (turn % 3)
-            {
-            case 0:
-                return d.queue_->get_next_thread(thrd);
-            case 1:
-                return d.bound_queue_->get_next_thread(thrd);
-            default:
-                return num_thread < num_high_priority_queues_ &&
-                    d.high_priority_queue_->get_next_thread(thrd);
-            }
-        }
-
         // Try receiving tasks that are sent by another core as a response to
         // one of our steal requests. This returns true if new tasks were
         // received.
@@ -2285,8 +2209,8 @@ namespace hpx::threads::policies {
 
         // This is a function which gets called periodically by the thread
         // manager to allow for maintenance tasks to be executed in the
-        // scheduler. Returns true if the OS thread calling this function has to
-        // be terminated (i.e. no more work has to be done).
+        // scheduler. Returns true if the worker calling this function may be
+        // suspended (i.e. it has no more work to do).
         bool wait_or_add_new(std::size_t num_thread, bool running,
             [[maybe_unused]] std::int64_t& idle_loop_count, bool allow_stealing,
             std::size_t& added, thread_id_ref_type* next_thrd = nullptr)
@@ -2338,7 +2262,7 @@ namespace hpx::threads::policies {
             // check if we have been disabled
             if (!running)
             {
-                // This core is being stopped or suspended: make sure no victim
+                // This core is being suspended: make sure no victim
                 // sends it tasks anymore, pick up whatever has been sent so
                 // far, and keep other cores' steal requests moving.
                 stop_accepting_tasks(d);
@@ -2368,8 +2292,14 @@ namespace hpx::threads::policies {
                 return false;
             }
 
-            // attempt to steal more work
-            if (allow_stealing)
+            // Attempt to steal more work. While the pool is stopping, idle
+            // workers wait until all are idle (see scheduling_loop), and each
+            // request wakes up the worker that receives it: send one only if
+            // there is something to steal, or they would never all be idle.
+            if (allow_stealing &&
+                (this->get_state(num_thread).load(std::memory_order_relaxed) <
+                        hpx::state::stopping ||
+                    has_stealable_victim(d)))
             {
                 std::int64_t const min_tasks_to_steal_staged =
                     detail::get_workrequesting_staged_steal_minimum(

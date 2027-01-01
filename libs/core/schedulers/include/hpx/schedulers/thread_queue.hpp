@@ -1539,8 +1539,8 @@ namespace hpx::threads::policies {
 
         // This is a function that gets called periodically by the thread
         // manager to allow for maintenance tasks to be executed in the
-        // scheduler. Returns true if the OS thread calling this function has to
-        // be terminated (i.e. no more work has to be done).
+        // scheduler. Returns true if the worker calling this function may be
+        // suspended (i.e. it has no more work to do).
         inline bool wait_or_add_new(bool const running, std::size_t& added,
             bool const steal = false) HPX_HOT
         {
@@ -1575,8 +1575,9 @@ namespace hpx::threads::policies {
             return !add_new_always(added, this, lk, steal);
         }
 
-        inline bool wait_or_add_new(bool const running, std::size_t& added,
-            thread_queue* add_from, bool const steal = false,
+        // Convert staged tasks of another queue into threads of this one. At
+        // most max_count, if that is given. Adds their number to added.
+        inline void steal_staged(std::size_t& added, thread_queue* add_from,
             std::int64_t const min_tasks_to_steal = 0,
             std::int64_t const max_count = -1) HPX_HOT
         {
@@ -1596,11 +1597,11 @@ namespace hpx::threads::policies {
                     new_tasks_count >= parameters_.min_tasks_to_steal_staged_ &&
                     new_tasks_count >= min_tasks_to_steal;
 
-                if (running && !enough_threads)
+                if (!enough_threads)
                 {
                     if (new_tasks_count != 0)
                     {
-                        LTM_(debug).format("thread_queue::wait_or_add_new: "
+                        LTM_(debug).format("thread_queue::steal_staged: "
                                            "not enough threads "
                                            "to steal from queue {} to "
                                            "queue {}, have {} but "
@@ -1609,7 +1610,7 @@ namespace hpx::threads::policies {
                             parameters_.min_tasks_to_steal_staged_);
                     }
 
-                    return false;
+                    return;
                 }
 
                 // No obvious work has to be done, so a lock won't hurt too
@@ -1624,69 +1625,18 @@ namespace hpx::threads::policies {
                 // acquire the lock) will just retry to enter this loop.
                 std::unique_lock<mutex_type> lk(mtx_, std::try_to_lock);
                 if (!lk.owns_lock())
-                    return false;    // avoid long wait on lock
+                    return;    // avoid long wait on lock
 
-                // stop running after all HPX threads have been terminated
                 bool const added_new =
-                    add_new_always(added, add_from, lk, steal, max_count);
-                if (!added_new)
-                {
-                    // Before exiting each of the OS threads deletes the
-                    // remaining terminated HPX threads
-                    // REVIEW: Should we be doing this if we are stealing?
-                    bool const can_exit = cleanup_terminated_locked(lk, true);
-                    if (!running && can_exit)
-                    {
-                        // we don't have any registered work items anymore
-                        // do_some_work();       // notify possibly waiting threads
-                        return true;    // terminate scheduling loop
-                    }
-                    return false;
-                }
-                else
-                {
-                    cleanup_terminated_locked(lk);
-                    return false;
-                }
-            }
+                    add_new_always(added, add_from, lk, false, max_count);
 
-            bool const can_exit = cleanup_terminated(true);
-            if (!running && can_exit)
-            {
-                // we don't have any registered work items anymore
-                return true;    // terminate scheduling loop
-            }
-
-            return false;
-        }
-
-        ///////////////////////////////////////////////////////////////////////
-        // Move all threads, staged and pending, from the queue of a worker that
-        // has left the scheduling loop to this one, and count them in added.
-        // Unlike wait_or_add_new this applies no minimum, and it also converts
-        // staged threads if this queue has pending ones: those may be waiting
-        // (yielding) for exactly that work. If another worker holds the lock,
-        // the staged threads are left for the next call.
-        void take_over_work(std::size_t& added, thread_queue* from)
-        {
-            // mostly there is nothing to move, avoid locking then
-            if (from->get_queue_length() == 0)
+                // delete all terminated threads if there is nothing to do
+                // REVIEW: Should we be doing this if we are stealing?
+                cleanup_terminated_locked(lk, !added_new);
                 return;
-
-            {
-                std::unique_lock<mutex_type> lk(mtx_, std::try_to_lock);
-                while (lk.owns_lock() && add_new_always(added, from, lk, true))
-                {
-                }
             }
 
-            thread_id_ref_type thrd;
-            while (from->get_next_thread(thrd, false, true))
-            {
-                schedule_thread(HPX_MOVE(thrd), true);
-                ++added;
-                thrd = thread_id_ref_type();
-            }
+            cleanup_terminated(true);
         }
 
         ///////////////////////////////////////////////////////////////////////

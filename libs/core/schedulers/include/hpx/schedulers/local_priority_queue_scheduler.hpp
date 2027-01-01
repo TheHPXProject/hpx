@@ -208,14 +208,9 @@
 //
 // 7. Shutdown
 //
-//    A worker leaves its scheduling loop only once its queues are empty and
-//    none of its bound threads is alive (has_live_bound_threads), as those
-//    can run nowhere else. The last worker to leave takes over the work left
-//    on the queues of the workers that have left (take_over_work): stealing
-//    can't reach all of it (bound threads, victims limited to some NUMA
-//    domains, and low priority tasks converted by the last worker only). A
-//    worker that has to stay for its own threads fetches that work as well,
-//    as its threads may wait for it.
+//    The workers of a stopping pool leave their scheduling loops together,
+//    once no thread is left (see scheduler_base::wait_for_leaving). Until then
+//    they run and steal as before.
 //
 // 8. Memory layout
 //
@@ -1554,7 +1549,7 @@ namespace hpx::threads::policies {
                 return false;
             }
 
-            // If the thread system is shutting down (not running), give up.
+            // If this worker is being suspended (not running), give up.
             if (!running)
                 return false;
 
@@ -2249,9 +2244,9 @@ namespace hpx::threads::policies {
 
                 // a steal that ignores the minimum takes a single task, the
                 // others stay with the victim
-                result = this_queue->wait_or_add_new(true, added, q, false,
-                             victim_min, victim_min < min_tasks ? 1 : -1) &&
-                    result;
+                this_queue->steal_staged(
+                    added, q, victim_min, victim_min < min_tasks ? 1 : -1);
+                result = false;
 
                 if (0 != added)
                 {
@@ -2284,10 +2279,9 @@ namespace hpx::threads::policies {
                     thread_queue_type* q = queues_[idx].high_priority_queue_;
                     std::int64_t const victim_min =
                         victim_min_tasks(num_thread, idx, q, min_tasks, true);
-                    result = this_high_priority_queue->wait_or_add_new(true,
-                                 added, q, false, victim_min,
-                                 victim_min < min_tasks ? 1 : -1) &&
-                        result;
+                    this_high_priority_queue->steal_staged(
+                        added, q, victim_min, victim_min < min_tasks ? 1 : -1);
+                    result = false;
 
                     if (0 != added)
                     {
@@ -2369,8 +2363,8 @@ namespace hpx::threads::policies {
 
         // This is a function which gets called periodically by the thread
         // manager to allow for maintenance tasks to be executed in the
-        // scheduler. Returns true if the OS thread calling this function has to
-        // be terminated (i.e. no more work has to be done).
+        // scheduler. Returns true if the worker calling this function may be
+        // suspended (i.e. it has no more work to do).
         bool wait_or_add_new(std::size_t num_thread, bool running,
             [[maybe_unused]] std::int64_t& idle_loop_count,
             bool const enable_stealing, std::size_t& added,
@@ -2449,94 +2443,6 @@ namespace hpx::threads::policies {
             }
 
             return result;
-        }
-
-        // True while a bound thread created on this worker has not
-        // terminated. It runs only here, so the worker must not leave its
-        // scheduling loop: a thread being woken is marked pending before it
-        // is queued, and in between neither the suspended threads nor the
-        // queue length show it (see scheduling_loop).
-        bool has_live_bound_threads(std::size_t num_thread) const
-        {
-            HPX_ASSERT(num_thread < num_queues_);
-            return queues_[num_thread].bound_queue_->get_thread_count() != 0;
-        }
-
-        // Called by the scheduling loop during shutdown, by the last worker to
-        // leave and by workers that have to stay for their own threads (several
-        // may call this at the same time, see scheduling_loop). Stealing can't
-        // reach all of it: the victims of a worker may not include the workers
-        // of other NUMA domains, nobody but its owner runs a worker's bound
-        // threads, and only the last worker converts the low priority threads.
-        // Move the work left on the queues of workers that have left their
-        // scheduling loop to the queues of this worker. This returns true if
-        // any work was moved.
-        bool take_over_work(std::size_t num_thread)
-        {
-            HPX_ASSERT(num_thread < num_queues_);
-
-            std::size_t added = 0;
-
-            thread_queue_type* this_queue = queues_[num_thread].queue_;
-            thread_queue_type* this_high_priority_queue =
-                num_thread < num_high_priority_queues_ ?
-                queues_[num_thread].high_priority_queue_ :
-                this_queue;
-
-            for (std::size_t i = 0; i != num_queues_; ++i)
-            {
-                if (i == num_thread ||
-                    this->get_state(i).load(std::memory_order_relaxed) !=
-                        hpx::state::stopped)
-                {
-                    continue;
-                }
-
-                auto const& victim = queues_[i];
-                if (i < num_high_priority_queues_)
-                {
-                    this_high_priority_queue->take_over_work(
-                        added, victim.high_priority_queue_);
-                }
-
-                // bound threads stay bound, to this worker now
-                queues_[num_thread].bound_queue_->take_over_work(
-                    added, victim.bound_queue_);
-                this_queue->take_over_work(added, victim.queue_);
-            }
-
-            // Only the last worker converts the low priority threads, and no
-            // worker runs them while the pool is stopping (see
-            // get_next_thread).
-            if (num_thread == num_queues_ - 1 ||
-                this->get_state(num_queues_ - 1)
-                        .load(std::memory_order_relaxed) == hpx::state::stopped)
-            {
-                this_queue->take_over_work(added, &low_priority_queue_);
-            }
-            return added != 0;
-        }
-
-        // Called by the scheduling loop for a worker of a stopping pool: get a
-        // thread from one of the queues of this worker only, a different one
-        // each turn. This way threads that wait by yielding can't keep those on
-        // the other queues from running.
-        bool get_next_thread_in_turn(std::size_t num_thread,
-            std::size_t const turn, threads::thread_id_ref_type& thrd)
-        {
-            HPX_ASSERT(num_thread < num_queues_);
-
-            auto const& d = queues_[num_thread];
-            switch (turn % 3)
-            {
-            case 0:
-                return d.queue_->get_next_thread(thrd);
-            case 1:
-                return d.bound_queue_->get_next_thread(thrd);
-            default:
-                return num_thread < num_high_priority_queues_ &&
-                    d.high_priority_queue_->get_next_thread(thrd);
-            }
         }
 
         ///////////////////////////////////////////////////////////////////////

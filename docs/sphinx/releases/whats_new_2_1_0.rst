@@ -141,6 +141,12 @@ Breaking changes
   string before taking a ``std::string_view`` of it, and update explicitly
   typed member-function pointers to use the new return type.
 
+- The scheduler mode ``delay_exit`` has been removed from
+  ``hpx::threads::policies::scheduler_mode``. The worker threads of a thread
+  pool that is stopping now always stay until no work is left on any of them.
+  Remove the flag where it was used; its bit (``0x4``) is ignored in
+  ``hpx.default_scheduler_mode``.
+
 - The execution-policy overloads of ``hpx::ranges::all_of``, ``any_of``,
   ``none_of``, ``count``, ``count_if``, ``contains``, ``equal``,
   ``starts_with``, ``ends_with``, ``contains_subrange``, ``is_partitioned``,

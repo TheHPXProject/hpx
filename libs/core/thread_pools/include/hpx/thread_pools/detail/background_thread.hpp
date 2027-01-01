@@ -95,8 +95,9 @@ namespace hpx::threads::detail {
     // scheduling_callbacks::background_). It keeps what the functions above
     // need from one call to the next; the arguments that change are passed
     // to each call. A worker does background work only if its scheduler asks
-    // for it, if it is one of the first max_background_threads_ workers, and
-    // if there is background work at all. Otherwise all of this does nothing.
+    // for it, if it is one of the first max_background_threads_ workers (or
+    // while its pool is stopping, see enable), and if there is background work
+    // at all. Otherwise all of this does nothing.
     HPX_CXX_CORE_EXPORT class background_work
     {
     public:
@@ -124,10 +125,13 @@ namespace hpx::threads::detail {
         background_work& operator=(background_work const&) = delete;
         background_work& operator=(background_work&&) = delete;
 
-        // whether this worker does background work at all
-        [[nodiscard]] constexpr bool enabled() const noexcept
+        // From now on this worker does background work even if its number is
+        // beyond hpx.max_background_threads: nobody else is left to do it.
+        void enable() noexcept
         {
-            return enabled_;
+            enabled_ = !callbacks_.background_.empty() &&
+                scheduler_.has_scheduler_mode(
+                    policies::scheduler_mode::do_background_work, num_thread_);
         }
 
         // whether the background thread exists: it is stopped before the
@@ -138,7 +142,8 @@ namespace hpx::threads::detail {
         }
 
         // Creates the background thread. A step doesn't create it if it
-        // doesn't exist: a worker that stopped it is about to leave.
+        // doesn't exist: a worker that stopped it waits for leaving, and calls
+        // this again if it has to go on.
         void start()
         {
             if (enabled_)
@@ -202,7 +207,7 @@ namespace hpx::threads::detail {
         scheduling_callbacks const& callbacks_;
         background_work_exec_time exec_time_;
         std::int64_t& idle_loop_count_;
-        bool const enabled_;
+        bool enabled_;
 
         std::shared_ptr<bool> running_;
         thread_id_ref_type thread_;

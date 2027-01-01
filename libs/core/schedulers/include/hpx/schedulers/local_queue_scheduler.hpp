@@ -735,8 +735,8 @@ namespace hpx::threads::policies {
 
         // This is a function which gets called periodically by the thread
         // manager to allow for maintenance tasks to be executed in the
-        // scheduler. Returns true if the OS thread calling this function has to
-        // be terminated (i.e. no more work has to be done).
+        // scheduler. Returns true if the worker calling this function may be
+        // suspended (i.e. it has no more work to do).
         bool wait_or_add_new(std::size_t num_thread, bool running,
             std::int64_t& idle_loop_count, bool enable_stealing,
             std::size_t& added, thread_id_ref_type* = nullptr)
@@ -790,9 +790,8 @@ namespace hpx::threads::policies {
                     {
                         continue;
                     }
-                    result = queues_[num_thread]->wait_or_add_new(
-                                 running, added, queues_[idx]) &&
-                        result;
+                    queues_[num_thread]->steal_staged(added, queues_[idx]);
+                    result = false;
                     if (0 != added)
                     {
                         queues_[idx]->increment_num_stolen_from_staged(added);
@@ -827,9 +826,8 @@ namespace hpx::threads::policies {
                         continue;
                     }
 
-                    result = queues_[num_thread]->wait_or_add_new(
-                                 running, added, queues_[idx]) &&
-                        result;
+                    queues_[num_thread]->steal_staged(added, queues_[idx]);
+                    result = false;
                     if (0 != added)
                     {
                         queues_[idx]->increment_num_stolen_from_staged(added);
@@ -868,32 +866,6 @@ namespace hpx::threads::policies {
 #endif
 
             return result;
-        }
-
-        // Called by the scheduling loop during shutdown, by the last worker to
-        // leave and by workers that have to stay for their own threads (several
-        // may call this at the same time, see scheduling_loop). Stealing may
-        // not reach the workers of other NUMA domains: move the work left on
-        // the queues of workers that have left their scheduling loop to the
-        // queue of this worker. This returns true if any work was moved.
-        bool take_over_work(std::size_t num_thread)
-        {
-            HPX_ASSERT(num_thread < queues_.size());
-
-            std::size_t added = 0;
-            thread_queue_type* this_queue = queues_[num_thread];
-            for (std::size_t i = 0; i != queues_.size(); ++i)
-            {
-                if (i == num_thread ||
-                    this->get_state(i).load(std::memory_order_relaxed) !=
-                        hpx::state::stopped)
-                {
-                    continue;
-                }
-
-                this_queue->take_over_work(added, queues_[i]);
-            }
-            return added != 0;
         }
 
         ///////////////////////////////////////////////////////////////////////

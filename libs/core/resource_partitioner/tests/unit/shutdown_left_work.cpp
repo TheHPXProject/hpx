@@ -7,17 +7,14 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 // This test verifies that work scheduled during shutdown on the queue of a
-// worker that has already left its scheduling loop is still run. A task on one
-// worker of a pool waits until the pool is stopping and the other worker has
-// left, then schedules a normal and a bound task on the queues of that worker
-// and a low priority task (which some schedulers run only on the worker that
-// has left). For shared-priority scheduling, it also stages a high-priority
-// task on a queue whose owning worker has left. The last worker runs them, or
-// the pool never becomes idle and the runtime waits for them forever at exit.
-// It also has to run them while a task of its own waits for one of them, and a
-// worker with a bound task that waits must not leave. The static scheduler
-// never steals: it has to put the tasks on the queue of the producer's worker
-// instead. The test runs once for each scheduler.
+// worker that has nothing to do is still run. The workers of a pool leave their
+// scheduling loops together, once no thread is left. A task on one worker of a
+// pool that is stopping schedules a normal and a bound task on the queues of
+// the other worker, and a low priority task (which some schedulers run only on
+// the last worker). For shared-priority scheduling, it also stages a
+// high-priority task there. All of them have to run, also while the task waits
+// for them. Otherwise the pool never becomes idle and the runtime waits for it
+// forever at exit. The test runs once for each scheduler.
 
 #include <hpx/execution.hpp>
 #include <hpx/future.hpp>
@@ -76,22 +73,22 @@ namespace {
     // for a while
     struct poll_data
     {
-        int polls = 0;
+        std::atomic<int> polls{0};
         hpx::promise<void> polled;
     };
 
     hpx::threads::policies::detail::polling_status complete_after_some_polls(
         void* context)
     {
-        // only the last worker of the pool is left to call this
+        // the pool has two workers, both may call this
         auto* data = static_cast<poll_data*>(context);
-        if (++data->polls == 10)
+        if (data->polls.fetch_add(1, std::memory_order_relaxed) == 9)
             data->polled.set_value();
         return hpx::threads::policies::detail::polling_status::idle;
     }
 
     // Waits on the other worker of the pool while the pool stops. That worker
-    // is the only one that may go on with a bound thread, so it has to stay.
+    // is the only one that may go on with a bound thread.
     void waiting_task()
     {
         std::size_t const worker = hpx::get_local_worker_thread_num();
@@ -103,43 +100,41 @@ namespace {
     }
 
     // Runs on one worker of the pool "work", on producer_worker if the
-    // scheduler keeps a bound task there. Once the pool is stopping, the
-    // workers no longer steal, and the other worker leaves its scheduling loop
-    // as soon as its own queues are empty and the waiting task is done. This
-    // task keeps its own worker in the loop until then (it yields, so it is on
-    // that worker's queue). Then it schedules a normal and a bound task on the
-    // queues of the worker that has left and a low priority task, first without
-    // waiting for them, then waiting in different ways.
+    // scheduler keeps a bound task there. Once the pool is stopping and the
+    // waiting task is done, the other worker has nothing to do anymore, but it
+    // must not leave its scheduling loop. This task then schedules a normal and
+    // a bound task on the queues of that worker and a low priority task, first
+    // without waiting for them, then waiting in different ways.
     // Worker 1 is the last worker of the pool, the one that converts or runs
     // the low priority tasks in some schedulers.
     void producer(hpx::threads::thread_pool_base* pool)
     {
         producer_started = true;
 
-        // the worker with the waiting task stays although it has nothing to do
-        HPX_TEST(yield_until([&] {
+        auto const is_stopping = [&] {
             return pool->get_state(0) >= hpx::state::stopping &&
                 pool->get_state(1) >= hpx::state::stopping;
-        }));
-        auto const until =
-            std::chrono::steady_clock::now() + std::chrono::milliseconds(50);
-        while (std::chrono::steady_clock::now() < until)
-            hpx::this_thread::yield();
-        HPX_TEST_MSG(!has_bound_queues ||
-                pool->get_state(waiting_worker.load(
-                    std::memory_order_acquire)) != hpx::state::stopped,
-            scheduler_name);
-        release_waiting_task.release();
+        };
+        auto const has_stopped = [&] {
+            return pool->get_state(0) == hpx::state::stopped ||
+                pool->get_state(1) == hpx::state::stopped;
+        };
+        // gives the other worker the time to leave, which it must not do
+        auto const yield_for_a_while = [] {
+            auto const until = std::chrono::steady_clock::now() +
+                std::chrono::milliseconds(50);
+            while (std::chrono::steady_clock::now() < until)
+                hpx::this_thread::yield();
+        };
 
-        // once the pool is stopping this task can't migrate anymore
-        std::size_t other = 1;
-        bool const other_left = yield_until([&] {
-            other = 1 - hpx::get_local_worker_thread_num();
-            return pool->get_state(other) == hpx::state::stopped;
-        });
-        HPX_TEST(other_left);
-        if (!other_left)
-            return;
+        HPX_TEST(yield_until(is_stopping));
+        yield_for_a_while();
+        HPX_TEST_MSG(!has_stopped(), scheduler_name);
+        release_waiting_task.release();
+        yield_for_a_while();
+        HPX_TEST_MSG(!has_stopped(), scheduler_name);
+
+        std::size_t const other = 1 - hpx::get_local_worker_thread_num();
 
         hpx::execution::parallel_executor exec(pool,
             hpx::threads::thread_priority::normal,
@@ -175,8 +170,7 @@ namespace {
                 high_data, nullptr, hpx::throws);
         }
 
-        // The same while this task waits for each of them. It keeps its worker
-        // from leaving, so that worker never is the last one that takes over.
+        // the same while this task waits for each of them
         auto const done = [](hpx::future<void> f) {
             return f.wait_for(timeout) == hpx::future_status::ready;
         };
@@ -208,8 +202,11 @@ namespace {
         HPX_TEST_MSG(waiting2.get(), scheduler_name);
 
         // a worker that waits this way still calls the polling functions
-        poll_data data;
-        hpx::threads::policies::detail::polling_function const poll{
+        // (static, as the other one may still call it once after the removal)
+        static poll_data data;
+        data.polls.store(0, std::memory_order_relaxed);
+        data.polled = hpx::promise<void>();
+        static hpx::threads::policies::detail::polling_function const poll{
             &complete_after_some_polls, nullptr, &data};
         auto* scheduler = pool->get_scheduler();
         scheduler->add_polling_function(&poll);
@@ -237,8 +234,7 @@ int hpx_main()
             static_cast<std::int16_t>(1 - producer_worker)));
     hpx::post(other_exec, &waiting_task);
 
-    // stop the pool only once both tasks run: a stopping worker doesn't run
-    // new tasks of other workers
+    // stop the pool only once both tasks run
     HPX_TEST(yield_until([] {
         return producer_started.load(std::memory_order_acquire) &&
             waiting_worker.load(std::memory_order_acquire) != no_worker;
@@ -262,10 +258,9 @@ int hpx_main()
     {
         // the task left on the queue keeps the pool busy, so the runtime
         // would never shut down
-        std::cerr
-            << scheduler_name
-            << ": the tasks left on a stopped worker's queues were not run ("
-            << left_work_done.load() << " of " << expected << " done)\n";
+        std::cerr << scheduler_name
+                  << ": the tasks on the idle worker's queues were not run ("
+                  << left_work_done.load() << " of " << expected << " done)\n";
         std::_Exit(hpx::util::report_errors());
     }
 
