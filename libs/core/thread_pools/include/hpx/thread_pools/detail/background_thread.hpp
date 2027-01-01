@@ -124,12 +124,6 @@ namespace hpx::threads::detail {
         background_work& operator=(background_work const&) = delete;
         background_work& operator=(background_work&&) = delete;
 
-        // whether this worker does background work at all
-        [[nodiscard]] constexpr bool enabled() const noexcept
-        {
-            return enabled_;
-        }
-
         // whether the background thread exists: it is stopped before the
         // worker leaves its scheduling loop
         [[nodiscard]] bool has_thread() const noexcept
@@ -138,7 +132,8 @@ namespace hpx::threads::detail {
         }
 
         // Creates the background thread. A step doesn't create it if it
-        // doesn't exist: a worker that stopped it is about to leave.
+        // doesn't exist: a worker that stopped it waits for leaving, and calls
+        // this again if there are threads again.
         void start()
         {
             if (enabled_)

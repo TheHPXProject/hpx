@@ -164,18 +164,22 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/detail/upper_lower_bound.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/cancellation_token.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
+#include <hpx/parallel/util/detail/clear_container.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
 #include <cstddef>
-#include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <bit>
 #include <iterator>
 #include <type_traits>
 #include <utility>
@@ -268,6 +272,124 @@ namespace hpx::parallel {
             return true;
         }
 
+        // The chunk function of hpx::includes, cancels the token if an element
+        // of the second range is missing in the first one. An iteration is
+        // either an element of the first range, which is compared with those of
+        // the second one that belong there, or an element of a much shorter
+        // second range, which is searched for. A named type, so that executors
+        // can recognize the chunks.
+        HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2,
+            typename F, typename Proj1, typename Proj2>
+        struct includes_iteration
+        {
+            util::cancellation_token<> tok;
+            Iter1 first1;
+            Iter1 last1;
+            Iter2 first2;
+            Iter2 last2;
+            bool search;
+            bool check_elements;
+            HPX_NO_UNIQUE_ADDRESS F f;
+            HPX_NO_UNIQUE_ADDRESS Proj1 proj1;
+            HPX_NO_UNIQUE_ADDRESS Proj2 proj2;
+
+            // Where a chunk starting at the given element of the first range
+            // begins in the two ranges: at the first element of the second
+            // range that isn't less than the given one, and at the elements
+            // of the first range that may be equal to that. Equal elements are
+            // never split, they all belong to the same chunk. Doesn't compare
+            // elements of the first range with each other, the predicate may
+            // not support that.
+            std::pair<Iter1, Iter2> split(Iter1 it)
+            {
+                if (it == first1)
+                {
+                    return {first1, first2};
+                }
+                if (it == last1)
+                {
+                    return {last1, last2};
+                }
+
+                // keep the elements alive, the projections may return references
+                // to them even if the iterators return temporaries
+                auto&& element1 = *it;
+                auto&& value1 = hpx::invoke(
+                    proj1, HPX_FORWARD(decltype(element1), element1));
+                Iter2 const pos2 =
+                    detail::lower_bound(first2, last2, value1, f, proj2);
+                if (pos2 == last2)
+                {
+                    return {last1, last2};
+                }
+
+                auto&& element2 = *pos2;
+                auto&& value2 = hpx::invoke(
+                    proj2, HPX_FORWARD(decltype(element2), element2));
+                return {
+                    detail::lower_bound(first1, last1, value2, f, proj1), pos2};
+            }
+
+            // Whether the first range has an element for the given one of the
+            // second range: as many elements that are equal to it as there are
+            // up to there in the second range.
+            bool has_element(Iter2 it)
+            {
+                auto&& element = *it;
+                auto&& value =
+                    hpx::invoke(proj2, HPX_FORWARD(decltype(element), element));
+                auto const equal_before =
+                    static_cast<std::size_t>(detail::distance(
+                        detail::lower_bound(first2, it, value, f, proj2), it));
+
+                Iter1 const pos =
+                    detail::lower_bound(first1, last1, value, f, proj1);
+                if (static_cast<std::size_t>(detail::distance(pos, last1)) <=
+                    equal_before)
+                {
+                    return false;
+                }
+                return !HPX_INVOKE(f, value,
+                    HPX_INVOKE(proj1, *detail::next(pos, equal_before)));
+            }
+
+            void operator()(hpx::util::counting_iterator<std::size_t> const it,
+                std::size_t const part_count)
+            {
+                if (tok.was_cancelled())
+                {
+                    return;
+                }
+
+                bool included = false;
+                if (search)
+                {
+                    included = std::all_of(it, detail::next(it, part_count),
+                        [&](std::size_t const i) {
+                            return !tok.was_cancelled() &&
+                                has_element(detail::next(first2, i));
+                        });
+                }
+                else
+                {
+                    Iter1 const part_begin = detail::next(first1, *it);
+                    auto const [begin1, begin2] = split(part_begin);
+                    auto const [end1, end2] =
+                        split(detail::next(part_begin, part_count));
+                    included = check_elements ?
+                        sequential_includes(
+                            begin1, end1, begin2, end2, f, proj1, proj2, tok) :
+                        sequential_includes(
+                            begin1, end1, begin2, end2, f, proj1, proj2);
+                }
+
+                if (!included)
+                {
+                    tok.cancel();
+                }
+            }
+        };
+
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT struct includes : public algorithm<includes, bool>
         {
@@ -295,109 +417,80 @@ namespace hpx::parallel {
                 Sent1 last1, Iter2 first2, Sent2 last2, F&& f, Proj1&& proj1,
                 Proj2&& proj2)
             {
-                constexpr bool has_scheduler_executor =
-                    hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
+                auto const len1 =
+                    static_cast<std::size_t>(detail::distance(first1, last1));
+                auto const len2 =
+                    static_cast<std::size_t>(detail::distance(first2, last2));
 
-                if constexpr (!has_scheduler_executor)
+                // the second range can't be included if it is the longer one
+                util::cancellation_token<> tok;
+                if (len2 > len1)
                 {
-                    if (first2 == last2)
+                    tok.cancel();
+                }
+
+                if constexpr (!hpx::execution_policy_has_scheduler_executor_v<
+                                  ExPolicy>)
+                {
+                    if (len2 > len1 || len2 == 0)
                     {
                         return util::detail::algorithm_result<ExPolicy,
-                            bool>::get(true);
-                    }
-                    if (first1 == last1)
-                    {
-                        return util::detail::algorithm_result<ExPolicy,
-                            bool>::get(false);
+                            bool>::get(len2 == 0);
                     }
                 }
 
-                using intermediate_result_t = std::uint8_t;
+                // Searching for the elements of the second range is faster than
+                // looking at all of those of the first one if there are only a
+                // few: a comparison of a search takes about four times as long,
+                // as it mostly mispredicts. Without random access a search
+                // has to pass all elements, too.
+                auto const comparisons =
+                    static_cast<std::size_t>(std::bit_width(len1));
+                bool const search = std::random_access_iterator<Iter1> &&
+                    std::random_access_iterator<Iter2> &&
+                    4 * comparisons * len2 < len1;
 
-                util::cancellation_token<> tok;
+                // an iteration has the size of the comparison of an element of
+                // the first range with one of the second range, or of a search
+                auto size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<Iter1, Proj1>,
+                    task_size_argument_t<Iter2, Proj2>>(
+                    iteration_factors::includes, f, first1, first2);
+                if (search)
+                {
+                    size = task_size_of_iterations(size, 4 * comparisons);
+                }
 
-                // last1 may be a sentinel, upper bounds need an iterator
-                Iter1 const end1 = detail::advance_to_sentinel(first1, last1);
+                // Short comparisons don't look at the token, only the chunks do:
+                // the cores would keep taking its cache line from each other.
+                // Even a store that cancels the token and is executed only
+                // speculatively is enough for that. Other comparisons do, as
+                // the rest of a chunk may take long.
+                bool const check_elements = size.time.count() <= 0 ||
+                    size.time >= hpx::chrono::picoseconds(100'000);
 
-                auto f1 = [first1, last1, end1, first2, last2, tok,
-                              f = HPX_FORWARD(F, f),
-                              proj1 = HPX_FORWARD(Proj1, proj1),
-                              proj2 = HPX_FORWARD(Proj2, proj2)](
-                              Iter2 part_begin, std::size_t part_count) mutable
-                    -> intermediate_result_t {
-                    Iter2 part_end = detail::next(part_begin, part_count);
+                auto f1 = includes_iteration<Iter1, Iter2, std::decay_t<F>,
+                    std::decay_t<Proj1>, std::decay_t<Proj2>>{tok, first1,
+                    detail::advance_to_sentinel(first1, last1), first2,
+                    detail::advance_to_sentinel(first2, last2), search,
+                    check_elements, HPX_FORWARD(F, f),
+                    HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2)};
 
-                    if (first2 != part_begin && part_count > 1)
-                    {
-                        auto&& element = *part_begin;
-                        auto&& value = hpx::invoke(
-                            proj2, HPX_FORWARD(decltype(element), element));
-                        part_begin = detail::upper_bound(
-                            part_begin, part_end, value, f, proj2, tok);
-                        if (tok.was_cancelled())
-                        {
-                            return false;
-                        }
-                        if (part_begin == part_end && part_end == last2)
-                        {
-                            return true;
-                        }
-                        // the chunk only consists of elements covered by the
-                        // previous chunk; the run of equal elements that
-                        // starts at the next chunk still has to be verified
-                    }
+                auto f2 = [tok](auto&&... data) -> bool {
+                    static_assert(sizeof...(data) < 2);
 
-                    auto&& element = *part_begin;
-                    auto&& value = hpx::invoke(
-                        proj2, HPX_FORWARD(decltype(element), element));
-                    Iter1 low = detail::lower_bound(
-                        first1, last1, value, f, proj1, tok);
-                    if (tok.was_cancelled())
-                    {
-                        return false;
-                    }
+                    // make sure iterators embedded in function object that is
+                    // attached to futures are invalidated
+                    util::detail::clear_container(data...);
 
-                    if (low == last1 ||
-                        HPX_INVOKE(f, value, HPX_INVOKE(proj1, *low)))
-                    {
-                        tok.cancel();
-                        return false;
-                    }
-
-                    Iter1 high = end1;
-                    if (part_end != last2)
-                    {
-                        auto&& boundary = *part_end;
-                        auto&& value1 = hpx::invoke(
-                            proj2, HPX_FORWARD(decltype(boundary), boundary));
-
-                        high = detail::upper_bound(
-                            low, last1, value1, f, proj1, tok);
-                        part_end = detail::upper_bound(
-                            part_end, last2, value1, f, proj2, tok);
-
-                        if (tok.was_cancelled())
-                        {
-                            return false;
-                        }
-                    }
-
-                    if (!sequential_includes(low, high, part_begin, part_end, f,
-                            proj1, proj2, tok))
-                    {
-                        tok.cancel();
-                    }
                     return !tok.was_cancelled();
                 };
 
-                auto f2 = [](auto&& results) {
-                    return std::all_of(hpx::util::begin(results),
-                        hpx::util::end(results), hpx::functional::unwrap{});
-                };
-
-                return util::partitioner<ExPolicy, bool,
-                    intermediate_result_t>::call(HPX_FORWARD(ExPolicy, policy),
-                    first2, detail::distance(first2, last2), HPX_MOVE(f1),
+                return util::partitioner<ExPolicy, bool, void>::call(
+                    HPX_FORWARD(ExPolicy, policy),
+                    hpx::util::counting_iterator<std::size_t>(std::size_t(0)),
+                    search ? len2 : len1,
+                    hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                     HPX_MOVE(f2));
             }
         };
