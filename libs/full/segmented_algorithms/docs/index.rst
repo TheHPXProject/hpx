@@ -36,5 +36,11 @@ policies; scheduler-backed policies retain their existing generic overload.
 If an exception occurs after a block has been written, earlier writes remain
 in the destination.
 
+``hpx::set_symmetric_difference`` and
+``hpx::ranges::set_symmetric_difference`` also support sorted segmented
+inputs and a segmented destination. They use the same bounded block transfers
+and serial comparison stage. Matching elements cancel in pairs, including
+when duplicate groups cross partition boundaries.
+
 See the :ref:`API reference <modules_segmented_algorithms_api>` of the module for
 more details.
