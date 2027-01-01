@@ -220,11 +220,47 @@ void test_unsized_shape(Executor& exec)
         HPX_TEST_EQ(count.load(), 1);
 }
 
+// an argument that was passed as const stays const
+struct times_const
+{
+    int operator()(int i, int const& factor) const
+    {
+        return i * factor;
+    }
+    int operator()(int i, int& factor) const = delete;
+};
+
+// the elements of a range, with the results or after another future
+template <typename Executor>
+void test_range_shape(Executor& exec)
+{
+    std::vector<int> const shape{3, 5, 7};
+    int const factor = 2;
+
+    auto results = hpx::this_thread::experimental::sync_wait(
+        hpx::parallel::execution::bulk_async_execute(
+            exec, times_const{}, shape, factor));
+    HPX_TEST(results.has_value());
+    HPX_TEST(hpx::get<0>(*results) == (std::vector<int>{6, 10, 14}));
+
+    std::atomic<int> sum(0);
+    hpx::shared_future<int> predecessor = hpx::make_ready_future(42);
+    hpx::this_thread::experimental::sync_wait(
+        hpx::parallel::execution::bulk_then_execute(
+            exec,
+            [&sum](int i, hpx::shared_future<int> const& f, int factor) {
+                sum += i * factor + f.get();
+            },
+            shape, predecessor, 2));
+    HPX_TEST_EQ(sum.load(), 30 + 3 * 42);
+}
+
 template <typename Executor>
 void test_executor(Executor&& exec)
 {
     executor_test::test_bulk_shape<false>(exec);
     test_unsized_shape(exec);
+    test_range_shape(exec);
     test_post(exec);
 
     test_sync(exec);
