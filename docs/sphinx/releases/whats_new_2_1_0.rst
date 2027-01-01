@@ -32,6 +32,14 @@ intervals retain the coordinator merge path. The 1 MiB limit is a setup-cost
 heuristic. Inputs must remain unchanged between the count and write passes.
 Output already written is not rolled back if a later operation fails.
 
+Distributed set inclusion
+=========================
+
+``hpx::includes`` and ``hpx::ranges::includes`` accept sorted
+``hpx::partitioned_vector`` iterator ranges. They support sequenced,
+parallel, and task policies, along with comparators and ranges projections.
+The comparison runs on the calling locality and fetches bounded input blocks.
+
 Modules in other repositories
 =============================
 

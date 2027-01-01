@@ -29,6 +29,7 @@ set(segmented_algorithms_headers
     hpx/parallel/segmented_algorithms/functional/segmented_iterator_helpers.hpp
     hpx/parallel/segmented_algorithms/for_each.hpp
     hpx/parallel/segmented_algorithms/generate.hpp
+    hpx/parallel/segmented_algorithms/includes.hpp
     hpx/parallel/segmented_algorithms/inclusive_scan.hpp
     hpx/parallel/segmented_algorithms/is_sorted.hpp
     hpx/parallel/segmented_algorithms/is_partitioned.hpp
