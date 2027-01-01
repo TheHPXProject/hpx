@@ -128,7 +128,7 @@ namespace hpx::parcelset::policies::shm {
 
     private:
         void open_locked();
-        [[nodiscard]] bool has_the_name() const noexcept;
+        [[nodiscard]] int name_error() const noexcept;
         [[nodiscard]] bool still_usable() const noexcept;
 
         // whether the run in a slot has ended, with the lock held

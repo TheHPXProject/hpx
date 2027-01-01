@@ -37,6 +37,7 @@
 #include <hpx/include/process.hpp>
 #include <hpx/modules/filesystem.hpp>
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/testing.hpp>
 
@@ -46,6 +47,7 @@
 #include <charconv>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <iostream>
 #include <iterator>
@@ -294,6 +296,16 @@ namespace {
             << std::flush;
     }
 
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+    // the parcels this locality has sent over shm: with them counted, the
+    // test sees that its parcels didn't go over TCP
+    std::int64_t shm_parcels_sent()
+    {
+        return hpx::parcelset::get_parcel_handler().get_parcel_send_count(
+            "shm", false);
+    }
+#endif
+
     // Sends messages of several sizes to the worker, all at the same time,
     // which it checks and answers; checks the answers.
     void send_and_check_answers(worker const& w)
@@ -307,6 +319,9 @@ namespace {
                     100 + i, answer_sizes[i % std::size(answer_sizes)]);
             });
 
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+        std::int64_t const sent_before = shm_parcels_sent();
+#endif
         std::vector<hpx::future<std::vector<unsigned char>>> answers;
         std::ranges::transform(messages, std::back_inserter(answers),
             [&](std::pair<std::size_t, std::size_t> const& m) {
@@ -321,6 +336,11 @@ namespace {
             return;
         }
         answers = all.get();
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+        // the messages to the worker in the slot used before went over shm
+        HPX_TEST_LTE(sent_before + static_cast<std::int64_t>(messages.size()),
+            shm_parcels_sent());
+#endif
 
         // the difference type of iota over std::size_t may be wider
         auto const right = static_cast<std::size_t>(std::ranges::count_if(

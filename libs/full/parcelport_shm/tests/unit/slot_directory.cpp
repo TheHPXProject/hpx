@@ -20,6 +20,8 @@
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 
 #include <fcntl.h>
@@ -157,9 +159,20 @@ namespace {
     child start_child(std::string const& key, std::size_t const peers,
         child_end const how, int const inherited = -1)
     {
+        // a child that couldn't be started ends the test: its pid, -1, would
+        // make kill signal all processes of this user
         int report[2];
-        HPX_TEST_EQ(::pipe(report), 0);
+        if (::pipe(report) != 0)
+        {
+            std::perror("pipe");
+            std::exit(1);
+        }
         pid_t const pid = ::fork();
+        if (pid < 0)
+        {
+            std::perror("fork");
+            std::exit(1);
+        }
         if (pid == 0)
         {
             ::close(report[0]);
@@ -386,7 +399,11 @@ namespace {
             HPX_TEST_EQ(c.run.slot, static_cast<std::size_t>(1));
             name = directory.segment_name(c.run.slot, c.run.generation);
 
-            ::kill(c.pid, SIGSTOP);
+            // stopped once waitpid says so, kill returns before
+            HPX_TEST_EQ(::kill(c.pid, SIGSTOP), 0);
+            int status = 0;
+            HPX_TEST_EQ(::waitpid(c.pid, &status, WUNTRACED), c.pid);
+            HPX_TEST(WIFSTOPPED(status));
             HPX_TEST(!has_ended(name));
             shm::run_slot run = directory.take_slot();
             HPX_TEST_EQ(run.slot, static_cast<std::size_t>(2));

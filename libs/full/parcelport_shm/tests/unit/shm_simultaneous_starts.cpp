@@ -17,6 +17,7 @@
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_init.hpp>
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/testing.hpp>
 
@@ -25,6 +26,7 @@
 #include <csignal>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <ranges>
@@ -45,6 +47,16 @@ namespace {
 
     // set in the environment of the localities this program starts
     constexpr char const* locality_variable = "HPX_SHM_SIMULTANEOUS_STARTS";
+
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+    // the parcels this locality has sent over shm: with them counted, the
+    // test sees that its parcels didn't go over TCP
+    std::int64_t shm_parcels_sent()
+    {
+        return hpx::parcelset::get_parcel_handler().get_parcel_send_count(
+            "shm", false);
+    }
+#endif
 }    // namespace
 
 std::uint32_t where()
@@ -62,10 +74,17 @@ int hpx_main()
 
     std::vector<hpx::id_type> const others = hpx::find_remote_localities();
     HPX_TEST_EQ(others.size(), static_cast<std::size_t>(1));
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+    std::int64_t const sent_before = shm_parcels_sent();
+#endif
     std::ranges::for_each(others, [](hpx::id_type const& other) {
         HPX_TEST_EQ(hpx::async<where_action>(other).get(),
             hpx::naming::get_locality_id_from_id(other));
     });
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+    HPX_TEST_LTE(sent_before + static_cast<std::int64_t>(others.size()),
+        shm_parcels_sent());
+#endif
     return hpx::finalize();
 }
 
@@ -73,7 +92,7 @@ namespace {
 
     // Starts a locality once all write ends of the pipe start are closed,
     // so that all start at the same moment. Its exit code is 0 only if its
-    // tests have passed.
+    // tests have passed. -1 if it couldn't be started.
     pid_t start_locality(int const (&start)[2], std::size_t const locality,
         std::uint16_t const port)
     {
@@ -126,8 +145,14 @@ namespace {
             {
                 hpx::util::format_to(
                     std::cerr, "the round takes too long, killing it\n");
-                std::ranges::for_each(
-                    pids, [](pid_t const pid) { ::kill(pid, SIGKILL); });
+                // only those not reaped yet: the pid of one that is may
+                // belong to another process by now
+                std::ranges::for_each(indices, [&](std::size_t const i) {
+                    if (!done[i])
+                    {
+                        ::kill(pids[i], SIGKILL);
+                    }
+                });
                 killed = true;
             }
             std::ranges::for_each(indices, [&](std::size_t const i) {
@@ -145,7 +170,11 @@ namespace {
     void run_round(std::size_t const round, std::uint16_t const base_port)
     {
         int start[2] = {-1, -1};
-        HPX_TEST_EQ(::pipe(start), 0);
+        if (::pipe(start) != 0)
+        {
+            std::perror("pipe");
+            std::exit(1);
+        }
 
         std::vector<pid_t> pids;
         std::ranges::for_each(
@@ -156,6 +185,27 @@ namespace {
                 pids.push_back(start_locality(start, 0, port));
                 pids.push_back(start_locality(start, 1, port));
             });
+
+        // A locality that couldn't be started: the others, still waiting for
+        // the start, are killed before it (-1 would make kill signal all
+        // processes of this user).
+        if (std::ranges::any_of(pids, [](pid_t const pid) { return pid < 0; }))
+        {
+            std::perror("fork");
+            std::ranges::for_each(pids, [](pid_t const pid) {
+                if (pid > 0)
+                {
+                    ::kill(pid, SIGKILL);
+                    ::waitpid(pid, nullptr, 0);
+                }
+            });
+            ::close(start[0]);
+            ::close(start[1]);
+            HPX_TEST_MSG(false,
+                "round " + std::to_string(round) +
+                    ": not all localities could be started");
+            return;
+        }
         ::close(start[0]);
         ::close(start[1]);    // all start now
 

@@ -64,6 +64,29 @@ namespace hpx::parcelset::policies::shm {
             return std::strerror(errno);
         }
 
+        // Reserves the memory of a shared memory object: ftruncate reserves
+        // nothing, and without this a full /dev/shm is a SIGBUS in whichever
+        // process writes a page first. 0 or the error.
+        int reserve(int const fd, std::size_t const bytes) noexcept
+        {
+            int error = 0;
+            do
+            {
+                error = ::posix_fallocate(fd, 0, static_cast<off_t>(bytes));
+            } while (error == EINTR);
+            return error;
+        }
+
+        // Whether an object is this user's alone. 0600 applies only to an
+        // object that the call creates: one that another user has made under
+        // the name keeps that user as its owner and its mode.
+        bool is_private(int const fd) noexcept
+        {
+            struct stat st = {};
+            return ::fstat(fd, &st) == 0 && st.st_uid == ::geteuid() &&
+                (st.st_mode & (S_IRWXG | S_IRWXO)) == 0;
+        }
+
         // The directory: a header of 8 words (what it is and its format,
         // the number of slots, and the node id in two words), then a slot of
         // two words for each peer (the generation of its run, 0: free, and
@@ -86,7 +109,7 @@ namespace hpx::parcelset::policies::shm {
         // Only letters, digits, '.', '-' and '_' in the names of the shared
         // memory objects: the key comes from an address, or from a setting.
         // The user id keeps apart the applications of users that use the
-        // same key: the objects of another user can't be opened (0600).
+        // same key: the objects are this user's alone (0600, is_private).
         std::string name_of(std::string key)
         {
             std::ranges::replace_if(
@@ -164,20 +187,29 @@ namespace hpx::parcelset::policies::shm {
     }
 
     // Whether the directory that this process has open is the one that has
-    // the name: the last process that closed it may have removed it.
-    bool slot_directory::has_the_name() const noexcept
+    // the name: 0 if it is, ENOENT if the name is gone (the last process
+    // that closed it may have removed it) or names another one, otherwise
+    // the error that opening it gave (no descriptors left: EMFILE, ENFILE).
+    int slot_directory::name_error() const noexcept
     {
+        int const again = ::shm_open(prefix_.c_str(), O_RDWR, 0);
+        if (again < 0)
+        {
+            return errno;
+        }
         struct stat opened = {};
         struct stat named = {};
-        int const again = ::shm_open(prefix_.c_str(), O_RDWR, 0);
-        bool const same = again >= 0 && ::fstat(fd_, &opened) == 0 &&
-            ::fstat(again, &named) == 0 && opened.st_ino == named.st_ino &&
-            opened.st_dev == named.st_dev;
-        if (again >= 0)
+        int error = 0;
+        if (::fstat(fd_, &opened) != 0 || ::fstat(again, &named) != 0)
         {
-            ::close(again);
+            error = errno;
         }
-        return same;
+        else if (opened.st_ino != named.st_ino || opened.st_dev != named.st_dev)
+        {
+            error = ENOENT;
+        }
+        ::close(again);
+        return error;
     }
 
     // Opens the directory, creates it if there is none, and returns with its
@@ -193,14 +225,33 @@ namespace hpx::parcelset::policies::shm {
                     "shm::slot_directory::open_locked",
                     "can't open the directory {}: {}", prefix_, system_error());
             }
+            if (!is_private(fd_))
+            {
+                ::close(fd_);
+                fd_ = -1;
+                HPX_THROW_EXCEPTION(hpx::error::network_error,
+                    "shm::slot_directory::open_locked",
+                    "the directory {} belongs to another user or others can "
+                    "open it: remove it if no program of this user runs",
+                    prefix_);
+            }
             while (::flock(fd_, LOCK_EX) != 0 && errno == EINTR)
             {
             }
-            if (has_the_name())
+            int const error = name_error();
+            if (error == 0)
             {
                 break;
             }
             ::close(fd_);    // gives the lock back
+            fd_ = -1;
+            if (error != ENOENT)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::network_error,
+                    "shm::slot_directory::open_locked",
+                    "can't open the directory {} again: {}", prefix_,
+                    std::strerror(error));
+            }
         }
 
         auto const fail = [&](hpx::error const error, std::string const& what) {
@@ -304,6 +355,13 @@ namespace hpx::parcelset::policies::shm {
                 hpx::util::format("can't size the directory {}: {}", prefix_,
                     system_error()));
         }
+        if (int const error = reserve(fd_, bytes_); error != 0)
+        {
+            fail(hpx::error::network_error,
+                hpx::util::format("can't reserve the {} bytes of the directory "
+                                  "{} in /dev/shm: {}",
+                    bytes_, prefix_, std::strerror(error)));
+        }
         void* const table =
             ::mmap(nullptr, bytes_, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, 0);
         if (table == MAP_FAILED)
@@ -328,7 +386,7 @@ namespace hpx::parcelset::policies::shm {
     bool slot_directory::still_usable() const noexcept
     {
         struct stat st = {};
-        return has_the_name() && ::fstat(fd_, &st) == 0 &&
+        return name_error() == 0 && ::fstat(fd_, &st) == 0 &&
             static_cast<std::size_t>(st.st_size) == bytes_ &&
             get(table_[magic_word]) == directory_magic &&
             get(table_[peers_word]) == peers_ &&
@@ -345,26 +403,32 @@ namespace hpx::parcelset::policies::shm {
             return;
         }
         // One made anew, with another number of slots, belongs to others now.
-        if (still_usable())
+        // Looked at under the lock: that is made anew under it (truncated
+        // first, a read of the old mapping then would be a SIGBUS), and the
+        // name is removed only under it.
         {
             scoped_lock const lock(*this);
-            bool const taken =
-                std::ranges::any_of(all_slots(peers_), [&](std::size_t slot) {
-                    std::uint64_t const g = generation(slot);
-                    return g != 0 && !slot_has_ended(slot, g);
-                });
-            if (!taken)
+            if (still_usable())
             {
-                std::ranges::for_each(
-                    all_slots(peers_), [&](std::size_t const slot) {
-                        if (std::uint64_t const g = generation(slot); g != 0)
-                        {
-                            ::shm_unlink(segment_name(slot, g).c_str());
-                        }
+                bool const taken = std::ranges::any_of(
+                    all_slots(peers_), [&](std::size_t slot) {
+                        std::uint64_t const g = generation(slot);
+                        return g != 0 && !slot_has_ended(slot, g);
                     });
-                ::shm_unlink(prefix_.c_str());
+                if (!taken)
+                {
+                    std::ranges::for_each(
+                        all_slots(peers_), [&](std::size_t const slot) {
+                            if (std::uint64_t const g = generation(slot);
+                                g != 0)
+                            {
+                                ::shm_unlink(segment_name(slot, g).c_str());
+                            }
+                        });
+                    ::shm_unlink(prefix_.c_str());
+                }
             }
-        }
+        }    // the lock is given back before the descriptor is closed
         ::munmap(table_, bytes_);
         ::close(fd_);
     }
@@ -1127,9 +1191,7 @@ namespace hpx::parcelset::policies::shm {
 
             // Sized, its memory reserved, and with its settings, under the
             // lock of the directory: a peer that finds the segment there
-            // finds it complete (the header is written last). ftruncate
-            // reserves nothing: without posix_fallocate, a full /dev/shm
-            // would be a SIGBUS in whichever process writes a page first.
+            // finds it complete (the header is written last).
             std::string const why = [&]() -> std::string {
                 slot_directory::scoped_lock const lock(*dir);
                 if (::ftruncate(run.segment, static_cast<off_t>(bytes)) != 0)
@@ -1138,13 +1200,7 @@ namespace hpx::parcelset::policies::shm {
                         "can't size the segment of slot {} to {} bytes: {}",
                         run.slot, bytes, system_error());
                 }
-                int error = 0;
-                do
-                {
-                    error = ::posix_fallocate(
-                        run.segment, 0, static_cast<off_t>(bytes));
-                } while (error == EINTR);
-                if (error != 0)
+                if (int const error = reserve(run.segment, bytes); error != 0)
                 {
                     return hpx::util::format(
                         "can't reserve the {} bytes of the segment of slot {} "
