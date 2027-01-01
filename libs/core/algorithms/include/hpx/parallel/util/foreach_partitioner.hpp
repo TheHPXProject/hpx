@@ -58,7 +58,8 @@ namespace hpx::parallel::util::detail {
         F f;
         FwdIter last;
 
-        constexpr decltype(auto) operator()()
+        // by value: what f returns may refer to last
+        constexpr auto operator()()
         {
             return HPX_INVOKE(f, HPX_MOVE(last));
         }

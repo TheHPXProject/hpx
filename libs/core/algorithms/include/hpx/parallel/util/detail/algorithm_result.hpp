@@ -196,6 +196,26 @@ namespace hpx::parallel::util::detail {
         }
     };
 
+    // Whether an algorithm's sender sends one value of type T. A reference
+    // would refer to something inside the sender's operation, which may be gone
+    // when the value is used.
+    template <typename Sender, typename T>
+    constexpr bool sends_result() noexcept
+    {
+        namespace ex = hpx::execution::experimental;
+        if constexpr (ex::sender_in<Sender, ex::empty_env>)
+        {
+            return std::is_same_v<ex::value_types_of_t<Sender, ex::empty_env,
+                                      hpx::tuple, hpx::variant>,
+                hpx::variant<hpx::tuple<T>>>;
+        }
+        else
+        {
+            // it depends on the receiver what the sender sends
+            return true;
+        }
+    }
+
     template <typename ExPolicy, typename T>
     struct algorithm_result_impl<ExPolicy, T,
         std::enable_if_t<hpx::is_async_execution_policy_v<ExPolicy> &&
@@ -211,6 +231,9 @@ namespace hpx::parallel::util::detail {
             namespace ex = hpx::execution::experimental;
             if constexpr (ex::is_sender_v<T_>)
             {
+                static_assert(sends_result<T_, T>(),
+                    "the sender of an algorithm has to send the algorithm's "
+                    "result by value");
                 return HPX_FORWARD(T_, t);
             }
             else

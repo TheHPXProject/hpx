@@ -55,10 +55,12 @@ namespace hpx::execution::experimental {
 
         // Calls a function with one element of a shape and stores its result.
         // The shape, the function, and its arguments come from the predecessor.
-        HPX_CXX_CORE_EXPORT struct store_shape_result
+        // F and Ts are the types that the executor has got, so that it can tell
+        // the type of the result beforehand.
+        HPX_CXX_CORE_EXPORT template <typename F, typename... Ts>
+        struct store_shape_result
         {
-            template <typename Result, typename Shape, typename F,
-                typename... Ts>
+            template <typename Result, typename Shape>
             constexpr void operator()(std::size_t const i,
                 std::vector<Result>& results, Shape const& shape, F& f,
                 Ts&... ts) const
@@ -312,7 +314,7 @@ namespace hpx::execution::experimental {
                            just(HPX_MOVE(result_vector), HPX_MOVE(shape),
                                HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...),
                            sched_) |
-                    bulk(shape_size, detail::store_shape_result{}) |
+                    bulk(shape_size, detail::store_shape_result<F, Ts...>{}) |
                     then(detail::take_shape_results{});
             }
         }
