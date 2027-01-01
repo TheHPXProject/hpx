@@ -11,6 +11,16 @@
 |hpx| V2.1.0 (TBD)
 ==================
 
+Segmented set difference
+========================
+
+``hpx::set_difference`` and ``hpx::ranges::set_difference`` support sorted
+``partitioned_vector`` input ranges and a distributed output range. The
+implementation transfers bounded blocks and preserves duplicate-key
+multiplicity across partition boundaries. Comparisons run on one locality,
+including when a parallel policy is used. Destination writes are incremental;
+an exception after a write cannot roll it back.
+
 Heap algorithms
 ===============
 

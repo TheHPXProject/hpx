@@ -38,6 +38,7 @@ set(segmented_algorithms_headers
     hpx/parallel/segmented_algorithms/reduce.hpp
     hpx/parallel/segmented_algorithms/replace.hpp
     hpx/parallel/segmented_algorithms/replace_copy.hpp
+    hpx/parallel/segmented_algorithms/set_difference.hpp
     hpx/parallel/segmented_algorithms/set_union.hpp
     hpx/parallel/segmented_algorithms/sort.hpp
     hpx/parallel/segmented_algorithms/traits/zip_iterator.hpp
