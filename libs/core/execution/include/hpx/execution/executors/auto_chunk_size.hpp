@@ -36,9 +36,11 @@ namespace hpx::execution::experimental {
     /// This executor parameters type makes sure that as many loop iterations
     /// are combined as necessary to run for the amount of time specified.
     ///
-    /// \note \a hpx::merge doesn't measure the iterations: it calculates the
-    ///       chunk size from the number of cores (at most one chunk per core),
-    ///       and the times given to the constructor have no effect.
+    /// \note \a hpx::merge cannot run a measuring chunk. It estimates the
+    ///       iteration time from the loop body's task size instead. If the
+    ///       estimate exceeds the target, merge uses at most one chunk per
+    ///       core. Otherwise, chunks are kept large enough to amortize the
+    ///       diagonal searches used to find their bounds.
     ///
     HPX_CXX_CORE_EXPORT struct auto_chunk_size
     {
@@ -121,11 +123,26 @@ namespace hpx::execution::experimental {
             // return chunk size which will create the required amount of work
             if (iteration_duration)
             {
-                auto const ns =
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        iteration_duration.value());
-                return (std::min) (count,
-                    (std::size_t) (min_time_.count() / ns.count()));
+                using floating_picoseconds =
+                    std::chrono::duration<long double, std::pico>;
+                auto const duration_ps = iteration_duration.as_picoseconds();
+                long double duration =
+                    static_cast<long double>(duration_ps.count());
+                if (duration_ps == (hpx::chrono::picoseconds::max) ())
+                {
+                    duration = floating_picoseconds(iteration_duration.value())
+                                   .count();
+                }
+                long double const target =
+                    floating_picoseconds(min_time_).count();
+                if (duration <= 0 || target < duration)
+                {
+                    return (count + cores - 1) / cores;
+                }
+                auto const chunk_size = target / duration;
+                return chunk_size >= static_cast<long double>(count) ?
+                    count :
+                    static_cast<std::size_t>(chunk_size);
             }
             return (count + cores - 1) / cores;
         }

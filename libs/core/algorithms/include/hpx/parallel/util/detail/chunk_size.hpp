@@ -24,6 +24,7 @@
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <concepts>
 #include <optional>
@@ -230,8 +231,10 @@ namespace hpx::parallel::util::detail {
 
     // The run time of one iteration of f for parameters that take it from the
     // task size of the loop body (extract_uses_task_size_v), without running
-    // f; null_duration for all others.
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F>
+    // f. When a measuring chunk cannot run, EstimateIfNoTest uses the same
+    // task size estimate; otherwise the result is null_duration.
+    HPX_CXX_CORE_EXPORT template <bool EstimateIfNoTest = false,
+        typename ExPolicy, typename F>
     hpx::chrono::steady_duration get_iteration_duration(
         ExPolicy& policy, F const& f, std::size_t const count)
     {
@@ -248,6 +251,21 @@ namespace hpx::parallel::util::detail {
             return hpx::execution::experimental::measure_iteration(
                 policy.parameters(), policy.executor(),
                 hpx::threads::detail::with_task_size_of(no_test, f), count);
+        }
+        else if constexpr (EstimateIfNoTest)
+        {
+            // A reshaped chunk can't be run without the reshape. Use the
+            // loop body's task size to estimate an iteration instead.
+            constexpr auto no_test = [](std::size_t) -> std::size_t {
+                return 0;
+            };
+            auto const duration =
+                hpx::execution::experimental::task_size_chunk_size{}
+                    .measure_iteration(policy.executor(),
+                        hpx::threads::detail::with_task_size_of(no_test, f),
+                        count);
+
+            return duration;
         }
         else
         {
@@ -641,8 +659,9 @@ namespace hpx::parallel::util::detail {
         workitems.push_back(hpx::make_ready_future());
     }
 
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
-        typename FwdIter, typename Stride = std::size_t>
+    HPX_CXX_CORE_EXPORT template <bool EstimateIfNoTest = false,
+        typename ExPolicy, typename F, typename FwdIter,
+        typename Stride = std::size_t>
     hpx::util::iterator_range<
         parallel::util::detail::chunk_size_idx_iterator<FwdIter>>
     get_bulk_iteration_shape_idx(ExPolicy& policy, F const& f, FwdIter begin,
@@ -659,7 +678,7 @@ namespace hpx::parallel::util::detail {
         }
 
         auto const iteration_duration =
-            get_iteration_duration(policy, f, count);
+            get_iteration_duration<EstimateIfNoTest>(policy, f, count);
         std::size_t const elements =
             get_iteration_elements<ExPolicy, FwdIter>(f, iteration_duration);
         std::size_t const groups = (count + elements - 1) / elements;
@@ -686,6 +705,20 @@ namespace hpx::parallel::util::detail {
             chunk_size = hpx::execution::experimental::get_chunk_size(
                 policy.parameters(), policy.executor(), iteration_duration,
                 cores, groups);
+
+            if constexpr (EstimateIfNoTest)
+            {
+                if (iteration_duration)
+                {
+                    // A merge chunk locates both bounds with two binary
+                    // searches. Avoid more than one chunk per core when
+                    // this search would otherwise dominate the merge work.
+                    auto const min_chunk_size =
+                        (std::min) ((groups + cores - 1) / cores,
+                            std::size_t(16) * std::bit_width(groups));
+                    chunk_size = (std::max) (chunk_size, min_chunk_size);
+                }
+            }
 
             // make sure, chunk size and max_chunks are consistent
             adjust_chunk_size_and_max_chunks(
