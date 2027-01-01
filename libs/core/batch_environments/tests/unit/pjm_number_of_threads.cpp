@@ -51,6 +51,9 @@ void test(char const* cores, std::size_t expected)
 
 int main()
 {
+    // an ALPS environment would be preferred
+    unset_env("ALPS_APP_PE");
+
     set_env("PJM_NODE", "1");
     unset_env("PJM_NODE_CORE");
     unset_env("PJM_TOTAL_CORE");
