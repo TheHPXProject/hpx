@@ -11,6 +11,7 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/parallel/segmented_algorithms/detail/segmented_policy.hpp>
 #include <hpx/parallel/segmented_algorithms/equal.hpp>
 #include <hpx/parallel/segmented_algorithms/mismatch.hpp>
 
@@ -67,12 +68,16 @@ namespace hpx::parallel::detail {
 namespace hpx::segmented {
 
     /// Compare two segmented ranges in lexicographical order.
-    HPX_CXX_EXPORT template <hpx::execution_policy Policy,
+    HPX_CXX_EXPORT template <
+        hpx::parallel::detail::segmented_execution_policy InputPolicy,
         hpx::segmented_iterator Iter1, hpx::segmented_iterator Iter2,
         typename Compare = hpx::parallel::detail::less>
-    auto hpx_invoke(hpx::lexicographical_compare_t, Policy policy, Iter1 first1,
-        Iter1 last1, Iter2 first2, Iter2 last2, Compare comp = {})
+    auto hpx_invoke(hpx::lexicographical_compare_t, InputPolicy input_policy,
+        Iter1 first1, Iter1 last1, Iter2 first2, Iter2 last2, Compare comp = {})
     {
+        auto policy = parallel::detail::normalize_segmented_policy(
+            HPX_MOVE(input_policy));
+        using Policy = decltype(policy);
         auto compare = [=, comp = HPX_MOVE(comp)]() mutable {
             return parallel::detail::segmented_lexicographical_compare(
                 hpx::execution::experimental::to_non_task(policy), first1,
