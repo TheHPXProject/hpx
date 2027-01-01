@@ -1063,12 +1063,23 @@ namespace hpx::parcelset::policies::shm {
                 // answer, and this looks again next time.
                 if (state != member_state::absent)
                 {
-                    // One that leaves (it has ended, see above) is made gone
-                    // by the mailbox once what it sent is read.
-                    if (p.answered != 0 &&
-                        members->state(pe) != member_state::leaving)
+                    // The earlier run may have ended only after the check
+                    // above. As there, a member that has entered its final
+                    // barrier leaves, and the mailbox makes it gone once what
+                    // it sent is read; any other is gone at once. One that
+                    // leaves already is left to the mailbox.
+                    member_state const now = members->state(pe);
+                    if (p.answered != 0 && now != member_state::leaving)
                     {
-                        members->make_gone(pe, p.answered);
+                        if (now == member_state::member &&
+                            node_segments::finished(pe))
+                        {
+                            members->make_leaving(pe, p.answered);
+                        }
+                        else
+                        {
+                            members->make_gone(pe, p.answered);
+                        }
                     }
                     continue;
                 }
