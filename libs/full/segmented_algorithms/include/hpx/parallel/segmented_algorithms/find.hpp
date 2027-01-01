@@ -15,6 +15,7 @@
 
 #include <hpx/parallel/segmented_algorithms/detail/capture_dispatch.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/segmented_algorithms/detail/segmented_policy.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
@@ -297,13 +298,18 @@ namespace hpx::parallel::detail {
 // The segmented iterators we support all live in namespace hpx::segmented
 namespace hpx::segmented {
 
-    HPX_CXX_EXPORT template <hpx::execution_policy Policy,
+    HPX_CXX_EXPORT template <
+        parallel::detail::segmented_execution_policy Policy,
         hpx::segmented_iterator Iter, hpx::segmented_iterator Needle,
         typename Pred = hpx::parallel::detail::equal_to>
-    auto hpx_invoke(hpx::find_first_of_t, Policy policy, Iter first, Iter last,
-        Needle s_first, Needle s_last, Pred pred = {})
+    auto hpx_invoke(hpx::find_first_of_t, Policy input_policy, Iter first,
+        Iter last, Needle s_first, Needle s_last, Pred pred = {})
     {
-        using result = parallel::util::detail::algorithm_result<Policy, Iter>;
+        auto policy = parallel::detail::normalize_segmented_policy(
+            HPX_MOVE(input_policy));
+        using policy_type = decltype(policy);
+        using result =
+            parallel::util::detail::algorithm_result<policy_type, Iter>;
         if (first == last || s_first == s_last)
             return result::get(HPX_MOVE(last));
 
@@ -317,10 +323,10 @@ namespace hpx::segmented {
                 std::make_pair(
                     parallel::detail::make_partition_ranges(s_first, s_last),
                     HPX_MOVE(pred)),
-                hpx::is_sequenced_execution_policy<Policy>{});
+                hpx::is_sequenced_execution_policy<policy_type>{});
         };
 
-        if constexpr (hpx::is_async_execution_policy_v<Policy>)
+        if constexpr (hpx::is_async_execution_policy_v<policy_type>)
             return result::get(hpx::parallel::execution::async_execute(
                 policy.executor(), HPX_MOVE(run)));
         else

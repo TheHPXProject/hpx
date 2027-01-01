@@ -15,21 +15,26 @@
 #include <hpx/include/runtime.hpp>
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/executors.hpp>
 #include <hpx/modules/segmented_algorithms.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
+#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICIES)
+#include <execution>
+#endif
 
 #if defined(HPX_HAVE_STATIC_LINKING)
 HPX_REGISTER_PARTITIONED_VECTOR(int)
 #endif
 
-struct matches_negative
+struct matches_offset
 {
     bool operator()(int x, int y) const
     {
-        return x == -y;
+        return x == y + 60;
     }
 };
 
@@ -62,7 +67,7 @@ int main()
     needles[0] = 99;
     needles[1] = 42;
     needles[6] = 17;
-    needles[7] = -17;
+    needles[7] = -43;
     auto b = input.begin();
     auto n = needles.begin();
     using namespace hpx::execution;
@@ -73,13 +78,28 @@ int main()
         hpx::find_first_of(seq(task), b + 4, b + 8, n, needles.end()).get() ==
         b + 8);
     HPX_TEST(hpx::find_first_of(
-                 par(task), b + 1, b + 10, n, needles.end(), matches_negative{})
+                 par(task), b + 1, b + 10, n, needles.end(), matches_offset{})
                  .get() == b + 3);
     HPX_TEST(hpx::find_first_of(par, b, b, n, needles.end()) == b);
     HPX_TEST(hpx::find_first_of(seq, b, input.end(), n, n) == input.end());
     HPX_TEST(
         hpx::find_first_of(seq, input.cbegin(), input.cend(),
             needles.cbegin() + 1, needles.cend() - 1) == input.cbegin() + 3);
+#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICIES)
+    HPX_TEST(hpx::find_first_of(
+                 std::execution::seq, b, input.end(), n + 1, n + 7) == b + 3);
+    HPX_TEST(hpx::find_first_of(
+                 std::execution::par, b, input.end(), n + 1, n + 7) == b + 3);
+#endif
+    namespace ex = hpx::execution::experimental;
+    auto scheduler_policy = par(task).on(ex::explicit_scheduler_executor(
+        ex::thread_pool_policy_scheduler(hpx::launch::async)));
+    auto sender =
+        hpx::find_first_of(scheduler_policy, b + 1, input.end(), n + 1, n + 7);
+    static_assert(ex::sender<decltype(sender)>);
+    auto found = hpx::this_thread::experimental::sync_wait(std::move(sender));
+    HPX_TEST(found && hpx::get<0>(*found) == b + 3);
+
     if (sites.size() > 1)
     {
         input[11] = 50;
