@@ -331,11 +331,20 @@ namespace hpx::segmented {
 
         using iterator_traits = hpx::traits::segmented_iterator_traits<SegIter>;
 
-        return hpx::parallel::detail::segmented_adjacent_find(
-            hpx::parallel::detail::adjacent_find<
-                typename iterator_traits::local_iterator,
-                typename iterator_traits::local_iterator>(),
-            HPX_FORWARD(ExPolicy, policy), first, last, HPX_FORWARD(Pred, pred),
-            hpx::identity_v, is_seq());
+        if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
+                          ExPolicy>)
+        {
+            return hpx::parallel::detail::async_sequenced(hpx::adjacent_find,
+                policy, first, last, HPX_FORWARD(Pred, pred));
+        }
+        else
+        {
+            return hpx::parallel::detail::segmented_adjacent_find(
+                hpx::parallel::detail::adjacent_find<
+                    typename iterator_traits::local_iterator,
+                    typename iterator_traits::local_iterator>(),
+                HPX_FORWARD(ExPolicy, policy), first, last,
+                HPX_FORWARD(Pred, pred), hpx::identity_v, is_seq());
+        }
     }
 }    // namespace hpx::segmented

@@ -11,6 +11,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/algorithms.hpp>
+#include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/distribution_policies.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/naming_base.hpp>
@@ -336,5 +337,25 @@ namespace hpx::parallel::detail {
             throw exception_list(HPX_MOVE(errors));
         }
         return f.get();
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    // The segmented algorithms wait for each segment if the policy is
+    // sequenced. For seq(task), the algorithm has to run as a task of its own:
+    // the caller must not wait, and exceptions are reported by the future.
+    HPX_CXX_EXPORT template <typename ExPolicy>
+    inline constexpr bool is_sequenced_task_policy_v =
+        hpx::is_sequenced_execution_policy_v<std::decay_t<ExPolicy>> &&
+        hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>;
+
+    HPX_CXX_EXPORT template <typename Algo, typename ExPolicy, typename... Args>
+    auto async_sequenced(Algo algo, ExPolicy const& policy, Args&&... args)
+    {
+        return hpx::async(
+            [algo, policy = hpx::execution::experimental::to_non_task(policy),
+                ... args =
+                    std::decay_t<Args>(HPX_FORWARD(Args, args))]() mutable {
+                return algo(HPX_MOVE(policy), HPX_MOVE(args)...);
+            });
     }
 }    // namespace hpx::parallel::detail

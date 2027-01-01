@@ -519,11 +519,21 @@ namespace hpx::segmented {
         using is_seq = hpx::is_sequenced_execution_policy<ExPolicy>;
         using traits = hpx::traits::segmented_iterator_traits<FwdIter2>;
 
-        return hpx::parallel::detail::segmented_adjacent_difference(
-            hpx::parallel::detail::adjacent_difference<
-                typename traits::local_iterator>(),
-            HPX_FORWARD(ExPolicy, policy), first, last, dest,
-            HPX_FORWARD(Op, op), is_seq());
+        if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
+                          ExPolicy>)
+        {
+            return hpx::parallel::detail::async_sequenced(
+                hpx::adjacent_difference, policy, first, last, dest,
+                HPX_FORWARD(Op, op));
+        }
+        else
+        {
+            return hpx::parallel::detail::segmented_adjacent_difference(
+                hpx::parallel::detail::adjacent_difference<
+                    typename traits::local_iterator>(),
+                HPX_FORWARD(ExPolicy, policy), first, last, dest,
+                HPX_FORWARD(Op, op), is_seq());
+        }
     }
 
     HPX_CXX_EXPORT template <typename InIter1, typename InIter2,

@@ -239,9 +239,18 @@ namespace hpx ::segmented {
 
         using is_seq = hpx::is_sequenced_execution_policy<ExPolicy>;
 
-        return hpx::parallel::detail::segmented_reduce(
-            hpx::parallel::detail::seg_reduce<T>(),
-            HPX_FORWARD(ExPolicy, policy), first, last, HPX_FORWARD(T, init),
-            HPX_FORWARD(F, f), is_seq());
+        if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
+                          ExPolicy>)
+        {
+            return hpx::parallel::detail::async_sequenced(hpx::reduce, policy,
+                first, last, HPX_MOVE(init), HPX_FORWARD(F, f));
+        }
+        else
+        {
+            return hpx::parallel::detail::segmented_reduce(
+                hpx::parallel::detail::seg_reduce<T>(),
+                HPX_FORWARD(ExPolicy, policy), first, last,
+                HPX_FORWARD(T, init), HPX_FORWARD(F, f), is_seq());
+        }
     }
 }    // namespace hpx::segmented

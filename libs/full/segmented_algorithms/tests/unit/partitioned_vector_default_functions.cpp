@@ -19,6 +19,7 @@
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/distribution_policies.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/segmented_algorithms.hpp>
@@ -29,8 +30,10 @@
 #include <cstddef>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <numeric>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -44,28 +47,38 @@ std::size_t exchange_operations()
 }
 HPX_PLAIN_ACTION(exchange_operations, exchange_operations_action)
 
+// operations on this value throw, no result has it
+constexpr int invalid = (std::numeric_limits<int>::min)();
+
 struct element
 {
     int value = 0;
 
-    friend bool operator==(element const& lhs, element const& rhs)
+    static void count_operation(element const& lhs, element const& rhs)
     {
         ++operations;
+        if (lhs.value == invalid || rhs.value == invalid)
+            throw std::runtime_error("expected");
+    }
+
+    friend bool operator==(element const& lhs, element const& rhs)
+    {
+        count_operation(lhs, rhs);
         return lhs.value == rhs.value;
     }
     friend bool operator<(element const& lhs, element const& rhs)
     {
-        ++operations;
+        count_operation(lhs, rhs);
         return lhs.value < rhs.value;
     }
     friend element operator+(element const& lhs, element const& rhs)
     {
-        ++operations;
+        count_operation(lhs, rhs);
         return element{lhs.value + rhs.value};
     }
     friend element operator-(element const& lhs, element const& rhs)
     {
-        ++operations;
+        count_operation(lhs, rhs);
         return element{lhs.value - rhs.value};
     }
 
@@ -122,15 +135,9 @@ namespace {
         return result;
     }
 
-    // the policy is empty for the overloads without one
-    template <typename... Policy>
-    void test_algorithms(std::string const& name,
-        std::vector<element> const& values, Policy const&... policy)
+    void assign(
+        hpx::partitioned_vector<element>& v, std::vector<element> const& values)
     {
-        auto const layout = hpx::container_layout(localities);
-        hpx::partitioned_vector<element> v(size, layout);
-        hpx::partitioned_vector<element> dest(size, layout);
-
         auto next = values.begin();
         std::size_t part = 0;
         for (std::size_t const count : v.get_partition_sizes())
@@ -142,6 +149,18 @@ namespace {
                 .get();
             next = last;
         }
+    }
+
+    // the policy is empty for the overloads without one
+    template <typename... Policy>
+    void test_algorithms(std::string const& name,
+        std::vector<element> const& values, Policy const&... policy)
+    {
+        auto const layout = hpx::container_layout(localities);
+        hpx::partitioned_vector<element> v(size, layout);
+        hpx::partitioned_vector<element> dest(size, layout);
+
+        assign(v, values);
 
         auto const first = v.begin();
         auto const last = v.end();
@@ -194,6 +213,59 @@ namespace {
         }) == dest.end());
         HPX_TEST(collect(dest) == expected);
     }
+
+    // Exceptions have to be reported by the future, not by the call.
+    template <typename F>
+    void test_exception(std::string const& name, F&& f)
+    {
+        bool returned = false;
+        bool caught = false;
+        try
+        {
+            auto result = f();
+            returned = true;
+            result.get();
+        }
+        catch (hpx::exception_list const&)
+        {
+            caught = true;
+        }
+        catch (...)
+        {
+            HPX_TEST_MSG(false, name + " threw an unexpected exception");
+        }
+        HPX_TEST_MSG(returned, name + " threw instead of returning a future");
+        HPX_TEST_MSG(caught, name + " didn't report the exception");
+    }
+
+    template <typename Policy>
+    void test_exceptions(std::string const& name, std::vector<element> values,
+        Policy const& policy)
+    {
+        auto const layout = hpx::container_layout(localities);
+        hpx::partitioned_vector<element> v(size, layout);
+        hpx::partitioned_vector<element> dest(size, layout);
+
+        values[size - 10].value = invalid;
+        assign(v, values);
+
+        auto const first = v.begin();
+        auto const last = v.end();
+
+        test_exception("adjacent_find, " + name,
+            [&] { return hpx::adjacent_find(policy, first, last); });
+        test_exception("min_element, " + name,
+            [&] { return hpx::min_element(policy, first, last); });
+        test_exception("max_element, " + name,
+            [&] { return hpx::max_element(policy, first, last); });
+        test_exception("minmax_element, " + name,
+            [&] { return hpx::minmax_element(policy, first, last); });
+        test_exception("reduce, " + name,
+            [&] { return hpx::reduce(policy, first, last); });
+        test_exception("adjacent_difference, " + name, [&] {
+            return hpx::adjacent_difference(policy, first, last, dest.begin());
+        });
+    }
 }    // namespace
 
 int main()
@@ -214,6 +286,13 @@ int main()
     test_algorithms("seq", values, hpx::execution::seq);
     test_algorithms("par", values, hpx::execution::par);
     test_algorithms(
+        "seq(task)", values, hpx::execution::seq(hpx::execution::task));
+    test_algorithms(
+        "par(task)", values, hpx::execution::par(hpx::execution::task));
+
+    test_exceptions(
+        "seq(task)", values, hpx::execution::seq(hpx::execution::task));
+    test_exceptions(
         "par(task)", values, hpx::execution::par(hpx::execution::task));
 
     localities.clear();
