@@ -12,6 +12,8 @@ on:
     branches:
       - master
       - 'release**'
+    tags:
+      - 'v[0-9]*'
   workflow_dispatch:
 
 concurrency:

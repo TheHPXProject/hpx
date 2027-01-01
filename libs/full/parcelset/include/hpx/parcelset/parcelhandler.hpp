@@ -272,6 +272,10 @@ namespace hpx::parcelset {
         /// \note Every entry in the handler map keyed by \a dest is erased,
         ///       independent of action or message type. This operation is
         ///       synchronized via \c handlers_mtx_.
+        ///
+        /// \note The handlers are flushed and stop buffering, but they stay
+        ///       alive until the parcelhandler is stopped: other threads may
+        ///       still use the pointers get_message_handler has given them.
         void remove_handler(locality const& dest);
 
         ///////////////////////////////////////////////////////////////////////
@@ -503,6 +507,12 @@ namespace hpx::parcelset {
         /// Store message handlers for actions
         mutex_type handlers_mtx_;
         message_handler_map handlers_;
+
+        /// The handlers taken out of handlers_ by remove_handler, kept for
+        /// threads that still hand parcels to them
+        std::vector<std::shared_ptr<policies::message_handler>>
+            removed_handlers_;
+
         bool const load_message_handlers_;
 
         /// Count number of (outbound) parcels routed

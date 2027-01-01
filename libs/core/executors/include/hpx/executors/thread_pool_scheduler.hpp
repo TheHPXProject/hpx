@@ -110,17 +110,49 @@ namespace hpx::execution::experimental {
     struct thread_pool_domain
       : hpx::execution::experimental::detail::sync_wait_domain
     {
+    private:
+        template <typename Sender, typename Env>
+            requires(
+                requires(Sender const& sndr, Env const& env) {
+                    hpx::execution::experimental::get_completion_scheduler<
+                        hpx::execution::experimental::set_value_t>(
+                        hpx::execution::experimental::get_env(sndr), env);
+                } ||
+                requires(Env const& env) {
+                    hpx::execution::experimental::get_scheduler(env);
+                })
+        static constexpr auto bulk_scheduler(
+            Sender const& sndr, Env const& env) noexcept
+        {
+            if constexpr (
+                requires {
+                    hpx::execution::experimental::get_completion_scheduler<
+                        hpx::execution::experimental::set_value_t>(
+                        hpx::execution::experimental::get_env(sndr), env);
+                })
+            {
+                return hpx::execution::experimental::get_completion_scheduler<
+                    hpx::execution::experimental::set_value_t>(
+                    hpx::execution::experimental::get_env(sndr), env);
+            }
+            else
+            {
+                return hpx::execution::experimental::get_scheduler(env);
+            }
+        }
+
+    public:
         // transform_sender for bulk operations (stdexec parallel_scheduler pattern)
         template <bulk_chunked_or_unchunked_sender Sender, typename Env>
-            requires(std::same_as<
-                std::decay_t<decltype(hpx::execution::experimental::
-                        get_scheduler(std::declval<Env const&>()))>,
+            requires(std::same_as<std::decay_t<decltype(bulk_scheduler(
+                                      std::declval<Sender const&>(),
+                                      std::declval<Env const&>()))>,
                 thread_pool_policy_scheduler<Policy>>)
         constexpr auto transform_sender(
             hpx::execution::experimental::set_value_t, Sender&& sndr,
             Env const& env) const noexcept
         {
-            auto sched = hpx::execution::experimental::get_scheduler(env);
+            auto sched = bulk_scheduler(sndr, env);
 
             auto&& [tag, data, child] = sndr;
             auto&& [pol, shape, f] = data;
@@ -136,16 +168,15 @@ namespace hpx::execution::experimental {
             constexpr bool is_unsequenced = is_unsequenced_bulk_policy_v<
                 std::decay_t<decltype(pol.__get())>>;
 
-            auto pu_mask =
-                hpx::execution::experimental::get_processing_units_mask(sched);
-
+            // the sender derives its PU mask from the workers it runs on
+            // (from the first core of the scheduler on)
             return hpx::execution::experimental::detail::
                 thread_pool_bulk_sender<Policy, std::decay_t<decltype(child)>,
                     std::decay_t<decltype(iota_shape)>,
                     std::decay_t<decltype(f)>, is_chunked, is_parallel,
                     is_unsequenced>{HPX_MOVE(sched),
                     HPX_FORWARD(decltype(child), child), HPX_MOVE(iota_shape),
-                    HPX_FORWARD(decltype(f), f), HPX_MOVE(pu_mask)};
+                    HPX_FORWARD(decltype(f), f)};
         }
 
         // transform_sender for continues_on operations.
@@ -395,30 +426,15 @@ namespace hpx::execution::experimental {
             }
             else
             {
-                if constexpr (!std::is_same_v<Policy, hpx::launch::sync_policy>)
-                {
-                    auto wrapped_f = [f = HPX_FORWARD(F, f)](auto start,
-                                         auto end, auto&... ts) mutable {
-                        for (auto i = start; i != end; ++i)
-                        {
-                            HPX_INVOKE(f, i, ts...);
-                        }
-                    };
-
-                    return detail::thread_pool_bulk_sender<Policy,
-                        std::decay_t<Sender>, std::decay_t<Shape>,
-                        decltype(wrapped_f), true, is_parallel, is_unsequenced>{
-                        *this, HPX_FORWARD(Sender, sender), shape,
-                        HPX_MOVE(wrapped_f)};
-                }
-                else
-                {
-                    return detail::thread_pool_bulk_sender<Policy,
-                        std::decay_t<Sender>, std::decay_t<Shape>,
-                        std::decay_t<F>, false, is_parallel, is_unsequenced>{
-                        *this, HPX_FORWARD(Sender, sender), shape,
-                        HPX_FORWARD(F, f)};
-                }
+                // A range shape: f is called with the shape's elements. The
+                // chunked sender would call it with the positions 0..n-1,
+                // which are the elements only of an integral shape (see
+                // above), so the unchunked sender, which dereferences the
+                // shape's iterators, is used for all policies.
+                return detail::thread_pool_bulk_sender<Policy,
+                    std::decay_t<Sender>, std::decay_t<Shape>, std::decay_t<F>,
+                    false, is_parallel, is_unsequenced>{*this,
+                    HPX_FORWARD(Sender, sender), shape, HPX_FORWARD(F, f)};
             }
         }
 
@@ -631,6 +647,19 @@ namespace hpx::execution::experimental {
         {
             return {};
         }
+
+        // The operations of this scheduler complete on the scheduler itself.
+        // Senders that complete on it, such as continues_on(sndr, sch), ask
+        // the scheduler for its completion scheduler; without this query
+        // they have none unless an environment is given, and bulk after
+        // continues_on(sndr, sch) isn't run on the thread pool (#8526).
+        [[nodiscard]] auto query(
+            hpx::execution::experimental::get_completion_scheduler_t<
+                hpx::execution::experimental::set_value_t>) const noexcept
+            -> thread_pool_policy_scheduler
+        {
+            return *this;
+        }
         /// \endcond
 
     private:
@@ -655,7 +684,9 @@ namespace hpx::execution::experimental {
 
                 auto const* pool =
                     pool_ ? pool_ : threads::detail::get_self_or_default_pool();
-                return pool->get_os_thread_count();
+                auto const pool_threads = pool->get_os_thread_count();
+                return pool_threads > first_core_ ? pool_threads - first_core_ :
+                                                    1;
             }
         }
 

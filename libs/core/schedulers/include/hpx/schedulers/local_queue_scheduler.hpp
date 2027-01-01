@@ -332,7 +332,7 @@ namespace hpx::threads::policies {
         // Return the next thread to be executed, return false if none is
         // available
         bool get_next_thread(std::size_t num_thread, bool running,
-            threads::thread_id_ref_type& thrd, bool /*enable_stealing*/)
+            threads::thread_id_ref_type& thrd, bool enable_stealing)
         {
             std::size_t const queues_size = queues_.size();
 
@@ -354,7 +354,7 @@ namespace hpx::threads::policies {
                 }
             }
 
-            if (!running)
+            if (!running || !enable_stealing)
             {
                 return false;
             }
@@ -363,7 +363,8 @@ namespace hpx::threads::policies {
                 policies::scheduler_mode::enable_stealing_numa, num_thread);
             // steal work items: first try to steal from other cores in
             // the same NUMA node
-            std::size_t const pu_number = affinity_data_.get_pu_num(num_thread);
+            std::size_t const pu_number = affinity_data_.get_pu_num(
+                local_to_global_thread_index(num_thread));
 
             // we know that the MIC has one NUMA domain only
 #if !defined(HPX_NATIVE_MIC)
@@ -381,8 +382,8 @@ namespace hpx::threads::policies {
 
                     HPX_ASSERT(idx != num_thread);
 
-                    if (std::size_t const pu_num =
-                            affinity_data_.get_pu_num(idx);
+                    if (std::size_t const pu_num = affinity_data_.get_pu_num(
+                            local_to_global_thread_index(idx));
                         !test(this_numa_domain,
                             pu_num))    //-V560 //-V600 //-V111
                     {
@@ -418,7 +419,8 @@ namespace hpx::threads::policies {
 
                     HPX_ASSERT(idx != num_thread);
 
-                    std::size_t const pu_num = affinity_data_.get_pu_num(idx);
+                    std::size_t const pu_num = affinity_data_.get_pu_num(
+                        local_to_global_thread_index(idx));
                     if (!test(numa_domain,
                             pu_num))    //-V560 //-V600 //-V111
                         continue;
@@ -690,7 +692,7 @@ namespace hpx::threads::policies {
         // scheduler. Returns true if the OS thread calling this function has to
         // be terminated (i.e. no more work has to be done).
         bool wait_or_add_new(std::size_t num_thread, bool running,
-            std::int64_t& idle_loop_count, bool /* enable_stealing */,
+            std::int64_t& idle_loop_count, bool enable_stealing,
             std::size_t& added, thread_id_ref_type* = nullptr)
         {
             std::size_t const queues_size = queues_.size();
@@ -712,16 +714,20 @@ namespace hpx::threads::policies {
             }
 
             // limited or no stealing across domains
-            bool const numa_stealing = has_scheduler_mode(
-                policies::scheduler_mode::enable_stealing_numa, num_thread);
+            bool const numa_stealing = enable_stealing &&
+                has_scheduler_mode(
+                    policies::scheduler_mode::enable_stealing_numa, num_thread);
             // steal work items: first try to steal from other cores in the
             // same NUMA node
-            std::size_t const pu_number = affinity_data_.get_pu_num(num_thread);
+            std::size_t const pu_number = affinity_data_.get_pu_num(
+                local_to_global_thread_index(num_thread));
 
             // we know that the MIC has one NUMA domain only
+            if (enable_stealing
 #if !defined(HPX_NATIVE_MIC)
-            if (test(steals_in_numa_domain_, pu_number))    //-V600 //-V111
+                && test(steals_in_numa_domain_, pu_number)    //-V600 //-V111
 #endif
+            )
             {
                 mask_cref_type numa_domain_mask =
                     numa_domain_masks_[num_thread];
@@ -733,7 +739,8 @@ namespace hpx::threads::policies {
                     HPX_ASSERT(idx != num_thread);
 
                     if (!test(numa_domain_mask,
-                            affinity_data_.get_pu_num(idx)))    //-V600
+                            affinity_data_.get_pu_num(
+                                local_to_global_thread_index(idx))))    //-V600
                     {
                         continue;
                     }
@@ -768,7 +775,8 @@ namespace hpx::threads::policies {
                     HPX_ASSERT(idx != num_thread);
 
                     if (!test(numa_domain_mask,
-                            affinity_data_.get_pu_num(idx)))    //-V600
+                            affinity_data_.get_pu_num(
+                                local_to_global_thread_index(idx))))    //-V600
                     {
                         continue;
                     }
@@ -871,7 +879,8 @@ namespace hpx::threads::policies {
             auto const& topo = create_topology();
 
             // pre-calculate certain constants for the given thread number
-            std::size_t const num_pu = affinity_data_.get_pu_num(num_thread);
+            std::size_t const num_pu = affinity_data_.get_pu_num(
+                local_to_global_thread_index(num_thread));
             mask_cref_type machine_mask = topo.get_machine_affinity_mask();
             mask_cref_type core_mask = topo.get_thread_affinity_mask(num_pu);
             mask_cref_type node_mask = topo.get_numa_node_affinity_mask(num_pu);
@@ -879,7 +888,10 @@ namespace hpx::threads::policies {
             if (any(core_mask) && any(node_mask))
             {
 #if !defined(HPX_NATIVE_MIC)    // we know that the MIC has one NUMA domain only
-                set(steals_in_numa_domain_, num_pu);
+                {
+                    std::lock_guard<Mutex> l(steals_mtx_);
+                    set(steals_in_numa_domain_, num_pu);
+                }
 #endif
                 numa_domain_masks_[num_thread] = node_mask;
             }
@@ -912,7 +924,10 @@ namespace hpx::threads::policies {
                     return;
 
 #if !defined(HPX_NATIVE_MIC)    // we know that the MIC has one NUMA domain only
-                set(steals_outside_numa_domain_, num_pu);
+                {
+                    std::lock_guard<Mutex> l(steals_mtx_);
+                    set(steals_outside_numa_domain_, num_pu);
+                }
 #endif
                 mask_type outside_numa_domain_mask = mask_type();
                 resize(outside_numa_domain_mask, mask_size(machine_mask));
@@ -955,6 +970,8 @@ namespace hpx::threads::policies {
         numa_sensitive_mode const numa_sensitive_;
 
 #if !defined(HPX_NATIVE_MIC)    // we know that the MIC has one NUMA domain only
+        // The workers of a pool start concurrently and share these masks.
+        Mutex steals_mtx_;
         mask_type steals_in_numa_domain_ = mask_type();
         mask_type steals_outside_numa_domain_ = mask_type();
 #endif

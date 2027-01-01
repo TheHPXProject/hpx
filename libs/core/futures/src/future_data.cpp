@@ -144,7 +144,10 @@ namespace hpx::lcos::detail {
                            "directly execute child({}), description({})",
             thrd, thrd->get_description());
 
-        if (threads::detail::execute_thread(HPX_MOVE(runs_child)))
+        // runs_child keeps the thread data alive until we return: thrd is used
+        // below after the child has terminated (or has been rescheduled) and
+        // runs_child_ was reset
+        if (threads::detail::execute_thread(runs_child))
         {
             // don't try running this twice
             {
@@ -188,11 +191,14 @@ namespace hpx::lcos::detail {
         // - there are multiple readers only (shared_future, lock hurts
         //   concurrency)
 
-        // Avoid retrieving state twice. If wait() returns 'empty' then this
-        // thread was suspended, in this case we need to load it again.
-        if (s == empty)
+        // Avoid retrieving state twice. If wait() returns a state that is not
+        // ready then this thread was suspended, in this case we need to load
+        // it again.
+        if ((s & ready) == 0)
         {
-            s = state_.load(std::memory_order_relaxed);
+            // acquire: pairs with the release store in set_value/set_exception,
+            // so the storage read below is synchronized
+            s = state_.load(std::memory_order_acquire);
         }
 
         if (s == value)
@@ -201,7 +207,7 @@ namespace hpx::lcos::detail {
             return &unused_;
         }
 
-        if (s == empty)
+        if ((s & ready) == 0)
         {
             HPX_THROWS_IF(ec, hpx::error::future_uncompleted,
                 "future_data_base::get_result",
@@ -371,15 +377,24 @@ namespace hpx::lcos::detail {
     future_data_base<traits::detail::future_data_void>::state
     future_data_base<traits::detail::future_data_void>::wait(error_code& ec)
     {
-        // block if this entry is empty
+        // block if this entry is not ready ('empty' or 'constructing')
         state s = state_.load(std::memory_order_acquire);
-        if (s == empty)
+        if ((s & ready) == 0)
         {
             hpx::intrusive_ptr<future_data_base> this_(this);    // keep alive
 
+            // Non-HPX threads wait on the default agent, whose resume()
+            // records a wakeup that can be stale by the time the waiter runs
+            // again, so they must treat every wakeup as potentially spurious
+            // and loop until the state is no longer empty. HPX threads are
+            // always resumed deliberately -- #7490 resumes a waiter while the
+            // state is still empty and expects wait() to return so get() can
+            // report future_uncompleted -- so they wait at most once.
+            bool const is_hpx_thread = nullptr != hpx::threads::get_self_ptr();
+
             std::unique_lock l(mtx_);
             s = state_.load(std::memory_order_relaxed);
-            if (s == empty)
+            while ((s & ready) == 0)
             {
                 cond_.wait(l, "future_data_base::wait", ec);
                 if (ec)
@@ -391,13 +406,20 @@ namespace hpx::lcos::detail {
                 //
                 // Use memory_order_acquire (not relaxed) to establish a
                 // happens-before relationship with the memory_order_release
-                // CAS in set_value() / set_exception().  Without an acquire
+                // store in set_value() / set_exception().  Without an acquire
                 // here, weakly-ordered CPUs (ARM, POWER) are permitted to
                 // reorder the subsequent read of storage_ before the release
                 // store of state_ has been observed, which would silently
                 // return stale (uninitialised) bytes to the caller of
                 // future::get().
                 s = state_.load(std::memory_order_acquire);
+
+                // HPX threads return after the first resume, even if the
+                // state is still empty (see #7490)
+                if (is_hpx_thread)
+                {
+                    break;
+                }
             }
         }
 
@@ -412,17 +434,17 @@ namespace hpx::lcos::detail {
     future_data_base<traits::detail::future_data_void>::wait_until(
         std::chrono::steady_clock::time_point const& abs_time, error_code& ec)
     {
-        // block if this entry is empty
-        if (state_.load(std::memory_order_acquire) == empty)
+        // block if this entry is not ready ('empty' or 'constructing')
+        if (!is_ready())
         {
             hpx::intrusive_ptr<future_data_base> this_(this);    // keep alive
 
             std::unique_lock l(mtx_);
-            if (state_.load(std::memory_order_relaxed) == empty)
+            if (!is_ready(std::memory_order_relaxed))
             {
                 // stop waiting if the future becomes ready
                 hpx::move_only_function<bool()> wait_cond = [this]() {
-                    return state_.load(std::memory_order_acquire) != empty;
+                    return is_ready();
                 };
 
                 threads::thread_restart_state const reason =
@@ -434,7 +456,7 @@ namespace hpx::lcos::detail {
                 }
 
                 if (reason == threads::thread_restart_state::timeout &&
-                    state_.load(std::memory_order_acquire) == empty)
+                    !is_ready())
                 {
                     return hpx::future_status::timeout;
                 }

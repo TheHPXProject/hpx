@@ -25,14 +25,6 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_LCW)
   hpx_setup_lcw()
   set(additional_dependencies ${additional_dependencies} LCW::LCW)
 endif()
-if(HPX_WITH_NETWORKING
-   AND HPX_WITH_PARCELPORT_GASNET
-   AND HPX_WITH_PARCELPORT_GASNET_CONDUIT
-)
-  include(HPX_SetupGasnet)
-  hpx_setup_gasnet()
-  set(additional_dependencies ${additional_dependencies} PkgConfig::GASNET)
-endif()
 
 include(HPX_AddModule)
 add_hpx_module(

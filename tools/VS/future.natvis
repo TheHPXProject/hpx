@@ -2,6 +2,8 @@
 
 <!-- Copyright (c) 2016-2017 Hartmut Kaiser                                 -->
 
+<!-- SPDX-License-Identifier: BSL-1.0                                       -->
+
 <!-- Use, modification and distribution are subject to the Boost Software   -->
 <!-- License, Version 1.0. (See accompanying file LICENSE_1_0.txt           -->
 <!-- or copy at http://www.boost.org/LICENSE_1_0.txt)                       -->
@@ -12,6 +14,7 @@
         <DisplayString Condition="shared_state_.px->state_ == 0">empty</DisplayString>
         <DisplayString Condition="shared_state_.px->state_ == 3">ready(value)</DisplayString>
         <DisplayString Condition="shared_state_.px->state_ == 5">ready(exception)</DisplayString>
+        <DisplayString Condition="shared_state_.px->state_ == 8">constructing</DisplayString>
         <Expand>
             <Item Name="[value]" Condition="shared_state_.px->state_ == 5">*((std::exception_ptr*)(shared_state_.px->storage_._Pad))</Item>
         </Expand>
@@ -21,6 +24,7 @@
         <DisplayString Condition="shared_state_.px->state_ == 0">empty</DisplayString>
         <DisplayString Condition="shared_state_.px->state_ == 3">ready(value)</DisplayString>
         <DisplayString Condition="shared_state_.px->state_ == 5">ready(exception)</DisplayString>
+        <DisplayString Condition="shared_state_.px->state_ == 8">constructing</DisplayString>
         <Expand>
             <Item Name="[value]" Condition="shared_state_.px->state_ == 3">*(($T1 *)(shared_state_.px->storage_._Pad))</Item>
             <Item Name="[exception]" Condition="shared_state_.px->state_ == 5">*((std::exception_ptr*)(shared_state_.px->storage_._Pad))</Item>
@@ -31,6 +35,7 @@
         <DisplayString Condition="shared_state_.px->state_ == 0">empty</DisplayString>
         <DisplayString Condition="shared_state_.px->state_ == 3">ready(value)</DisplayString>
         <DisplayString Condition="shared_state_.px->state_ == 5">ready(exception)</DisplayString>
+        <DisplayString Condition="shared_state_.px->state_ == 8">constructing</DisplayString>
         <Expand>
             <Item Name="[value]" Condition="shared_state_.px->state_ == 5">*((std::exception_ptr*)(shared_state_.px->storage_._Pad))</Item>
         </Expand>
@@ -40,6 +45,7 @@
         <DisplayString Condition="shared_state_.px->state_ == 0">empty</DisplayString>
         <DisplayString Condition="shared_state_.px->state_ == 3">ready(value)</DisplayString>
         <DisplayString Condition="shared_state_.px->state_ == 5">ready(exception)</DisplayString>
+        <DisplayString Condition="shared_state_.px->state_ == 8">constructing</DisplayString>
         <Expand>
             <Item Name="[value]" Condition="shared_state_.px->state_ == 3">*(($T1 *)(shared_state_.px->storage_._Pad))</Item>
             <Item Name="[exception]" Condition="shared_state_.px->state_ == 5">*((std::exception_ptr*)(shared_state_.px->storage_._Pad))</Item>

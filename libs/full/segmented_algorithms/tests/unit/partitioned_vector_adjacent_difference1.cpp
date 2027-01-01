@@ -15,6 +15,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
+#include <functional>
 #include <iterator>
 #include <vector>
 
@@ -71,9 +72,206 @@ void test_adjacent_difference_async(ExPolicy&& policy,
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// takes the predecessor as an rvalue, as std::adjacent_difference passes it
+template <typename T>
+struct minus_moved_predecessor
+{
+    T operator()(T const& current, T&& previous) const
+    {
+        return current - previous;
+    }
+
+    template <typename Archive>
+    void serialize(Archive&, unsigned)
+    {
+    }
+};
+
 template <typename T>
 void adjacent_difference_tests(std::vector<hpx::id_type>& localities)
 {
+    {
+        hpx::partitioned_vector<T> v(
+            8, T(0), hpx::container_layout(localities));
+        hpx::partitioned_vector<T> w(
+            8, T(0), hpx::container_layout(localities));
+        auto it = v.begin();
+        for (T value = T(10); it != v.end(); ++it, ++value)
+        {
+            *it = value;
+        }
+
+        hpx::adjacent_difference(
+            v.begin(), v.end(), w.begin(), minus_moved_predecessor<T>{});
+
+        std::vector<T> const expected{
+            T(10), T(1), T(1), T(1), T(1), T(1), T(1), T(1)};
+        auto result = w.begin();
+        for (T value : expected)
+        {
+            HPX_TEST_EQ(*result, value);
+            ++result;
+        }
+    }
+
+    {
+        // the partitions of the output are on other localities than the ones
+        // of the input (with more than one locality)
+        std::vector<hpx::id_type> const reversed(
+            localities.rbegin(), localities.rend());
+        hpx::partitioned_vector<T> v(
+            8, T(0), hpx::container_layout(localities));
+        hpx::partitioned_vector<T> w(8, T(0), hpx::container_layout(reversed));
+        auto it = v.begin();
+        for (T value = T(10); it != v.end(); ++it, ++value)
+        {
+            *it = value;
+        }
+
+        std::vector<T> const expected{
+            T(10), T(1), T(1), T(1), T(1), T(1), T(1), T(1)};
+        auto verify_result = [&]() {
+            auto result = w.begin();
+            for (T value : expected)
+            {
+                HPX_TEST_EQ(*result, value);
+                *result = T(0);
+                ++result;
+            }
+        };
+
+        hpx::adjacent_difference(
+            v.begin(), v.end(), w.begin(), std::minus<T>{});
+        verify_result();
+        hpx::adjacent_difference(hpx::execution::par, v.begin(), v.end(),
+            w.begin(), std::minus<T>{});
+        verify_result();
+        hpx::adjacent_difference(hpx::execution::par(hpx::execution::task),
+            v.begin(), v.end(), w.begin(), std::minus<T>{})
+            .get();
+        verify_result();
+    }
+
+    {
+        hpx::partitioned_vector<T> in_place(8, T(0), hpx::container_layout(2));
+        auto it = in_place.begin();
+        for (T value = T(10); it != in_place.end(); ++it, ++value)
+        {
+            *it = value;
+        }
+
+        hpx::adjacent_difference(in_place.begin(), in_place.end(),
+            in_place.begin(), std::minus<T>{});
+
+        std::vector<T> const expected{
+            T(10), T(1), T(1), T(1), T(1), T(1), T(1), T(1)};
+        auto verify_in_place_result = [&]() {
+            auto result = in_place.begin();
+            for (T value : expected)
+            {
+                HPX_TEST_EQ(*result, value);
+                ++result;
+            }
+        };
+
+        verify_in_place_result();
+
+        auto reset = [&]() {
+            auto current = in_place.begin();
+            for (T value = T(10); current != in_place.end(); ++current, ++value)
+            {
+                *current = value;
+            }
+        };
+
+        reset();
+        hpx::adjacent_difference(hpx::execution::par, in_place.begin(),
+            in_place.end(), in_place.begin(), std::minus<T>{});
+        verify_in_place_result();
+
+        reset();
+        hpx::adjacent_difference(hpx::execution::par(hpx::execution::task),
+            in_place.begin(), in_place.end(), in_place.begin(), std::minus<T>{})
+            .get();
+        verify_in_place_result();
+    }
+
+    {
+        hpx::partitioned_vector<T> empty(0, hpx::container_layout(1));
+        auto const dest = empty.begin();
+        HPX_TEST(hpx::adjacent_difference(hpx::execution::seq, empty.begin(),
+                     empty.end(), dest) == dest);
+        HPX_TEST(
+            hpx::adjacent_difference(hpx::execution::seq(hpx::execution::task),
+                empty.begin(), empty.end(), dest)
+                .get() == dest);
+        HPX_TEST(hpx::adjacent_difference(hpx::execution::par, empty.begin(),
+                     empty.end(), dest) == dest);
+        HPX_TEST(
+            hpx::adjacent_difference(hpx::execution::par(hpx::execution::task),
+                empty.begin(), empty.end(), dest)
+                .get() == dest);
+    }
+
+    {
+        constexpr std::size_t length = 12;
+        std::vector<std::size_t> const src_sizes{3, 0, 4, 0, 5};
+        std::vector<std::size_t> const out_sizes{5, 0, 7};
+        std::vector<hpx::id_type> src_localities;
+        std::vector<hpx::id_type> out_localities;
+        src_localities.reserve(src_sizes.size());
+        out_localities.reserve(out_sizes.size());
+        for (std::size_t i = 0; i != src_sizes.size(); ++i)
+        {
+            src_localities.push_back(localities[i % localities.size()]);
+        }
+        for (std::size_t i = 0; i != out_sizes.size(); ++i)
+        {
+            out_localities.push_back(localities[(i + 1) % localities.size()]);
+        }
+        hpx::partitioned_vector<T> src(
+            length, hpx::explicit_container_layout(src_sizes, src_localities));
+        hpx::partitioned_vector<T> out(length, T(-1),
+            hpx::explicit_container_layout(out_sizes, out_localities));
+
+        auto it = src.begin();
+        for (T value = T(0); it != src.end(); ++it, value = T(value + 1))
+        {
+            *it = value;
+        }
+
+        auto verify_partition_result = [&]() {
+            auto result = out.begin();
+            HPX_TEST_EQ(*result, T(0));
+            ++result;
+            for (; result != out.end(); ++result)
+            {
+                HPX_TEST_EQ(*result, T(1));
+            }
+        };
+
+        hpx::adjacent_difference(
+            hpx::execution::seq, src.begin(), src.end(), out.begin());
+        verify_partition_result();
+
+        hpx::fill(hpx::execution::seq, out.begin(), out.end(), T(-1));
+        hpx::adjacent_difference(hpx::execution::seq(hpx::execution::task),
+            src.begin(), src.end(), out.begin())
+            .get();
+        verify_partition_result();
+
+        hpx::fill(hpx::execution::seq, out.begin(), out.end(), T(-1));
+        hpx::adjacent_difference(
+            hpx::execution::par, src.begin(), src.end(), out.begin());
+        verify_partition_result();
+
+        hpx::fill(hpx::execution::seq, out.begin(), out.end(), T(-1));
+        hpx::adjacent_difference(hpx::execution::par(hpx::execution::task),
+            src.begin(), src.end(), out.begin())
+            .get();
+        verify_partition_result();
+    }
+
     std::size_t const length = 12;
 
     hpx::partitioned_vector<T> v(

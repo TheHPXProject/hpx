@@ -54,13 +54,41 @@ macro(commit_docs message)
       )
     endif()
 
-    # push everything up to github
-    execute_process(
-      COMMAND "${GIT_EXECUTABLE}" push --force
-      WORKING_DIRECTORY "${HPX_BINARY_DIR}/docs/gh-pages"
-      RESULT_VARIABLE git_push_result
-      ERROR_VARIABLE git_push_result_message COMMAND_ECHO STDERR
-    )
+    # Push everything up to github, never forced: another deployment (of another
+    # branch or tag) may have pushed meanwhile, and files kept by hand in the
+    # repository must survive. A rejected push is retried on top of the current
+    # state of the repository.
+    set(git_push_result 1)
+    foreach(attempt RANGE 1 5)
+      execute_process(
+        COMMAND "${GIT_EXECUTABLE}" push
+        WORKING_DIRECTORY "${HPX_BINARY_DIR}/docs/gh-pages"
+        RESULT_VARIABLE git_push_result
+        ERROR_VARIABLE git_push_result_message COMMAND_ECHO STDERR
+      )
+      if("${git_push_result}" EQUAL "0")
+        break()
+      endif()
+      message("Pushing to the GitHub pages branch failed (attempt ${attempt}), "
+              "rebasing on top of the current state: ${git_push_result_message}"
+      )
+      execute_process(
+        COMMAND "${GIT_EXECUTABLE}" pull --rebase
+        WORKING_DIRECTORY "${HPX_BINARY_DIR}/docs/gh-pages"
+        RESULT_VARIABLE git_pull_result
+        ERROR_VARIABLE git_pull_result_message COMMAND_ECHO STDERR
+      )
+      if(NOT "${git_pull_result}" EQUAL "0")
+        execute_process(
+          COMMAND "${GIT_EXECUTABLE}" rebase --abort
+          WORKING_DIRECTORY "${HPX_BINARY_DIR}/docs/gh-pages"
+        )
+        message(
+          FATAL_ERROR
+            "Rebasing on the GitHub pages branch failed: ${git_pull_result_message}."
+        )
+      endif()
+    endforeach()
     if(NOT "${git_push_result}" EQUAL "0")
       message(
         FATAL_ERROR

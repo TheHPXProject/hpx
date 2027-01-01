@@ -76,16 +76,10 @@ namespace hpx::parallel::detail {
         static constexpr std::size_t uninit_len = static_cast<std::size_t>(0);
         static constexpr std::size_t uninit_start_index =
             static_cast<std::size_t>(-1);
-        static constexpr std::size_t uninit_first1 =
-            static_cast<std::size_t>(-1);
-        static constexpr std::size_t uninit_first2 =
-            static_cast<std::size_t>(-1);
 
         std::size_t start = uninit_start;
         std::size_t len = uninit_len;
         std::size_t start_index = uninit_start_index;
-        std::size_t first1 = uninit_first1;
-        std::size_t first2 = uninit_first2;
     };
 
     ///////////////////////////////////////////////////////////////////////////
@@ -120,12 +114,8 @@ namespace hpx::parallel::detail {
             new buffer_type[combiner(len1, len2)]);
         std::shared_ptr<set_chunk_data[]> chunks(new set_chunk_data[cores]);
 
-        // first step, is applied to all partitions
-        auto f1 = [=](set_chunk_data* curr_chunk,
-                      std::size_t const part_size) mutable -> void {
-            HPX_ASSERT(part_size == 1);
-            HPX_UNUSED(part_size);
-
+        // first step, is applied to each chunk of sequence 1
+        auto handle_chunk = [=](set_chunk_data* curr_chunk) mutable -> void {
             // find start in sequence 1
             std::size_t start1 = (curr_chunk - chunks.get()) * step;
             std::size_t end1 =
@@ -136,7 +126,6 @@ namespace hpx::parallel::detail {
                 return;
             }
 
-            bool const first_partition = start1 == 0;
             bool const last_partition = end1 == static_cast<std::size_t>(len1);
 
             auto start_value = HPX_INVOKE(proj1, first1[start1]);
@@ -185,7 +174,7 @@ namespace hpx::parallel::detail {
 
             // find start and end in sequence 2
             std::size_t start2 = 0;
-            if (!first_partition)
+            if (start1 != 0)
             {
                 start2 = detail::lower_bound(
                              first2, first2 + len2, start_value, f, proj2) -
@@ -206,15 +195,24 @@ namespace hpx::parallel::detail {
             auto buffer_dest = buffer.get() + curr_chunk->start;
             auto op_result = setop(first1 + start1, first1 + end1,
                 first2 + start2, first2 + end2, buffer_dest, f);
-            curr_chunk->first1 = op_result.in1 - first1;
-            curr_chunk->first2 = op_result.in2 - first2;
             curr_chunk->len = op_result.out - buffer_dest;
+        };
+
+        // The partitioner applies the chunk size of the given policy to the
+        // array of chunks, so a single partition may hold more than one of
+        // them.
+        auto f1 = [handle_chunk](set_chunk_data* curr_chunk,
+                      std::size_t const part_size) mutable -> void {
+            for (std::size_t i = 0; i != part_size; ++i, ++curr_chunk)
+            {
+                handle_chunk(curr_chunk);
+            }
         };
 
         // second step, is executed after all partitions are done running
 
         // different versions of clang-format produce different formatting
-        auto f2 = [buffer, chunks, cores, first1, first2, dest](
+        auto f2 = [buffer, chunks, cores, first1, len1, first2, len2, dest](
                       auto&&... data) -> result_type {
             static_assert(sizeof...(data) < 2);
 
@@ -222,24 +220,12 @@ namespace hpx::parallel::detail {
             // to futures are invalidated
             util::detail::clear_container(data...);
 
-            // accumulate real length and rightmost positions in input sequences
-            std::size_t first1_pos = 0;
-            std::size_t first2_pos = 0;
-
             set_chunk_data* chunk = chunks.get();
             chunk->start_index = 0;
             for (size_t i = 1; i != cores; ++i)
             {
                 set_chunk_data const* curr_chunk = chunk++;
                 chunk->start_index = curr_chunk->start_index + curr_chunk->len;
-                if (curr_chunk->first1 != static_cast<std::size_t>(-1))
-                {
-                    first1_pos = (std::max) (first1_pos, curr_chunk->first1);
-                }
-                if (curr_chunk->first2 != static_cast<std::size_t>(-1))
-                {
-                    first2_pos = (std::max) (first2_pos, curr_chunk->first2);
-                }
             }
 
             // finally, copy data to destination
@@ -274,15 +260,21 @@ namespace hpx::parallel::detail {
                 parallel::util::
                     foreach_partitioner<hpx::execution::parallel_policy>::call(
                         hpx::execution::par, chunks.get(), cores,
-                        [copy_chunk](set_chunk_data* ch, std::size_t,
-                            std::size_t) { copy_chunk(ch); },
+                        [copy_chunk](set_chunk_data* ch,
+                            std::size_t const part_size, std::size_t) {
+                            for (std::size_t i = 0; i != part_size; ++i, ++ch)
+                            {
+                                copy_chunk(ch);
+                            }
+                        },
                         [](set_chunk_data* last) -> set_chunk_data* {
                             return last;
                         });
             }
 
-            return {std::next(first1, first1_pos),
-                std::next(first2, first2_pos),
+            // The ranges overloads specify the returned input iterators as
+            // last1 and last2, independently of where the operation stopped.
+            return {std::next(first1, len1), std::next(first2, len2),
                 std::next(dest, chunk->start_index + chunk->len)};
         };
 

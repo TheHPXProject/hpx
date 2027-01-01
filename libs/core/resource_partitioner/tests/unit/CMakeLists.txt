@@ -7,11 +7,14 @@
 set(tests
     background_scheduler
     cross_pool_injection
+    default_scheduler_mode
     named_pool_executor
     resource_partitioner_info
     scheduler_binding_check
+    scheduler_pool_pus
     scheduler_priority_check
     scheduling_policy_wiring
+    shared_pu_thread_count
     shutdown_left_work
     shutdown_suspended_pus
     suspend_disabled
@@ -27,13 +30,17 @@ set(tests
 set(background_scheduler_PARAMETERS THREADS_PER_LOCALITY 2)
 
 set(cross_pool_injection_PARAMETERS THREADS_PER_LOCALITY -1 TIMEOUT 300)
+set(default_scheduler_mode_PARAMETERS THREADS_PER_LOCALITY 2)
 set(scheduler_binding_check_PARAMETERS THREADS_PER_LOCALITY -1)
 
 set(named_pool_executor_PARAMETERS THREADS_PER_LOCALITY 4)
 set(resource_partitioner_info_PARAMETERS THREADS_PER_LOCALITY 4)
 set(used_pus_PARAMETERS THREADS_PER_LOCALITY 4 RUN_SERIAL)
 
+set(scheduler_pool_pus_PARAMETERS THREADS_PER_LOCALITY -1)
 set(scheduler_priority_check_PARAMETERS THREADS_PER_LOCALITY -1)
+# passes its own number of threads to hpx::local::init
+set(shared_pu_thread_count_PARAMETERS THREADS_PER_LOCALITY 1)
 # the default pool and two workers of the pool "work"
 set(shutdown_left_work_PARAMETERS THREADS_PER_LOCALITY 3)
 set(shutdown_suspended_pus_PARAMETERS THREADS_PER_LOCALITY 4)

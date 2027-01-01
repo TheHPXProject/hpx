@@ -27,7 +27,10 @@ namespace hpx::util::hardware {
 #else
         struct timespec res;
         clock_gettime(CLOCK_MONOTONIC, &res);
-        return 1000 * res.tv_sec + res.tv_nsec / 1000000;
+        // nanoseconds: the scale of the timestamps is measured over 100 us (see
+        // thread_pool_base::init_pool_time_scale)
+        return static_cast<std::uint64_t>(res.tv_sec) * 1000000000 +
+            static_cast<std::uint64_t>(res.tv_nsec);
 #endif
     }
 }    // namespace hpx::util::hardware

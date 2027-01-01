@@ -338,9 +338,17 @@ namespace hpx::detail {
                         break;
                     }
                 }
-                else if (set_state(s1, s))
+                else
                 {
-                    break;
+                    // Readers still hold the lock, but another thread may be
+                    // waiting in lock_upgrade.
+                    std::unique_lock<mutex_type> lk;
+                    if (set_state(s1, s, lk))
+                    {
+                        HPX_ASSERT_OWNS_LOCK(lk);
+                        shared_cond.notify_all(HPX_MOVE(lk));
+                        break;
+                    }
                 }
                 s = s1;
             }

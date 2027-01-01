@@ -194,17 +194,22 @@ set(hpx_targets hpx wrap_main init plugin component)
 set(hpx_internal_targets hpx_full hpx_interface hpx_interface_wrap_main)
 
 add_library(hpx_interface_auto_wrap_main INTERFACE)
-if(MSVC)
-  # MSVC has no weak symbols, so instead we force-include hpx/hpx_main.hpp into
-  # all C++ sources of the executable, which redefines main() the same way as
-  # explicitly including the header would.
+if(MSVC OR CMAKE_CXX_SIMULATE_ID STREQUAL "MSVC")
+  # The MSVC ABI has no weak symbols (also with clang), so instead we
+  # force-include hpx/hpx_main.hpp into all C++ sources of the executable, which
+  # redefines main() the same way as explicitly including the header would.
+  if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "GNU")
+    set(_force_include "SHELL:-include hpx/hpx_main.hpp")
+  else()
+    set(_force_include "/FIhpx/hpx_main.hpp")
+  endif()
   target_link_libraries(
     hpx_interface_auto_wrap_main INTERFACE hpx_interface_wrap_main
   )
   target_compile_options(
     hpx_interface_auto_wrap_main
     INTERFACE
-      "$<$<AND:${_is_executable},$<COMPILE_LANGUAGE:CXX>>:/FIhpx/hpx_main.hpp>"
+      "$<$<AND:${_is_executable},$<COMPILE_LANGUAGE:CXX>>:${_force_include}>"
   )
   target_compile_definitions(
     hpx_interface_auto_wrap_main
@@ -446,7 +451,7 @@ foreach(lib ${HPX_LIBS})
 
     target_include_directories(hpx_${lib}_module PUBLIC
         $<BUILD_INTERFACE:${lib_module_basedir}>
-        $<INSTALL_INTERFACE:${CMAKE_INSTALL_LIBDIR}/cxx>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_LIBDIR}/cmake/${HPX_PACKAGE_NAME}/${lib}>
     )
 
     # Clang emits DWARF-5 records while compiling the TracyClient library
@@ -550,10 +555,6 @@ if(TARGET STDEXEC::stdexec)
   target_link_libraries(hpx_core INTERFACE STDEXEC::stdexec)
 endif()
 
-if(HPX_WITH_PARCELPORT_GASNET AND GASNET_LIBRARY_DIRS)
-  target_link_directories(hpx_core PUBLIC ${GASNET_LIBRARY_DIRS})
-endif()
-
 if(HPX_WITH_MODULES_AS_STATIC_LIBRARIES OR HPX_WITH_STATIC_LINKING)
   target_link_libraries(hpx_core PUBLIC hpx_public_flags)
   target_link_libraries(hpx_core PUBLIC hpx_base_libraries)
@@ -572,5 +573,7 @@ endif()
 if(("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU") OR ("${CMAKE_CXX_COMPILER_ID}"
                                                    STREQUAL "Clang")
 )
-  target_compile_definitions(hpx_core PUBLIC _GLIBCXX_USE_TBB_PAR_BACKEND=0)
+  target_compile_definitions(
+    hpx_public_flags INTERFACE _GLIBCXX_USE_TBB_PAR_BACKEND=0
+  )
 endif()

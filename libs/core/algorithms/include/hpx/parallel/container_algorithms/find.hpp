@@ -2008,6 +2008,7 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/find.hpp>
 
+#include <functional>
 #include <iterator>
 #include <ranges>
 #include <type_traits>
@@ -2123,8 +2124,11 @@ namespace hpx::ranges {
                 hpx::is_execution_policy_v<ExPolicy> &&
                 std::sentinel_for<Sent, Iter> &&
                 hpx::parallel::traits::is_projected_v<Proj, Iter> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<Iter>::value_type
+                hpx::parallel::traits::is_indirect_callable_v<ExPolicy,
+                    std::conditional_t<std::is_lvalue_reference_v<Pred>,
+                        std::reference_wrapper<std::remove_reference_t<Pred>>,
+                        Pred>,
+                    hpx::parallel::traits::projected<Proj, Iter>
                 >
             )
         // clang-format on
@@ -2147,10 +2151,9 @@ namespace hpx::ranges {
                 hpx::is_execution_policy_v<ExPolicy> &&
                 std::ranges::range<Rng> &&
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<
-                        std::ranges::iterator_t<Rng>
-                    >::value_type
+                hpx::parallel::traits::is_indirect_callable_v<
+                    ExPolicy, Pred,
+                    hpx::parallel::traits::projected_range<Proj, Rng>
                 >
             )
         static hpx::parallel::util::detail::algorithm_result_t<ExPolicy,
@@ -2174,8 +2177,9 @@ namespace hpx::ranges {
             requires(
                 std::sentinel_for<Sent, Iter> &&
                 hpx::parallel::traits::is_projected_v<Proj, Iter> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<Iter>::value_type
+                hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Pred,
+                    hpx::parallel::traits::projected<Proj, Iter>
                 >
             )
         // clang-format on
@@ -2195,10 +2199,10 @@ namespace hpx::ranges {
             requires(
                 std::ranges::range<Rng> &&
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<
-                        std::ranges::iterator_t<Rng>
-                    >::value_type>
+                hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Pred,
+                    hpx::parallel::traits::projected_range<Proj, Rng>
+                >
             )
         // clang-format on
         static std::ranges::iterator_t<Rng> invoke_default(
@@ -2228,8 +2232,9 @@ namespace hpx::ranges {
                 hpx::is_execution_policy_v<ExPolicy> &&
                 std::sentinel_for<Sent, Iter> &&
                 hpx::parallel::traits::is_projected_v<Proj, Iter> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<Iter>::value_type
+                hpx::parallel::traits::is_indirect_callable_v<
+                    ExPolicy, Pred,
+                    hpx::parallel::traits::projected<Proj, Iter>
                 >
             )
         // clang-format on
@@ -2252,10 +2257,9 @@ namespace hpx::ranges {
                 hpx::is_execution_policy_v<ExPolicy> &&
                 std::ranges::range<Rng> &&
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<
-                        std::ranges::iterator_t<Rng>
-                    >::value_type
+                hpx::parallel::traits::is_indirect_callable_v<
+                    ExPolicy, Pred,
+                    hpx::parallel::traits::projected_range<Proj, Rng>
                 >
             )
         // clang-format on
@@ -2280,8 +2284,9 @@ namespace hpx::ranges {
             requires(
                 std::sentinel_for<Sent, Iter> &&
                 hpx::parallel::traits::is_projected_v<Proj, Iter> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<Iter>::value_type
+                hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Pred,
+                    hpx::parallel::traits::projected<Proj, Iter>
                 >
             )
         // clang-format on
@@ -2301,10 +2306,9 @@ namespace hpx::ranges {
             requires(
                 std::ranges::range<Rng> &&
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<
-                        std::ranges::iterator_t<Rng>
-                    >::value_type
+                hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Pred,
+                    hpx::parallel::traits::projected_range<Proj, Rng>
                 >
             )
         // clang-format on
@@ -2740,8 +2744,11 @@ namespace hpx::ranges {
                 hpx::is_execution_policy_v<ExPolicy> &&
                 std::sentinel_for<Sent, Iter> &&
                 hpx::parallel::traits::is_projected_v<Proj, Iter> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<Iter>::value_type
+                hpx::parallel::traits::is_indirect_callable_v<ExPolicy,
+                    std::conditional_t<std::is_lvalue_reference_v<Pred>,
+                        std::reference_wrapper<std::remove_reference_t<Pred>>,
+                        Pred>,
+                    hpx::parallel::traits::projected<Proj, Iter>
                 >
             )
         // clang-format on
@@ -2768,10 +2775,8 @@ namespace hpx::ranges {
                 hpx::is_execution_policy_v<ExPolicy> &&
                 std::ranges::range<Rng> &&
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<
-                        std::ranges::iterator_t<Rng>
-                    >::value_type
+                hpx::parallel::traits::is_indirect_callable_v<ExPolicy, Pred,
+                    hpx::parallel::traits::projected_range<Proj, Rng>
                 >
             )
         // clang-format on
@@ -2803,8 +2808,9 @@ namespace hpx::ranges {
             requires(
                 std::sentinel_for<Sent, Iter> &&
                 hpx::parallel::traits::is_projected_v<Proj, Iter> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<Iter>::value_type
+                hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Pred,
+                    hpx::parallel::traits::projected<Proj, Iter>
                 >
             )
         // clang-format on
@@ -2826,10 +2832,10 @@ namespace hpx::ranges {
             requires(
                 std::ranges::range<Rng> &&
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<
-                        std::ranges::iterator_t<Rng>
-                    >::value_type>
+                hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Pred,
+                    hpx::parallel::traits::projected_range<Proj, Rng>
+                >
             )
         // clang-format on
         static hpx::ranges::subrange_t<std::ranges::iterator_t<Rng>,
@@ -2863,8 +2869,8 @@ namespace hpx::ranges {
                 hpx::is_execution_policy_v<ExPolicy> &&
                 std::sentinel_for<Sent, Iter> &&
                 hpx::parallel::traits::is_projected_v<Proj, Iter> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<Iter>::value_type
+                hpx::parallel::traits::is_indirect_callable_v<ExPolicy, Pred,
+                    hpx::parallel::traits::projected<Proj, Iter>
                 >
             )
         // clang-format on
@@ -2891,10 +2897,8 @@ namespace hpx::ranges {
                 hpx::is_execution_policy_v<ExPolicy> &&
                 std::ranges::range<Rng> &&
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<
-                        std::ranges::iterator_t<Rng>
-                    >::value_type
+                hpx::parallel::traits::is_indirect_callable_v<ExPolicy, Pred,
+                    hpx::parallel::traits::projected_range<Proj, Rng>
                 >
             )
         // clang-format on
@@ -2926,8 +2930,9 @@ namespace hpx::ranges {
             requires(
                 std::sentinel_for<Sent, Iter> &&
                 hpx::parallel::traits::is_projected_v<Proj, Iter> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<Iter>::value_type
+                hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Pred,
+                    hpx::parallel::traits::projected<Proj, Iter>
                 >
             )
         // clang-format on
@@ -2949,10 +2954,9 @@ namespace hpx::ranges {
             requires(
                 std::ranges::range<Rng> &&
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<
-                        std::ranges::iterator_t<Rng>
-                    >::value_type
+                hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Pred,
+                    hpx::parallel::traits::projected_range<Proj, Rng>
                 >
             )
         // clang-format on

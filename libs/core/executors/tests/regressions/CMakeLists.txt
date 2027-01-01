@@ -12,6 +12,8 @@ set(tests
     fork_join_with_result
     future_then_async_executor
     hierarchical_spawning_7887
+    hierarchical_spawning_failed_launch
+    hierarchical_spawning_stacksize
     parallel_executor_1781
     pu_count_6184
     wrapping_executor
@@ -45,7 +47,10 @@ endforeach()
 
 if(HPX_WITH_COMPILE_ONLY_TESTS)
   set(compile_tests)
-  if(HPX_WITH_CUDA OR HPX_WITH_HIP)
+  # stdexec can't be compiled by nvcc with MSVC as the host compiler
+  if((HPX_WITH_CUDA OR HPX_WITH_HIP) AND NOT (MSVC AND CMAKE_CUDA_COMPILER_ID
+                                                       STREQUAL "NVIDIA")
+  )
     list(APPEND compile_tests service_executor_cuda)
     set(service_executor_cuda_CUDA ON)
   endif()

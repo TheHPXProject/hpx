@@ -160,6 +160,7 @@ namespace hpx {
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/upper_lower_bound.hpp>
@@ -202,8 +203,14 @@ namespace hpx::parallel {
                     return false;
                 }
 
-                auto&& value1 = HPX_INVOKE(proj1, *first1);
-                auto&& value2 = HPX_INVOKE(proj2, *first2);
+                // keep the elements alive, the projections may return references
+                // to them even if the iterators return temporaries
+                auto&& element1 = *first1;
+                auto&& element2 = *first2;
+                auto&& value1 = HPX_INVOKE(
+                    proj1, HPX_FORWARD(decltype(element1), element1));
+                auto&& value2 = HPX_INVOKE(
+                    proj2, HPX_FORWARD(decltype(element2), element2));
 
                 if (HPX_INVOKE(f, value2, value1))
                 {
@@ -233,8 +240,14 @@ namespace hpx::parallel {
                     return false;
                 }
 
-                auto&& value1 = HPX_INVOKE(proj1, *first1);
-                auto&& value2 = HPX_INVOKE(proj2, *first2);
+                // keep the elements alive, the projections may return references
+                // to them even if the iterators return temporaries
+                auto&& element1 = *first1;
+                auto&& element2 = *first2;
+                auto&& value1 = HPX_INVOKE(
+                    proj1, HPX_FORWARD(decltype(element1), element1));
+                auto&& value2 = HPX_INVOKE(
+                    proj2, HPX_FORWARD(decltype(element2), element2));
 
                 if (HPX_INVOKE(f, value2, value1))
                 {
@@ -299,7 +312,10 @@ namespace hpx::parallel {
 
                 util::cancellation_token<> tok;
 
-                auto f1 = [first1, last1, first2, last2, tok,
+                // last1 may be a sentinel, upper bounds need an iterator
+                Iter1 const end1 = detail::advance_to_sentinel(first1, last1);
+
+                auto f1 = [first1, last1, end1, first2, last2, tok,
                               f = HPX_FORWARD(F, f),
                               proj1 = HPX_FORWARD(Proj1, proj1),
                               proj2 = HPX_FORWARD(Proj2, proj2)](
@@ -307,22 +323,29 @@ namespace hpx::parallel {
                     -> intermediate_result_t {
                     Iter2 part_end = detail::next(part_begin, part_count);
 
-                    auto value = HPX_INVOKE(proj2, *part_begin);
                     if (first2 != part_begin && part_count > 1)
                     {
+                        auto&& element = *part_begin;
+                        auto&& value = HPX_INVOKE(
+                            proj2, HPX_FORWARD(decltype(element), element));
                         part_begin = detail::upper_bound(
                             part_begin, part_end, value, f, proj2, tok);
                         if (tok.was_cancelled())
                         {
                             return false;
                         }
-                        if (part_begin == part_end)
+                        if (part_begin == part_end && part_end == last2)
                         {
                             return true;
                         }
-                        value = HPX_INVOKE(proj2, *part_begin);
+                        // the chunk only consists of elements covered by the
+                        // previous chunk; the run of equal elements that
+                        // starts at the next chunk still has to be verified
                     }
 
+                    auto&& element = *part_begin;
+                    auto&& value = HPX_INVOKE(
+                        proj2, HPX_FORWARD(decltype(element), element));
                     Iter1 low = detail::lower_bound(
                         first1, last1, value, f, proj1, tok);
                     if (tok.was_cancelled())
@@ -337,10 +360,12 @@ namespace hpx::parallel {
                         return false;
                     }
 
-                    Iter1 high = last1;
+                    Iter1 high = end1;
                     if (part_end != last2)
                     {
-                        auto&& value1 = HPX_INVOKE(proj2, *part_end);
+                        auto&& boundary = *part_end;
+                        auto&& value1 = HPX_INVOKE(
+                            proj2, HPX_FORWARD(decltype(boundary), boundary));
 
                         high = detail::upper_bound(
                             low, last1, value1, f, proj1, tok);

@@ -63,9 +63,9 @@ string(TIMESTAMP HPX_COPYRIGHT_YEAR "%Y")
 # ##############################################################################
 set(HPX_VERSION_MAJOR 2)
 set(HPX_VERSION_MINOR 0)
-set(HPX_VERSION_SUBMINOR 0)
-set(HPX_VERSION_DATE 20261031)
-set(HPX_VERSION_TAG "")
+set(HPX_VERSION_SUBMINOR 1)
+set(HPX_VERSION_DATE 20261231)
+set(HPX_VERSION_TAG "-rc1")
 
 set(HPX_VERSION
     "${HPX_VERSION_MAJOR}.${HPX_VERSION_MINOR}.${HPX_VERSION_SUBMINOR}"
@@ -1214,6 +1214,10 @@ if(HPX_WITH_TRACY)
     HPX_WITH_TRACY_TAG STRING "Tracy repository tag or branch" "v0.14.1"
     CATEGORY "Profiling"
   )
+  hpx_option(
+    HPX_WITH_TRACY_VERBOSE BOOL
+    "Enable verbose Tracy diagnostics in Debug builds" OFF CATEGORY "Profiling"
+  )
 endif()
 
 # Per-subsystem tracing gates, compiled out when OFF so a user profiling one
@@ -1462,24 +1466,9 @@ if(HPX_WITH_NETWORKING)
     hpx_add_config_define(HPX_HAVE_PARCELPORT_LCW_PCOUNTER)
   endif()
 
-  hpx_option(
-    HPX_WITH_PARCELPORT_GASNET BOOL "Enable the GASNET based parcelport." OFF
-    CATEGORY "Parcelport"
-  )
-  hpx_option(
-    HPX_WITH_FETCH_GASNET
-    BOOL
-    "Use FetchContent to fetch GASNET. By default an installed GASNET will be used. (default: OFF)."
-    OFF
-    CATEGORY "Build Targets"
-    ADVANCED
-  )
   if(HPX_WITH_PARCELPORT_GASNET)
-    hpx_add_config_define(HPX_HAVE_PARCELPORT_GASNET)
-    hpx_option(
-      HPX_WITH_PARCELPORT_GASNET_CONDUIT STRING
-      "Define which conduit to use for the gasnet parcelport" "udp"
-      STRINGS "smp;udp;mpi;ofi;ucx"
+    hpx_error(
+      "The GASNet parcelport was removed from HPX V2.0.1, please use another parcelport or HPX V2.1.0 or newer."
     )
   endif()
 
@@ -1520,10 +1509,7 @@ else(HPX_WITH_NETWORKING)
   )
 endif(HPX_WITH_NETWORKING)
 
-if((HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_MPI)
-   OR HPX_WITH_ASYNC_MPI
-   OR ("${HPX_WITH_PARCELPORT_GASNET_CONDUIT}" STREQUAL "mpi")
-)
+if((HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_MPI) OR HPX_WITH_ASYNC_MPI)
   # mpi parcelport settings
   hpx_option(
     HPX_WITH_PARCELPORT_MPI_ENV
@@ -1562,9 +1548,6 @@ if((HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_MPI)
     # hpx_add_compile_flag() below does not add the extra options to the top
     # level directory
     hpx_add_config_define(OMPI_IMPORTS)
-    if(HPX_WITH_CUDA)
-      hpx_add_config_cond_define(NOMINMAX)
-    endif()
   endif()
 endif()
 
@@ -2592,10 +2575,7 @@ add_hpx_library_headers_noglob(hpx_external)
 # Setup plugins (set here cause if we include it inside plugins, it will not be
 # defined in src/CMakeLists.txt where we call add_static_parcelports)
 include(HPX_SetupMPI) # must come before APEX
-if((HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_MPI)
-   OR HPX_WITH_ASYNC_MPI
-   OR ("${HPX_WITH_PARCELPORT_GASNET_CONDUIT}" STREQUAL "mpi")
-)
+if((HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_MPI) OR HPX_WITH_ASYNC_MPI)
   hpx_setup_mpi()
 endif()
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_LCI)
@@ -2605,10 +2585,6 @@ endif()
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_LCW)
   include(HPX_SetupLCW)
   hpx_setup_lcw()
-endif()
-if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_GASNET)
-  include(HPX_SetupGasnet)
-  hpx_setup_gasnet()
 endif()
 
 # Setup packages and subprojects
@@ -3041,6 +3017,13 @@ install(
 install(
   FILES "${PROJECT_SOURCE_DIR}/LICENSE_1_0.txt"
   DESTINATION ${CMAKE_INSTALL_DATADIR}/hpx
+  COMPONENT license
+)
+
+# license text in the location defined by REUSE (https://reuse.software/)
+install(
+  FILES "${PROJECT_SOURCE_DIR}/LICENSES/BSL-1.0.txt"
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/hpx/LICENSES
   COMPONENT license
 )
 

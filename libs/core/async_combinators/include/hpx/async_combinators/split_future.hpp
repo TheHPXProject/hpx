@@ -105,8 +105,18 @@ namespace hpx {
                     [&]() {
                         using result_type = traits::future_traits_t<T>;
                         result_type* result = state->get_result();
-                        this->base_type::set_value(
-                            HPX_MOVE(hpx::get<I>(*result)));
+                        if constexpr (traits::is_unique_future_v<
+                                          std::decay_t<T>>)
+                        {
+                            this->base_type::set_value(
+                                HPX_MOVE(hpx::get<I>(*result)));
+                        }
+                        else
+                        {
+                            // shared_future shares state across copies
+                            this->base_type::set_value(hpx::get<I>(
+                                static_cast<result_type const&>(*result)));
+                        }
                     },
                     [&](std::exception_ptr ep) {
                         this->base_type::set_exception(HPX_MOVE(ep));
@@ -251,7 +261,17 @@ namespace hpx {
                                 "split_continuation::on_ready",
                                 "index out of bounds");
                         }
-                        this->base_type::set_value(HPX_MOVE((*result)[i]));
+                        if constexpr (traits::is_unique_future_v<
+                                          std::decay_t<T>>)
+                        {
+                            this->base_type::set_value(HPX_MOVE((*result)[i]));
+                        }
+                        else
+                        {
+                            // shared_future shares state across copies
+                            this->base_type::set_value(
+                                static_cast<result_type const&>(*result)[i]);
+                        }
                     },
                     [&](std::exception_ptr ep) {
                         this->base_type::set_exception(HPX_MOVE(ep));

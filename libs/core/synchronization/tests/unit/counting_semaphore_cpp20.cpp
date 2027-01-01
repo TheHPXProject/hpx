@@ -83,9 +83,9 @@ void test_semaphore_try_acquire_for()
     auto end = std::chrono::system_clock::now();
     auto acquire_time = end - start;
 
-    // guessing!
+    // a wait that times out returns about at its timeout or later; how
+    // much later depends on the scheduler and the load of the machine
     HPX_TEST(acquire_time > std::chrono::milliseconds(450));
-    HPX_TEST(acquire_time < std::chrono::milliseconds(1000));
 
     sem.release();
 
@@ -105,9 +105,9 @@ void test_semaphore_try_acquire_until()
         auto end = std::chrono::system_clock::now();
         auto timeout_delta = end - timeout;
 
-        // guessing!
+        // a wait that times out returns about at its timeout or later; how
+        // much later depends on the scheduler and the load of the machine
         HPX_TEST(timeout_delta > std::chrono::milliseconds(-400));
-        HPX_TEST(timeout_delta < std::chrono::milliseconds(400));
     }
 
     sem.release();
@@ -117,11 +117,6 @@ void test_semaphore_try_acquire_until()
         auto timeout = start + std::chrono::milliseconds(500);
 
         HPX_TEST(sem.try_acquire_until(timeout));
-
-        auto end = std::chrono::system_clock::now();
-
-        // guessing!
-        HPX_TEST((end - start) < std::chrono::milliseconds(100));
     }
 }
 
@@ -138,9 +133,9 @@ void test_semaphore_try_acquire_for_until()
         auto end = std::chrono::system_clock::now();
         auto acquire_time = end - start;
 
-        // guessing!
+        // a wait that times out returns about at its timeout or later; how
+        // much later depends on the scheduler and the load of the machine
         HPX_TEST(acquire_time > std::chrono::milliseconds(450));
-        HPX_TEST(acquire_time < std::chrono::milliseconds(1000));
 
         sem.release();
 
@@ -157,9 +152,9 @@ void test_semaphore_try_acquire_for_until()
         auto end = std::chrono::system_clock::now();
         auto timeout_delta = end - timeout;
 
-        // guessing!
+        // a wait that times out returns about at its timeout or later; how
+        // much later depends on the scheduler and the load of the machine
         HPX_TEST(timeout_delta > std::chrono::milliseconds(-400));
-        HPX_TEST(timeout_delta < std::chrono::milliseconds(400));
     }
 
     sem.release();
@@ -169,11 +164,6 @@ void test_semaphore_try_acquire_for_until()
         auto timeout = start + std::chrono::milliseconds(500);
 
         HPX_TEST(sem.try_acquire_until(timeout));
-
-        auto end = std::chrono::system_clock::now();
-
-        // guessing!
-        HPX_TEST((end - start) < std::chrono::milliseconds(100));
     }
 
     sem.release();

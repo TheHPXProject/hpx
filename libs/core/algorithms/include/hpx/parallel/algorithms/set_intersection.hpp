@@ -187,6 +187,7 @@ namespace hpx {
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/set_operation.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
@@ -214,8 +215,14 @@ namespace hpx::parallel {
         {
             while (first1 != last1 && first2 != last2)
             {
-                auto&& value1 = HPX_INVOKE(proj1, *first1);
-                auto&& value2 = HPX_INVOKE(proj2, *first2);
+                // keep the elements alive, the projections may return references
+                // to them even if the iterators return temporaries
+                auto&& element1 = *first1;
+                auto&& element2 = *first2;
+                auto&& value1 = HPX_INVOKE(
+                    proj1, HPX_FORWARD(decltype(element1), element1));
+                auto&& value2 = HPX_INVOKE(
+                    proj2, HPX_FORWARD(decltype(element2), element2));
 
                 if (HPX_INVOKE(comp, value1, value2))
                 {
@@ -250,9 +257,15 @@ namespace hpx::parallel {
             sequential(ExPolicy, Iter1 first1, Sent1 last1, Iter2 first2,
                 Sent2 last2, Iter3 dest, F&& f, Proj1&& proj1, Proj2&& proj2)
             {
-                return sequential_set_intersection(first1, last1, first2, last2,
-                    dest, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
+                auto result = sequential_set_intersection(first1, last1, first2,
+                    last2, dest, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
                     HPX_FORWARD(Proj2, proj2));
+
+                // the loop stops as soon as one input is exhausted, but the
+                // returned input iterators must point to the end of both
+                return {detail::advance_to_sentinel(result.in1, last1),
+                    detail::advance_to_sentinel(result.in2, last2),
+                    HPX_MOVE(result.out)};
             }
 
             template <typename ExPolicy, typename Iter1, typename Sent1,
@@ -280,10 +293,14 @@ namespace hpx::parallel {
                     using result =
                         util::detail::algorithm_result<ExPolicy, result_type>;
 
+                    // like the sequential version, return the end of both
+                    // inputs
                     if (first1 == last1 || first2 == last2)
                     {
-                        return result::get(result_type{HPX_MOVE(first1),
-                            HPX_MOVE(first2), HPX_MOVE(dest)});
+                        return result::get(result_type{
+                            detail::advance_to_sentinel(first1, last1),
+                            detail::advance_to_sentinel(first2, last2),
+                            HPX_MOVE(dest)});
                     }
                 }
 
@@ -297,8 +314,8 @@ namespace hpx::parallel {
                 };
 
                 // perform required set operation for one chunk
-                auto f2 = [proj1, proj2](Iter1 part_first1, Sent1 part_last1,
-                              Iter2 part_first2, Sent2 part_last2,
+                auto f2 = [proj1, proj2](Iter1 part_first1, Iter1 part_last1,
+                              Iter2 part_first2, Iter2 part_last2,
                               buffer_type* d, func_type const& f) {
                     return sequential_set_intersection(part_first1, part_last1,
                         part_first2, part_last2, d, f, proj1, proj2);

@@ -32,10 +32,10 @@ typedef stream<array<char>> array_stream;
 typedef stream_buffer<array<char>> array_streambuf;
 
 #if defined(HPX_IOSTREAM_HAVE_WIDE_STREAMS)
-typedef stream<warray_source<wchar_t>> array_wistream;
-typedef stream<warray_sink<wchar_t>> array_wostream;
-typedef stream<warray<wchar_t>> array_wstream;
-typedef stream_buffer<warray<wchar_t>> array_wstreambuf;
+typedef stream<array_source<wchar_t>> array_wistream;
+typedef stream<array_sink<wchar_t>> array_wostream;
+typedef stream<array<wchar_t>> array_wstream;
+typedef stream_buffer<array<wchar_t>> array_wstreambuf;
 #endif
 
 typedef io::filtering_stream<seekable> filtering_iostream;

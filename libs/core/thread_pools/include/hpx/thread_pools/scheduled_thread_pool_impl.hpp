@@ -1,5 +1,5 @@
 //  Copyright (c) 2017 Shoshana Jakobovits
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -31,6 +31,7 @@
 #include <exception>
 #include <functional>
 #include <iosfwd>
+#include <latch>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -174,6 +175,16 @@ namespace hpx::threads::detail {
     template <typename Scheduler>
     bool scheduled_thread_pool<Scheduler>::is_busy()
     {
+        // After a fatal error (see report_error) all workers leave their
+        // scheduling loops without running the threads that are left. Nothing
+        // will run those threads any more, so waiting for them would never
+        // end.
+        if (sched_->Scheduler::get_minmax_state().first >=
+            hpx::state::terminating)
+        {
+            return false;
+        }
+
         // If we are currently on an HPX thread, which runs on the current pool,
         // we ignore it for the purposes of checking if the pool is busy (i.e.
         // this returns true only if there is *other* work left on this pool).
@@ -282,6 +293,20 @@ namespace hpx::threads::detail {
     }
 
     template <typename Scheduler>
+    struct scheduled_thread_pool<Scheduler>::startup_state
+    {
+        explicit startup_state(std::size_t workers)
+          : ready(static_cast<std::ptrdiff_t>(workers))
+        {
+        }
+
+        std::latch ready;
+        std::latch release{1};
+        // Written by the caller before releasing the workers.
+        bool cancelled = false;
+    };
+
+    template <typename Scheduler>
     bool hpx::threads::detail::scheduled_thread_pool<Scheduler>::run(
         std::unique_lock<std::mutex>& l, std::size_t pool_threads)
     {
@@ -312,7 +337,7 @@ namespace hpx::threads::detail {
 
         // run threads and wait for initialization to complete
         std::size_t thread_num = 0;
-        auto const startup = std::make_shared<util::barrier>(pool_threads + 1);
+        auto const startup = std::make_shared<startup_state>(pool_threads);
         try
         {
             topology const& topo = create_topology();
@@ -342,21 +367,29 @@ namespace hpx::threads::detail {
             }
 
             // wait for all threads to have started up
-            startup->wait();
+            startup->ready.wait();
 
             HPX_ASSERT(
                 pool_threads == static_cast<std::size_t>(thread_count_.load()));
+            startup->release.count_down();
         }
         catch (std::exception const& e)
         {
             LTM_(always).format(
                 "run: {} failed with: {}", id_.name(), e.what());
 
-            // trigger the barrier
-            while (thread_num-- != 0)
-                startup->wait();
-
-            stop_locked(l);
+            // Release only the workers that were launched. They exit
+            // without entering the scheduling loop.
+            startup->ready.count_down(
+                static_cast<std::ptrdiff_t>(pool_threads - thread_num));
+            startup->ready.wait();
+            startup->cancelled = true;
+            startup->release.count_down();
+            for (std::size_t i = 0; i != thread_num; ++i)
+            {
+                unlock_guard<std::unique_lock<std::mutex>> ul(l);
+                remove_processing_unit_internal(i);
+            }
             threads_.clear();
 
             return false;
@@ -402,23 +435,38 @@ namespace hpx::threads::detail {
     template <typename Scheduler>
     void scheduled_thread_pool<Scheduler>::suspend_internal(error_code& ec)
     {
-        util::yield_while(
-            [this]() {
-                return this->sched_->Scheduler::get_thread_count() >
-                    this->get_background_thread_count();
-            },
-            "scheduled_thread_pool::suspend_internal");
+        auto const has_threads = [this]() {
+            return this->sched_->Scheduler::get_thread_count() >
+                this->get_background_thread_count();
+        };
 
-        for (std::size_t i = 0; i != threads_.size(); ++i)
+        while (true)
         {
-            hpx::state expected = hpx::state::running;
-            sched_->Scheduler::get_state(i).compare_exchange_strong(
-                expected, hpx::state::pre_sleep);
-        }
+            util::yield_while(
+                has_threads, "scheduled_thread_pool::suspend_internal");
 
-        for (std::size_t i = 0; i != threads_.size(); ++i)
-        {
-            suspend_processing_unit_direct(i, ec);
+            for (std::size_t i = 0; i != threads_.size(); ++i)
+            {
+                hpx::state expected = hpx::state::running;
+                sched_->Scheduler::get_state(i).compare_exchange_strong(
+                    expected, hpx::state::pre_sleep);
+            }
+
+            for (std::size_t i = 0; i != threads_.size(); ++i)
+            {
+                suspend_processing_unit_direct(i, ec);
+                if (ec)
+                    return;
+            }
+
+            // no thread can move between queues while all workers sleep, so
+            // this count is exact
+            if (!has_threads())
+                return;
+
+            resume_internal(true, ec);
+            if (ec)
+                return;
         }
     }
 
@@ -439,13 +487,13 @@ namespace hpx::threads::detail {
     template <typename Scheduler>
     void hpx::threads::detail::scheduled_thread_pool<Scheduler>::thread_func(
         std::size_t thread_num, std::size_t global_thread_num,
-        std::shared_ptr<util::barrier> const& startup)
+        std::shared_ptr<startup_state> const& startup)
     {
         topology const& topo = create_topology();
 
-        // Set the affinity for the current thread.
-        threads::mask_cref_type mask =
-            affinity_data_.get_pu_mask(topo, global_thread_num);
+        // Set the affinity for the current thread, unless it is not bound.
+        threads::mask_type const mask =
+            affinity_data_.get_binding_mask(topo, global_thread_num);
 
         if (LHPX_ENABLED(debug))
             topo.write_to_log();
@@ -495,8 +543,14 @@ namespace hpx::threads::detail {
             state.exchange(hpx::state::running);
         HPX_ASSERT(oldstate <= hpx::state::running);
 
-        // wait for all threads to start up before starting HPX work
-        startup->wait();
+        startup->ready.count_down();
+        startup->release.wait();
+        if (startup->cancelled)
+        {
+            --thread_count_;
+            state.store(hpx::state::stopped);
+            return;
+        }
 
         LTM_(info).format(
             "thread_func: {} starting OS thread: {}", id_.name(), thread_num);
@@ -639,6 +693,23 @@ namespace hpx::threads::detail {
             }
         }
 
+        // A thread created from outside the workers of this pool can arrive
+        // while the last worker leaves (see begin_outside_creation); an HPX
+        // thread of this pool keeps its worker in the scheduling loop
+        bool const from_outside =
+            !(threads::get_self_ptr() && hpx::this_thread::get_pool() == this);
+        if (from_outside && !sched_->Scheduler::begin_outside_creation())
+        {
+            HPX_THROWS_IF(ec, hpx::error::invalid_status,
+                "thread_pool<Scheduler>::create_thread",
+                "runtime is being shut down, not creating any new threads");
+            return;
+        }
+        auto const end_outside_creation = hpx::experimental::scope_exit([&] {
+            if (from_outside)
+                sched_->Scheduler::end_outside_creation();
+        });
+
         if (data.schedulehint.runs_as_child_mode() ==
                 hpx::threads::thread_execution_hint::run_as_child &&
             !sched_->Scheduler::supports_direct_execution())
@@ -679,6 +750,23 @@ namespace hpx::threads::detail {
                 return invalid_thread_id;
             }
         }
+
+        // A thread created from outside the workers of this pool can arrive
+        // while the last worker leaves (see begin_outside_creation); an HPX
+        // thread of this pool keeps its worker in the scheduling loop
+        bool const from_outside =
+            !(threads::get_self_ptr() && hpx::this_thread::get_pool() == this);
+        if (from_outside && !sched_->Scheduler::begin_outside_creation())
+        {
+            HPX_THROWS_IF(ec, hpx::error::invalid_status,
+                "thread_pool<Scheduler>::create_work",
+                "runtime is being shut down, not creating any new threads");
+            return invalid_thread_id;
+        }
+        auto const end_outside_creation = hpx::experimental::scope_exit([&] {
+            if (from_outside)
+                sched_->Scheduler::end_outside_creation();
+        });
 
         if (data.schedulehint.runs_as_child_mode() ==
                 hpx::threads::thread_execution_hint::run_as_child &&
@@ -1699,11 +1787,14 @@ namespace hpx::threads::detail {
 
         if (reset)
         {
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::exec_times_,
-                &scheduling_counter_data::reset_creation_idle_rate_time_);
+            // Copy tfunc first: a worker adds a phase to exec before it
+            // updates tfunc, so a phase that ends between the two copies
+            // can then only make the next idle time larger, not negative.
             copy_projected(counter_data_.begin(), counter_data_.end(),
                 counter_data_.begin(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::reset_creation_idle_rate_time_total_);
+            copy_projected(counter_data_.begin(), counter_data_.end(),
+                counter_data_.begin(), &scheduling_counter_data::exec_times_,
                 &scheduling_counter_data::reset_creation_idle_rate_time_);
         }
 
@@ -1713,10 +1804,11 @@ namespace hpx::threads::detail {
         exec_total -= reset_exec_total;
         tfunc_total -= reset_tfunc_total;
 
-        if (tfunc_total == exec_total)    // avoid division by zero
+        // The two times are read separately while the workers update them,
+        // so exec can be a little larger than tfunc. Treat that like no idle
+        // time, which also avoids a division by zero.
+        if (tfunc_total <= exec_total)
             return 10000LL;
-
-        HPX_ASSERT(tfunc_total > exec_total);
 
         double const percent =
             (creation_total / double(tfunc_total - exec_total));
@@ -1746,11 +1838,14 @@ namespace hpx::threads::detail {
 
         if (reset)
         {
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::exec_times_,
-                &scheduling_counter_data::reset_cleanup_idle_rate_time_);
+            // Copy tfunc first: a worker adds a phase to exec before it
+            // updates tfunc, so a phase that ends between the two copies
+            // can then only make the next idle time larger, not negative.
             copy_projected(counter_data_.begin(), counter_data_.end(),
                 counter_data_.begin(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::reset_cleanup_idle_rate_time_total_);
+            copy_projected(counter_data_.begin(), counter_data_.end(),
+                counter_data_.begin(), &scheduling_counter_data::exec_times_,
                 &scheduling_counter_data::reset_cleanup_idle_rate_time_);
         }
 
@@ -1760,10 +1855,11 @@ namespace hpx::threads::detail {
         exec_total -= reset_exec_total;
         tfunc_total -= reset_tfunc_total;
 
-        if (tfunc_total == exec_total)    // avoid division by zero
+        // The two times are read separately while the workers update them,
+        // so exec can be a little larger than tfunc. Treat that like no idle
+        // time, which also avoids a division by zero.
+        if (tfunc_total <= exec_total)
             return 10000LL;
-
-        HPX_ASSERT(tfunc_total > exec_total);
 
         double const percent =
             (cleanup_total / double(tfunc_total - exec_total));
@@ -1885,11 +1981,18 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::get_scheduler_utilization()
         const
     {
+        // no worker runs before run() and after stop()
+        std::int64_t const count = thread_count_.load();
+        if (count == 0)
+        {
+            return 0;
+        }
+
         return (accumulate_projected(counter_data_.begin(), counter_data_.end(),
                     static_cast<std::int64_t>(0),
                     &scheduling_counter_data::tasks_active_) *
                    100) /
-            thread_count_.load();
+            count;
     }
 
     template <typename Scheduler>
@@ -1935,7 +2038,7 @@ namespace hpx::threads::detail {
     template <typename Scheduler>
     void scheduled_thread_pool<Scheduler>::add_processing_unit_internal(
         std::size_t virt_core, std::size_t thread_num,
-        std::shared_ptr<util::barrier> startup, error_code& ec)
+        std::shared_ptr<startup_state> startup, error_code& ec)
     {
         std::unique_lock<typename Scheduler::pu_mutex_type> l(
             sched_->Scheduler::get_pu_mutex(virt_core));

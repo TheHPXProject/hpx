@@ -8,6 +8,7 @@ set(tests
     async_rw_mutex
     barrier_cpp20
     binary_semaphore_cpp20
+    channel_close
     channel_mpmc_fib
     channel_mpmc_shift
     channel_mpsc_fib
@@ -38,6 +39,7 @@ set(tests
 set(async_rw_mutex_PARAMETERS THREADS_PER_LOCALITY 4)
 set(barrier_cpp20_PARAMETERS THREADS_PER_LOCALITY 4)
 set(binary_semaphore_cpp20_PARAMETERS THREADS_PER_LOCALITY 4)
+set(channel_close_PARAMETERS THREADS_PER_LOCALITY 4)
 set(channel_mpmc_fib_PARAMETERS THREADS_PER_LOCALITY 4)
 set(channel_mpmc_shift_PARAMETERS THREADS_PER_LOCALITY 4)
 set(channel_mpsc_fib_PARAMETERS THREADS_PER_LOCALITY 4)
@@ -86,8 +88,8 @@ foreach(test ${tests})
 endforeach()
 
 if(HPX_WITH_CXX_MODULES AND ("${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang"))
-  # Clang (last tested version is v22) fails compiling the following tests when
-  # C++ module support is enabled.
+  # Clang (last tested version is v22.1.8) crashes compiling the following tests
+  # when C++ module support is enabled.
   set(failing_clang_tests async_rw_mutex)
   foreach(test ${failing_clang_tests})
     target_compile_definitions(

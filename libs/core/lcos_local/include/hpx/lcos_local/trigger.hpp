@@ -24,6 +24,7 @@
 namespace hpx::lcos::local {
 
     ///////////////////////////////////////////////////////////////////////////
+    /// Provides a mutex-protected base implementation of a local trigger.
     HPX_CXX_CORE_EXPORT template <typename Mutex = hpx::spinlock>
     struct base_trigger
     {
@@ -116,16 +117,19 @@ namespace hpx::lcos::local {
         /// \brief Trigger this object.
         bool set(error_code& ec = throws)
         {
-            std::lock_guard<mutex_type> l(mtx_);
-
             if (&ec != &throws)
                 ec = make_success_code();
 
-            promise_.set_value();    // fire event
-            promise_ = hpx::promise<void>();
+            // the next get_future waits for the next set
+            hpx::promise<void> p;
+            {
+                std::lock_guard<mutex_type> l(mtx_);
+                std::swap(p, promise_);
+            }
 
-            if (&ec != &throws)
-                ec = make_success_code();
+            // fire the event, not under the lock: a continuation that runs
+            // inline may use this trigger
+            p.set_value();
 
             return true;
         }

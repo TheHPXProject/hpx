@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <exception>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -70,9 +71,36 @@ namespace hpx::execution::experimental::detail {
     {
         if (num_threads == 0)
             return static_cast<std::uint32_t>(n);
-        // ceiling division: ceil(n / num_threads) -> one chunk per worker thread
-        return static_cast<std::uint32_t>(
-            (n + static_cast<std::size_t>(num_threads) - 1) / num_threads);
+        auto const t = static_cast<std::size_t>(num_threads);
+        return static_cast<std::uint32_t>(n / t + (n % t != 0 ? 1 : 0));
+    }
+
+    HPX_CXX_CORE_EXPORT inline std::uint32_t get_bulk_scheduler_num_chunks(
+        std::uint32_t const n, std::uint32_t const chunk_size)
+    {
+        HPX_ASSERT(chunk_size != 0);
+        auto const num_chunks = n / chunk_size + (n % chunk_size != 0 ? 1 : 0);
+
+        // Reserve one additional count while worker tasks are dispatched.
+        if (num_chunks == (std::numeric_limits<std::uint32_t>::max)())
+        {
+            HPX_THROW_EXCEPTION(hpx::error::length_error,
+                "thread_pool_scheduler bulk",
+                "bulk chunk count exceeds the completion counter capacity");
+        }
+        return num_chunks;
+    }
+
+    HPX_CXX_CORE_EXPORT inline std::uint32_t checked_bulk_scheduler_shape_size(
+        std::uintmax_t const size)
+    {
+        if (size > (std::numeric_limits<std::uint32_t>::max)())
+        {
+            HPX_THROW_EXCEPTION(hpx::error::length_error,
+                "thread_pool_scheduler bulk",
+                "bulk shapes larger than UINT32_MAX are not supported");
+        }
+        return static_cast<std::uint32_t>(size);
     }
 
     /// Round a chunk up to a multiple of 16 when it is
@@ -112,6 +140,33 @@ namespace hpx::execution::experimental::detail {
             HPX_FORWARD(End, end), hpx::get<Is>(ts)...);
     }
 
+    // The workers a bulk operation runs on: num_threads of them from
+    // first_thread on, limited to the ones that exist (at least the last one).
+    // The mask, the queues, and the dispatch all use this range.
+    HPX_CXX_CORE_EXPORT struct bulk_worker_range
+    {
+        std::size_t first_thread;
+        std::size_t num_threads;
+    };
+
+    HPX_CXX_CORE_EXPORT inline bulk_worker_range get_bulk_worker_range(
+        std::size_t first_thread, std::size_t num_threads)
+    {
+        std::size_t const total_threads =
+            hpx::resource::get_partitioner().get_num_threads();
+        if (first_thread < total_threads)
+        {
+            num_threads =
+                (std::min) (num_threads, total_threads - first_thread);
+        }
+        else
+        {
+            first_thread = total_threads > 0 ? (total_threads - 1) : 0;
+            num_threads = (std::min) (num_threads, static_cast<std::size_t>(1));
+        }
+        return {first_thread, num_threads};
+    }
+
     HPX_CXX_CORE_EXPORT inline hpx::threads::mask_type full_mask(
         std::size_t first_thread, std::size_t num_threads)
     {
@@ -119,6 +174,10 @@ namespace hpx::execution::experimental::detail {
 
         std::size_t const overall_threads =
             hpx::threads::hardware_concurrency();
+        auto const range = get_bulk_worker_range(first_thread, num_threads);
+        first_thread = range.first_thread;
+        num_threads = range.num_threads;
+
         auto mask = hpx::threads::mask_type();
         hpx::threads::resize(mask, overall_threads);
         for (std::size_t i = 0; i != num_threads; ++i)
@@ -180,8 +239,9 @@ namespace hpx::execution::experimental::detail {
 
             auto const i_begin =
                 static_cast<std::size_t>(index) * op_state->chunk_size;
-            auto const i_end = (std::min) (i_begin + op_state->chunk_size,
-                static_cast<std::size_t>(op_state->size));
+            auto const i_end = i_begin +
+                (std::min) (static_cast<std::size_t>(op_state->chunk_size),
+                    static_cast<std::size_t>(op_state->size) - i_begin);
 
             if constexpr (OperationState::is_chunked)
             {
@@ -371,11 +431,16 @@ namespace hpx::execution::experimental::detail {
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename OperationState, typename F,
-        typename Shape>
+        typename Shape, typename Receiver>
     struct bulk_receiver
     {
         using receiver_concept = hpx::execution::experimental::receiver_t;
         OperationState* op_state;
+
+        using env_type = decltype(hpx::execution::experimental::get_env(
+            std::declval<std::decay_t<Receiver> const&>()));
+
+        env_type get_env() const noexcept;
 
         template <typename E>
         void set_error(E&& e) & noexcept
@@ -403,7 +468,7 @@ namespace hpx::execution::experimental::detail {
 
         // Initialize a queue for a worker thread.
         void init_queue_depth_first(std::size_t const worker_thread,
-            std::size_t const size, std::size_t num_threads) noexcept
+            std::uint64_t const size, std::size_t num_threads) noexcept
         {
             auto& queue = op_state->queues[worker_thread].data_;
             auto const part_begin = (worker_thread * size) / num_threads;
@@ -420,7 +485,7 @@ namespace hpx::execution::experimental::detail {
         }
 
         void init_queue_breadth_first(std::size_t const worker_thread,
-            std::size_t const size, std::size_t num_threads) noexcept
+            std::uint64_t const size, std::size_t num_threads) noexcept
         {
             auto& queue = op_state->queues[worker_thread].data_;
             auto const num_steps = size / num_threads + 1;
@@ -506,9 +571,17 @@ namespace hpx::execution::experimental::detail {
         template <typename... Ts>
         void execute(Ts&&... ts)
         {
+            // Keep sizes wider than size_t on 32-bit targets.
+            auto const shape_size = [&]() -> std::uintmax_t {
+                if constexpr (std::ranges::sized_range<Shape>)
+                    return static_cast<std::uintmax_t>(
+                        std::ranges::size(op_state->shape));
+                else
+                    return static_cast<std::uintmax_t>(
+                        std::ranges::distance(op_state->shape));
+            }();
             // Don't spawn tasks if there is no work to be done
-            auto const size =
-                static_cast<std::uint32_t>(hpx::util::size(op_state->shape));
+            auto const size = checked_bulk_scheduler_shape_size(shape_size);
             if (size == 0)
             {
                 hpx::execution::experimental::set_value(
@@ -518,7 +591,6 @@ namespace hpx::execution::experimental::detail {
 
             // Calculate chunk size based on execution mode and sequential policy
             std::uint32_t chunk_size;
-            std::uint32_t num_chunks;
 
             // For sequential policy: single chunk covering entire range
             if constexpr (!OperationState::is_parallel)
@@ -526,12 +598,10 @@ namespace hpx::execution::experimental::detail {
                 if constexpr (OperationState::is_chunked)
                 {
                     chunk_size = size;
-                    num_chunks = 1;
                 }
                 else
                 {
                     chunk_size = 1;
-                    num_chunks = size;
                 }
                 op_state->num_worker_threads = 1;
             }
@@ -540,22 +610,24 @@ namespace hpx::execution::experimental::detail {
                 // One large chunk per worker thread: minimises queue overhead
                 // and maximises locality for memory-bound work.
                 chunk_size = get_bulk_scheduler_chunk_size_chunked(
-                    op_state->num_worker_threads, size);
-                num_chunks = (size + chunk_size - 1) / chunk_size;
+                    static_cast<std::uint32_t>(op_state->num_worker_threads),
+                    size);
             }
             else
             {
                 chunk_size = get_bulk_scheduler_chunk_size(
-                    op_state->num_worker_threads, size);
-                num_chunks = (size + chunk_size - 1) / chunk_size;
+                    static_cast<std::uint32_t>(op_state->num_worker_threads),
+                    size);
             }
 
             if constexpr (OperationState::is_unsequenced &&
                 OperationState::is_parallel)
             {
                 chunk_size = align_chunk_for_vectorization(chunk_size, size);
-                num_chunks = (size + chunk_size - 1) / chunk_size;
             }
+
+            auto const num_chunks =
+                get_bulk_scheduler_num_chunks(size, chunk_size);
 
             // launch only as many tasks as we have chunks
             std::size_t const num_pus = op_state->num_worker_threads;
@@ -619,7 +691,15 @@ namespace hpx::execution::experimental::detail {
 
             std::uint32_t worker_thread = 0;
             bool main_thread_ok = false;
-            std::size_t main_pu_num = rp.get_pu_num(local_worker_thread);
+            std::size_t main_pu_num;
+            if (local_worker_thread != static_cast<std::uint32_t>(-1))
+            {
+                main_pu_num = rp.get_pu_num(local_worker_thread);
+            }
+            else
+            {
+                main_pu_num = hpx::threads::find_first(op_state->pu_mask);
+            }
             if (!hpx::threads::test(op_state->pu_mask, main_pu_num) ||
                 op_state->num_worker_threads == 1)
             {
@@ -685,12 +765,13 @@ namespace hpx::execution::experimental::detail {
             }
         }
 
+        // f is called as an lvalue (see do_work_chunk)
         template <typename... Ts>
             requires((OperationState::is_chunked &&
-                         std::invocable<F, range_value_type, range_value_type,
+                         std::invocable<F&, range_value_type, range_value_type,
                              std::add_lvalue_reference_t<Ts>...>) ||
                 (!OperationState::is_chunked &&
-                    std::invocable<F, range_value_type,
+                    std::invocable<F&, range_value_type,
                         std::add_lvalue_reference_t<Ts>...>) )
         void set_value(Ts&&... ts) & noexcept
         {
@@ -702,12 +783,13 @@ namespace hpx::execution::experimental::detail {
                 });
         }
 
+        // f is called as an lvalue (see do_work_chunk)
         template <typename... Ts>
             requires((OperationState::is_chunked &&
-                         std::invocable<F, range_value_type, range_value_type,
+                         std::invocable<F&, range_value_type, range_value_type,
                              std::add_lvalue_reference_t<Ts>...>) ||
                 (!OperationState::is_chunked &&
-                    std::invocable<F, range_value_type,
+                    std::invocable<F&, range_value_type,
                         std::add_lvalue_reference_t<Ts>...>) )
         void set_value(Ts&&... ts) && noexcept
         {
@@ -764,13 +846,9 @@ namespace hpx::execution::experimental::detail {
           , sender(HPX_FORWARD(Sender_, sender))
           , shape(HPX_FORWARD(Shape_, shape))
           , f(HPX_FORWARD(F_, f))
-          , pu_mask(detail::full_mask(
-                this->scheduler.query(
-                    hpx::execution::experimental::get_first_core_t{}),
-                this->scheduler.query(
-                    hpx::execution::experimental::processing_units_count_t{},
-                    hpx::execution::experimental::null_parameters,
-                    hpx::chrono::null_duration, 0)))
+          , pu_mask(
+                detail::full_mask(worker_range(this->scheduler).first_thread,
+                    worker_range(this->scheduler).num_threads))
         {
         }
 
@@ -864,6 +942,19 @@ namespace hpx::execution::experimental::detail {
         }
 
     private:
+        // the workers of the scheduler that run the operation, see
+        // get_bulk_worker_range
+        static detail::bulk_worker_range worker_range(
+            thread_pool_policy_scheduler<Policy> const& sched)
+        {
+            return detail::get_bulk_worker_range(
+                sched.query(hpx::execution::experimental::get_first_core_t{}),
+                sched.query(
+                    hpx::execution::experimental::processing_units_count_t{},
+                    hpx::execution::experimental::null_parameters,
+                    hpx::chrono::null_duration, 0));
+        }
+
         template <typename Receiver>
         struct operation_state
         {
@@ -873,9 +964,10 @@ namespace hpx::execution::experimental::detail {
 
             using operation_state_type =
                 hpx::execution::experimental::connect_result_t<Sender,
-                    bulk_receiver<operation_state, F, Shape>>;
+                    bulk_receiver<operation_state, F, Shape, Receiver>>;
 
             thread_pool_policy_scheduler<Policy> scheduler;
+            HPX_NO_UNIQUE_ADDRESS std::decay_t<Receiver> receiver;
             operation_state_type op_state;
             std::size_t first_thread;
             std::size_t num_worker_threads;
@@ -891,13 +983,14 @@ namespace hpx::execution::experimental::detail {
 
             HPX_NO_UNIQUE_ADDRESS std::decay_t<Shape> shape;
             HPX_NO_UNIQUE_ADDRESS std::decay_t<F> f;
-            HPX_NO_UNIQUE_ADDRESS std::decay_t<Receiver> receiver;
             hpx::util::cache_aligned_data<std::atomic<std::size_t>>
                 tasks_remaining;
 
+            // the environment the predecessor sees: bulk_receiver forwards
+            // the one of the receiver
             using value_types = value_types_of_t<Sender,
-                hpx::execution::experimental::empty_env, decayed_tuple,
-                hpx::variant>;
+                hpx::execution::experimental::env_of_t<std::decay_t<Receiver>>,
+                decayed_tuple, hpx::variant>;
             hpx::util::detail::prepend_t<value_types, hpx::monostate> ts;
             std::atomic<bool> bad_alloc_thrown{false};
             hpx::exception_list exceptions;
@@ -908,20 +1001,16 @@ namespace hpx::execution::experimental::detail {
                 Shape_&& shape, F_&& f, hpx::threads::mask_type pumask,
                 Receiver_&& receiver)
               : scheduler(HPX_FORWARD(Scheduler_, scheduler_))
+              , receiver(HPX_FORWARD(Receiver_, receiver))
               , op_state(hpx::execution::experimental::connect(
                     HPX_FORWARD(Sender_, sender),
-                    bulk_receiver<operation_state, F, Shape>{this}))
-              , first_thread(scheduler.query(
-                    hpx::execution::experimental::get_first_core_t{}))
-              , num_worker_threads(scheduler.query(
-                    hpx::execution::experimental::processing_units_count_t{},
-                    hpx::execution::experimental::null_parameters,
-                    hpx::chrono::null_duration, 0))
+                    bulk_receiver<operation_state, F, Shape, Receiver>{this}))
+              , first_thread(worker_range(scheduler).first_thread)
+              , num_worker_threads(worker_range(scheduler).num_threads)
               , pu_mask(HPX_MOVE(pumask))
               , queues(num_worker_threads)
               , shape(HPX_FORWARD(Shape_, shape))
               , f(HPX_FORWARD(F_, f))
-              , receiver(HPX_FORWARD(Receiver_, receiver))
             {
                 tasks_remaining.data_.store(
                     num_worker_threads, std::memory_order_relaxed);
@@ -930,12 +1019,20 @@ namespace hpx::execution::experimental::detail {
 
             void start() & noexcept
             {
-                auto stop_token =
-                    stdexec::get_stop_token(stdexec::get_env(receiver));
-                if (stop_token.stop_requested())
+                // Only stop when the predecessor advertises stopped
+                // completion. Otherwise the surrounding sender's operation
+                // state may not have storage for that completion.
+                if constexpr (stdexec::sends_stopped<Sender,
+                                  hpx::execution::experimental::env_of_t<
+                                      std::decay_t<Receiver>>>)
                 {
-                    stdexec::set_stopped(HPX_MOVE(receiver));
-                    return;
+                    auto stop_token =
+                        stdexec::get_stop_token(stdexec::get_env(receiver));
+                    if (stop_token.stop_requested())
+                    {
+                        stdexec::set_stopped(HPX_MOVE(receiver));
+                        return;
+                    }
                 }
                 hpx::execution::experimental::start(op_state);
             }
@@ -957,6 +1054,14 @@ namespace hpx::execution::experimental::detail {
                 shape, f, pu_mask, HPX_FORWARD(Receiver, receiver)};
         }
     };
+
+    template <typename OperationState, typename F, typename Shape,
+        typename Receiver>
+    inline auto bulk_receiver<OperationState, F, Shape, Receiver>::get_env()
+        const noexcept -> env_type
+    {
+        return hpx::execution::experimental::get_env(op_state->receiver);
+    }
 }    // namespace hpx::execution::experimental::detail
 
 // Bulk operations are customized through the domain system in

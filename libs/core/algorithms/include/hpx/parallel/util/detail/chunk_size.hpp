@@ -316,9 +316,10 @@ namespace hpx::parallel::util::detail {
                     (test_chunk_size + stride - 1) / stride * stride);
             }
 
-            add_ready_future(workitems, f1, it_or_r, test_chunk_size);
-
+            // the test chunk must not run past the end of the sequence
             test_chunk_size = (std::min) (count, test_chunk_size);
+
+            add_ready_future(workitems, f1, it_or_r, test_chunk_size);
 
             count -= test_chunk_size;
             it_or_r = next_or_subrange(it_or_r, test_chunk_size, count);
@@ -332,6 +333,14 @@ namespace hpx::parallel::util::detail {
                 policy.executor(),
                 hpx::threads::detail::with_task_size_of(test_function, f1),
                 count);
+
+        // the test chunk may have covered all elements
+        if (count == 0)
+        {
+            cores = 1;
+            auto it = chunk_size_iterator(it_or_r, 1);
+            return hpx::util::iterator_range(it, it);
+        }
 
         cores = hpx::execution::experimental::processing_units_count(
             policy.parameters(), policy.executor(), iteration_duration, count);
@@ -454,11 +463,13 @@ namespace hpx::parallel::util::detail {
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Future,
         typename F1, typename FwdIter, typename Stride = std::size_t>
     decltype(auto) get_bulk_iteration_shape(std::true_type, ExPolicy& policy,
-        std::vector<Future>& workitems, F1&& f1, FwdIter& begin,
+        std::vector<Future>& /* workitems */, F1&& /* f1 */, FwdIter& begin,
         std::size_t& count, std::size_t& cores, Stride s = Stride(1))
     {
+        // variable chunk sizes don't run a testing function, so no work items
+        // are created here
         return get_bulk_iteration_shape_variable(
-            policy, workitems, HPX_FORWARD(F1, f1), begin, count, cores, s);
+            policy, begin, count, cores, s);
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -582,11 +593,13 @@ namespace hpx::parallel::util::detail {
                     (test_chunk_size + stride - 1) / stride * stride);
             }
 
+            // the test chunk must not run past the end of the sequence
+            test_chunk_size = (std::min) (count, test_chunk_size);
+
             add_ready_future_idx(
                 workitems, f1, begin, base_idx, test_chunk_size);
 
-            // modifies 'test_chunk_size'
-            begin = parallel::detail::next(begin, count, test_chunk_size);
+            begin = parallel::detail::next(begin, test_chunk_size);
 
             base_idx += test_chunk_size;
             count -= test_chunk_size;
@@ -600,6 +613,14 @@ namespace hpx::parallel::util::detail {
                 policy.executor(),
                 hpx::threads::detail::with_task_size_of(test_function, f1),
                 count);
+
+        // the test chunk may have covered all elements
+        if (count == 0)
+        {
+            cores = 1;
+            auto it = iterator(begin, 1);
+            return hpx::util::iterator_range(it, it);
+        }
 
         cores = hpx::execution::experimental::processing_units_count(
             policy.parameters(), policy.executor(), iteration_duration, count);

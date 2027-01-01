@@ -5,7 +5,23 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-# If build of external build tests is disabled, exit now
+# These tests depend on targets from the HPX build tree. An installed HPX
+# provides imported targets instead, so they cannot run in that configuration.
+if(HPX_WITH_INSTALLED_VERSION)
+  return()
+endif()
+
+# Compile with the same public flags as the modules, without linking hpx_core.
+if(HPX_WITH_COMPILE_ONLY_TESTS AND CMAKE_CXX_COMPILER_ID MATCHES
+                                   "^(GNU|Clang)$"
+)
+  add_hpx_unit_compile_test(
+    build tbb_backend NOLIBS OBJECT
+    SOURCES tbb_backend.cpp
+    DEPENDENCIES hpx_public_flags
+  )
+endif()
+
 if(NOT HPX_WITH_TESTS_EXTERNAL_BUILD)
   return()
 endif()
@@ -69,11 +85,12 @@ function(
     ${name}
     COMMAND
       "${CMAKE_CTEST_COMMAND}" --build-and-test "${test_dir}" "${build_dir}"
-      --build-generator "${CMAKE_GENERATOR}" --build-noclean --build-options
-      -DHPX_DIR=${hpx_dir} -DBOOST_ROOT=${BOOST_ROOT}
-      ${ADDITIONAL_CMAKE_OPTIONS} -DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS_SAFE}
-      -DCMAKE_BUILD_TYPE=${build_type} ${cmake_cuda_compiler} --test-command
-      "${CMAKE_CTEST_COMMAND}" --output-on-failure --verbose
+      --build-generator "${CMAKE_GENERATOR}" --build-config ${build_type}
+      --build-noclean --build-options -DHPX_DIR=${hpx_dir}
+      -DBOOST_ROOT=${BOOST_ROOT} ${ADDITIONAL_CMAKE_OPTIONS}
+      -DCMAKE_CXX_FLAGS=${CMAKE_CXX_FLAGS_SAFE} -DCMAKE_BUILD_TYPE=${build_type}
+      ${cmake_cuda_compiler} --test-command "${CMAKE_CTEST_COMMAND}" -C
+      ${build_type} --output-on-failure --verbose
     VERBATIM
   )
   add_dependencies(${name} hpx hpx_init hpx_wrap)
@@ -135,7 +152,15 @@ else()
   endif()
 endif()
 
-if(NOT MSVC)
+# the Visual Studio generators have no single build type (CMAKE_BUILD_TYPE) to
+# use for the cmake tests
+if(CMAKE_GENERATOR MATCHES "^Visual Studio")
+  set(with_cmake_tests OFF)
+else()
+  set(with_cmake_tests ON)
+endif()
+
+if(with_cmake_tests)
   foreach(build_type ${build_types})
     string(TOLOWER "${build_type}" build_type_lc)
 
@@ -187,26 +212,28 @@ if(HPX_WITH_DYNAMIC_HPX_MAIN)
   list(APPEND cmake_tests build_dir_gtest_emulation install_dir_gtest_emulation)
 endif()
 
-add_hpx_pseudo_target(tests.unit.build.cmake)
-foreach(build_type ${build_types})
-  string(TOLOWER "${build_type}" build_type_lc)
-  add_hpx_pseudo_target(tests.unit.build.cmake.${build_type_lc})
-  foreach(test ${cmake_tests})
-    add_hpx_pseudo_target(tests.unit.build.cmake.${build_type_lc}.${test})
+if(with_cmake_tests)
+  add_hpx_pseudo_target(tests.unit.build.cmake)
+  foreach(build_type ${build_types})
+    string(TOLOWER "${build_type}" build_type_lc)
+    add_hpx_pseudo_target(tests.unit.build.cmake.${build_type_lc})
+    foreach(test ${cmake_tests})
+      add_hpx_pseudo_target(tests.unit.build.cmake.${build_type_lc}.${test})
+      add_hpx_pseudo_dependencies(
+        tests.unit.build.cmake.${build_type_lc}.${test}
+        cmake_${build_type_lc}_${test}_test
+      )
+      add_hpx_pseudo_dependencies(
+        tests.unit.build.cmake.${build_type_lc}
+        tests.unit.build.cmake.${build_type_lc}.${test}
+      )
+    endforeach()
     add_hpx_pseudo_dependencies(
-      tests.unit.build.cmake.${build_type_lc}.${test}
-      cmake_${build_type_lc}_${test}_test
-    )
-    add_hpx_pseudo_dependencies(
-      tests.unit.build.cmake.${build_type_lc}
-      tests.unit.build.cmake.${build_type_lc}.${test}
+      tests.unit.build.cmake tests.unit.build.cmake.${build_type_lc}
     )
   endforeach()
-  add_hpx_pseudo_dependencies(
-    tests.unit.build.cmake tests.unit.build.cmake.${build_type_lc}
-  )
-endforeach()
-add_hpx_pseudo_dependencies(tests.unit.build tests.unit.build.cmake)
+  add_hpx_pseudo_dependencies(tests.unit.build tests.unit.build.cmake)
+endif()
 
 if(HPX_WITH_PKGCONFIG
    AND HPX_WITH_DISTRIBUTED_RUNTIME
@@ -236,16 +263,25 @@ if(HPX_WITH_PKGCONFIG
   endif()
 endif()
 
-function(create_pkgconfig_generation_test name test_dir)
+function(create_standalone_build_test name test_dir)
   set(build_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+  set(cmake_options)
+  if(CMAKE_CONFIGURATION_TYPES)
+    string(REPLACE ";" "\;" configuration_types "${CMAKE_CONFIGURATION_TYPES}")
+    list(APPEND cmake_options
+         "-DCMAKE_CONFIGURATION_TYPES=${configuration_types}"
+    )
+  endif()
   add_custom_target(
     ${name}
     COMMAND
       "${CMAKE_CTEST_COMMAND}" --build-and-test
       "${PROJECT_SOURCE_DIR}/${test_dir}" "${build_dir}" --build-generator
-      "${CMAKE_GENERATOR}" --build-noclean --build-options
-      -DHPX_SOURCE_DIR=${PROJECT_SOURCE_DIR} -DCMAKE_BUILD_TYPE=$<CONFIGURATION>
-      --test-command "${CMAKE_CTEST_COMMAND}" --output-on-failure
+      "${CMAKE_GENERATOR}" --build-config $<CONFIGURATION> --build-noclean
+      --build-options -DHPX_SOURCE_DIR=${PROJECT_SOURCE_DIR}
+      -DCMAKE_BUILD_TYPE=$<CONFIGURATION> ${cmake_options} ${ARGN}
+      --test-command "${CMAKE_CTEST_COMMAND}" -C $<CONFIGURATION>
+      --output-on-failure
     VERBATIM
   )
 
@@ -255,11 +291,27 @@ function(create_pkgconfig_generation_test name test_dir)
 endfunction()
 
 if(HPX_WITH_PKGCONFIG)
-  create_pkgconfig_generation_test(
+  create_standalone_build_test(
     tests.unit.build.pkgconfig_generation
     "tests/unit/build/pkgconfig_generation"
   )
   add_hpx_pseudo_dependencies(
     tests.unit.build tests.unit.build.pkgconfig_generation
+  )
+endif()
+
+if((CMAKE_SYSTEM_NAME STREQUAL "Linux"
+    OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD"
+    OR MINGW)
+   AND NOT CMAKE_CROSSCOMPILING
+)
+  create_standalone_build_test(
+    tests.unit.build.static_module_linking
+    "tests/unit/build/static_module_linking"
+    "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+    "-DCMAKE_CXX_COMPILER_ARG1=${CMAKE_CXX_COMPILER_ARG1}"
+  )
+  add_hpx_pseudo_dependencies(
+    tests.unit.build tests.unit.build.static_module_linking
   )
 endif()

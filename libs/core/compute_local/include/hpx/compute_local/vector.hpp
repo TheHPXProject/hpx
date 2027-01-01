@@ -402,9 +402,9 @@ namespace hpx::compute {
         /// Remarks: If an exception is thrown other than by the move
         /// constructor of a non-CopyInsertable T there are no effects.
         ///
-        void resize(size_type /* size */)
+        void resize(size_type size)
         {
-            // TODO: implement this
+            resize_impl(size);
         }
 
         /// Effects: If size <= size(), equivalent to calling pop_back()
@@ -415,9 +415,9 @@ namespace hpx::compute {
         ///
         /// Remarks: If an exception is thrown there are no effects.
         ///
-        void resize(size_type /* size */, T const& /* val */)
+        void resize(size_type size, T const& val)
         {
-            // TODO: implement this
+            resize_impl(size, val);
         }
 
         ///////////////////////////////////////////////////////////////////////
@@ -511,6 +511,73 @@ namespace hpx::compute {
         }
 
     private:
+        // vs is empty (default-inserted elements) or the value to copy
+        template <typename... Ts>
+        void resize_impl(size_type count, Ts const&... vs)
+        {
+            if (count <= size_)
+            {
+                alloc_traits::bulk_destroy(
+                    alloc_, data_ + count, size_ - count);
+                size_ = count;
+                return;
+            }
+
+            if (count <= capacity_)
+            {
+                alloc_traits::bulk_construct(
+                    alloc_, data_ + size_, count - size_, vs...);
+                size_ = count;
+                return;
+            }
+
+            // The new elements are constructed before the old ones are
+            // touched, as vs may refer to one of them. The old elements are
+            // copied if moving them could throw, so that an exception leaves
+            // *this unchanged (as for std::vector).
+            pointer new_data = alloc_traits::allocate(alloc_, count);
+            try
+            {
+                alloc_traits::bulk_construct(
+                    alloc_, new_data + size_, count - size_, vs...);
+            }
+            catch (...)
+            {
+                alloc_traits::deallocate(alloc_, new_data, count);
+                throw;
+            }
+
+            try
+            {
+                if constexpr (std::is_nothrow_move_constructible_v<T> ||
+                    !std::is_copy_constructible_v<T>)
+                {
+                    std::uninitialized_move(data_, data_ + size_, new_data);
+                }
+                else
+                {
+                    std::uninitialized_copy(data_, data_ + size_, new_data);
+                }
+            }
+            catch (...)
+            {
+                alloc_traits::bulk_destroy(
+                    alloc_, new_data + size_, count - size_);
+                alloc_traits::deallocate(alloc_, new_data, count);
+                throw;
+            }
+
+            if (data_ != nullptr)
+            {
+                alloc_traits::bulk_destroy(alloc_, data_, size_);
+                alloc_traits::deallocate(alloc_, data_, capacity_);
+            }
+
+            data_ = new_data;
+            size_ = count;
+            capacity_ = count;
+        }
+
         size_type size_;
         size_type capacity_;
         allocator_type alloc_;

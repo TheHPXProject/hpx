@@ -7,10 +7,13 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/assert.hpp>
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/executors.hpp>
 
+#include <hpx/parallel/segmented_algorithms/detail/capture_dispatch.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/transfer.hpp>
 
@@ -49,68 +52,77 @@ namespace hpx::parallel::detail {
         using result = util::detail::algorithm_result<ExPolicy,
             util::in_out_result<SegIter, OutIter>>;
 
+        auto remaining = std::distance(first, last);
         segment_iterator1 sit = traits1::segment(first);
         segment_iterator1 send = traits1::segment(last);
         segment_iterator2 sdest = traits2::segment(dest);
+        local_iterator_type1 input = traits1::local(first);
+        local_iterator_type2 output = traits2::local(dest);
 
-        if (sit == send)
+        while (remaining != 0)
         {
-            // all elements are on the same partition
-            local_iterator_type1 beg = traits1::local(first);
-            local_iterator_type1 end = traits1::local(last);
-            local_iterator_type2 ldest = traits2::local(dest);
-            if (beg != end)
+            local_iterator_type1 input_end =
+                sit == send ? traits1::local(last) : traits1::end(sit);
+            while (input == input_end && sit != send)
             {
-                util::in_out_result<local_iterator_type1, local_iterator_type2>
-                    out = dispatch(traits2::get_id(sdest), algo, policy,
-                        std::true_type(), beg, end, ldest);
-                last = traits1::compose(send, out.in);
-                dest = traits2::compose(sdest, out.out);
-            }
-        }
-        else
-        {
-            // handle the remaining part of the first partition
-            local_iterator_type1 beg = traits1::local(first);
-            local_iterator_type1 end = traits1::end(sit);
-            local_iterator_type2 ldest = traits2::local(dest);
-            util::in_out_result<local_iterator_type1, local_iterator_type2> out{
-                beg, ldest};
-            if (beg != end)
-            {
-                out = dispatch(traits2::get_id(sdest), algo, policy,
-                    std::true_type(), beg, end, ldest);
+                ++sit;
+                input = traits1::begin(sit);
+                input_end =
+                    sit == send ? traits1::local(last) : traits1::end(sit);
             }
 
-            // handle all of the full partitions
-            for (++sit, ++sdest; sit != send; ++sit, ++sdest)
+            local_iterator_type2 output_end = traits2::end(sdest);
+            while (output == output_end)
             {
-                beg = traits1::begin(sit);
-                end = traits1::end(sit);
-                ldest = traits2::begin(sdest);
-                out = util::in_out_result<local_iterator_type1,
-                    local_iterator_type2>{beg, ldest};
-                if (beg != end)
-                {
-                    out = dispatch(traits2::get_id(sdest), algo, policy,
-                        std::true_type(), beg, end, ldest);
-                }
+                ++sdest;
+                output = traits2::begin(sdest);
+                output_end = traits2::end(sdest);
             }
 
-            // handle the beginning of the last partition
-            beg = traits1::begin(sit);
-            end = traits1::local(last);
-            ldest = traits2::begin(sdest);
-            out =
-                util::in_out_result<local_iterator_type1, local_iterator_type2>{
-                    beg, ldest};
-            if (beg != end)
+            auto count =
+                (std::min) ((std::min) (std::distance(input, input_end),
+                                std::distance(output, output_end)),
+                    remaining);
+            HPX_ASSERT(count > 0);
+            hpx::id_type const source_id = traits1::get_id(sit);
+            hpx::id_type const destination_id = traits2::get_id(sdest);
+            bool const same_locality = get_partition_locality(source_id) ==
+                get_partition_locality(destination_id);
+            if (!same_locality)
             {
-                out = dispatch(traits2::get_id(sdest), algo, policy,
-                    std::true_type(), beg, end, ldest);
+                using value_type = typename std::iterator_traits<
+                    local_iterator_type1>::value_type;
+                count = (std::min) (count,
+                    static_cast<decltype(count)>(
+                        max_capture_batch_elements<value_type, value_type>()));
             }
-            last = traits1::compose(send, out.in);
-            dest = traits2::compose(sdest, out.out);
+
+            local_iterator_type1 input_chunk_end = input;
+            std::advance(input_chunk_end, count);
+            if (same_locality)
+            {
+                dispatch(destination_id, algo, policy, std::true_type(), input,
+                    input_chunk_end, output);
+            }
+            else
+            {
+                using value_type = typename std::iterator_traits<
+                    local_iterator_type1>::value_type;
+                std::vector<indexed_partition_range<local_iterator_type1>>
+                    ranges{{0, {source_id, input, input_chunk_end}}};
+                auto captured = get_capture_result<ExPolicy>(
+                    capture_async<value_type, local_iterator_type1>(
+                        source_id, HPX_MOVE(ranges)));
+                dispatch(destination_id,
+                    captured_copy<local_iterator_type1, local_iterator_type2>{},
+                    policy, std::true_type(), HPX_MOVE(captured.values),
+                    output);
+            }
+
+            input = input_chunk_end;
+            std::advance(output, count);
+            std::advance(dest, count);
+            remaining -= count;
         }
         return result::get(util::in_out_result<SegIter, OutIter>{
             HPX_MOVE(last), HPX_MOVE(dest)});
@@ -137,97 +149,123 @@ namespace hpx::parallel::detail {
         using forced_seq = std::integral_constant<bool,
             !hpx::traits::is_forward_iterator_v<SegIter>>;
 
+        auto remaining = std::distance(first, last);
         segment_iterator1 sit = traits1::segment(first);
         segment_iterator1 send = traits1::segment(last);
         segment_iterator2 sdest = traits2::segment(dest);
+        local_iterator_type1 input = traits1::local(first);
+        local_iterator_type2 output = traits2::local(dest);
 
-        using segment_type = std::vector<future<
-            util::in_out_result<local_iterator_type1, local_iterator_type2>>>;
-        segment_type segments;
-        segments.reserve(std::distance(sit, send));
+        // a slot is reserved before its work starts, and the chain of
+        // captures is shared so that extending it can't drop it: if starting
+        // a chunk fails, all work started before is waited for (see
+        // wait_for_started)
+        std::vector<hpx::future<void>> segments;
+        hpx::shared_future<void> captures = hpx::make_ready_future();
 
-        if (sit == send)
-        {
-            // all elements are on the same partition
-            local_iterator_type1 beg = traits1::local(first);
-            local_iterator_type1 end = traits1::local(last);
-            local_iterator_type2 ldest = traits2::local(dest);
-            if (beg != end)
-            {
-                segments.push_back(dispatch_async(traits2::get_id(sdest), algo,
-                    policy, forced_seq(), beg, end, ldest));
-            }
-            else
-            {
-                segments.push_back(hpx::make_ready_future(
-                    util::in_out_result<local_iterator_type1,
-                        local_iterator_type2>{beg, ldest}));
-            }
-        }
-        else
-        {
-            // handle the remaining part of the first partition
-            local_iterator_type1 beg = traits1::local(first);
-            local_iterator_type1 end = traits1::end(sit);
-            local_iterator_type2 ldest = traits2::local(dest);
-            if (beg != end)
-            {
-                segments.push_back(dispatch_async(traits2::get_id(sdest), algo,
-                    policy, forced_seq(), beg, end, ldest));
-            }
-            else
-            {
-                segments.push_back(hpx::make_ready_future(
-                    util::in_out_result<local_iterator_type1,
-                        local_iterator_type2>{beg, ldest}));
-            }
-
-            // handle all of the full partitions
-            for (++sit, ++sdest; sit != send; ++sit, ++sdest)
-            {
-                beg = traits1::begin(sit);
-                end = traits1::end(sit);
-                ldest = traits2::begin(sdest);
-                if (beg != end)
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                while (remaining != 0)
                 {
-                    segments.push_back(dispatch_async(traits2::get_id(sdest),
-                        algo, policy, forced_seq(), beg, end, ldest));
-                }
-                else
-                {
-                    segments.push_back(hpx::make_ready_future(
-                        util::in_out_result<local_iterator_type1,
-                            local_iterator_type2>{beg, ldest}));
-                }
-            }
+                    local_iterator_type1 input_end =
+                        sit == send ? traits1::local(last) : traits1::end(sit);
+                    while (input == input_end && sit != send)
+                    {
+                        ++sit;
+                        input = traits1::begin(sit);
+                        input_end = sit == send ? traits1::local(last) :
+                                                  traits1::end(sit);
+                    }
 
-            // handle the beginning of the last partition
-            beg = traits1::begin(sit);
-            end = traits1::local(last);
-            ldest = traits2::begin(sdest);
-            if (beg != end)
-            {
-                segments.push_back(dispatch_async(traits2::get_id(sdest), algo,
-                    policy, forced_seq(), beg, end, ldest));
-            }
-            else
-            {
-                segments.push_back(hpx::make_ready_future(
-                    util::in_out_result<local_iterator_type1,
-                        local_iterator_type2>{beg, ldest}));
-            }
-        }
+                    local_iterator_type2 output_end = traits2::end(sdest);
+                    while (output == output_end)
+                    {
+                        ++sdest;
+                        output = traits2::begin(sdest);
+                        output_end = traits2::end(sdest);
+                    }
 
+                    auto count =
+                        (std::min) ((std::min) (std::distance(input, input_end),
+                                        std::distance(output, output_end)),
+                            remaining);
+                    HPX_ASSERT(count > 0);
+                    hpx::id_type const source_id = traits1::get_id(sit);
+                    hpx::id_type const destination_id = traits2::get_id(sdest);
+                    bool const same_locality =
+                        get_partition_locality(source_id) ==
+                        get_partition_locality(destination_id);
+                    if (!same_locality)
+                    {
+                        using value_type = typename std::iterator_traits<
+                            local_iterator_type1>::value_type;
+                        count = (std::min) (count,
+                            static_cast<decltype(count)>(
+                                max_capture_batch_elements<value_type,
+                                    value_type>()));
+                    }
+
+                    local_iterator_type1 input_chunk_end = input;
+                    std::advance(input_chunk_end, count);
+                    if (same_locality)
+                    {
+                        segments.emplace_back();
+                        segments.back() = hpx::future<void>(
+                            dispatch_async(destination_id, algo, policy,
+                                forced_seq(), input, input_chunk_end, output));
+                    }
+                    else
+                    {
+                        captures = captures.then([=](hpx::shared_future<void>
+                                                         previous) mutable
+                                                     -> hpx::future<void> {
+                            previous.get();
+                            using value_type = typename std::iterator_traits<
+                                local_iterator_type1>::value_type;
+                            std::vector<
+                                indexed_partition_range<local_iterator_type1>>
+                                ranges{
+                                    {0, {source_id, input, input_chunk_end}}};
+                            return capture_async<value_type,
+                                local_iterator_type1>(
+                                source_id, HPX_MOVE(ranges))
+                                .then([=](auto ready) mutable {
+                                    auto captured =
+                                        get_capture_result<ExPolicy>(
+                                            HPX_MOVE(ready));
+                                    return hpx::future<void>(
+                                        dispatch_async(destination_id,
+                                            captured_copy<local_iterator_type1,
+                                                local_iterator_type2>{},
+                                            policy, forced_seq(),
+                                            HPX_MOVE(captured.values), output));
+                                });
+                        });
+                    }
+
+                    input = input_chunk_end;
+                    std::advance(output, count);
+                    std::advance(dest, count);
+                    remaining -= count;
+                }
+
+                segments.emplace_back();
+                segments.back() = captures.then(
+                    hpx::launch::sync, [](auto done) { done.get(); });
+            },
+            [&](std::exception_ptr ep) {
+                wait_for_started(segments);
+                captures.wait();
+                std::rethrow_exception(HPX_MOVE(ep));
+            });
         return result::get(dataflow(
-            [=](segment_type&& r) -> util::in_out_result<SegIter, OutIter> {
-                // handle any remote exceptions, will throw on error
+            [=](std::vector<hpx::future<void>>&& operations) mutable
+                -> util::in_out_result<SegIter, OutIter> {
+                (void) hpx::wait_all_nothrow(operations);
                 std::list<std::exception_ptr> errors;
                 parallel::util::detail::handle_remote_exceptions<
-                    ExPolicy>::call(r, errors);
-                auto ft = r.back().get();
-                auto olast = traits1::compose(send, ft.in);
-                auto odest = traits2::compose(sdest, ft.out);
-                return util::in_out_result<SegIter, OutIter>{olast, odest};
+                    ExPolicy>::call(operations, errors);
+                return {HPX_MOVE(last), HPX_MOVE(dest)};
             },
             HPX_MOVE(segments)));
     }
@@ -248,8 +286,10 @@ namespace hpx::segmented {
             hpx::traits::is_segmented_iterator_v<OutIter>)
     OutIter hpx_invoke(hpx::copy_t, SegIter first, SegIter last, OutIter dest)
     {
-        static_assert(hpx::traits::is_input_iterator_v<SegIter>,
-            "Requires at least input iterator.");
+        // the segmented iterator is read more than once (its segment and its
+        // local position), it can't be a single-pass iterator
+        static_assert(hpx::traits::is_forward_iterator_v<SegIter>,
+            "Requires at least forward iterator.");
 
         if (first == last)
         {

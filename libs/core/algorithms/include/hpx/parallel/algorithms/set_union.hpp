@@ -221,8 +221,14 @@ namespace hpx::parallel {
                     return {result.in, first2, result.out};
                 }
 
-                auto&& value1 = HPX_INVOKE(proj1, *first1);
-                auto&& value2 = HPX_INVOKE(proj2, *first2);
+                // keep the elements alive, the projections may return references
+                // to them even if the iterators return temporaries
+                auto&& element1 = *first1;
+                auto&& element2 = *first2;
+                auto&& value1 = HPX_INVOKE(
+                    proj1, HPX_FORWARD(decltype(element1), element1));
+                auto&& value2 = HPX_INVOKE(
+                    proj2, HPX_FORWARD(decltype(element2), element2));
 
                 if (HPX_INVOKE(comp, value2, value1))
                 {
@@ -311,8 +317,8 @@ namespace hpx::parallel {
                 };
 
                 // perform required set operation for one chunk
-                auto f2 = [proj1, proj2](Iter1 part_first1, Sent1 part_last1,
-                              Iter2 part_first2, Sent2 part_last2,
+                auto f2 = [proj1, proj2](Iter1 part_first1, Iter1 part_last1,
+                              Iter2 part_first2, Iter2 part_last2,
                               buffer_type* d, func_type const& f) {
                     return sequential_set_union(part_first1, part_last1,
                         part_first2, part_last2, d, f, proj1, proj2);

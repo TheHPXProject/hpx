@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <forward_list>
 #include <functional>
 #include <string>
 #include <utility>
@@ -225,6 +226,35 @@ void future_function_pointers()
     HPX_TEST_EQ(f5.get(), 10);
 }
 
+// a std::forward_list of futures has no push_back() and no size()
+int future_int_f_forward_list(std::forward_list<future<int>>&& fl)
+{
+    int sum = 0;
+    int expected = 1;
+    for (future<int>& f : fl)
+    {
+        HPX_TEST(f.is_ready());
+        int const value = f.get();
+        HPX_TEST_EQ(value, expected);
+        sum += value;
+        ++expected;
+    }
+    HPX_TEST_EQ(expected, 4);
+    return sum;
+}
+
+void future_forward_list()
+{
+    std::forward_list<future<int>> fl;
+    fl.push_front(make_ready_future(3));
+    fl.push_front(async([] { return 2; }));
+    fl.push_front(make_ready_future(1));
+
+    future<int> f = dataflow(&future_int_f_forward_list, std::move(fl));
+
+    HPX_TEST_EQ(f.get(), 6);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 std::atomic<std::uint32_t> void_f4_count;
 std::atomic<std::uint32_t> int_f4_count;
@@ -398,6 +428,7 @@ int hpx_main(variables_map&)
 {
     function_pointers();
     future_function_pointers();
+    future_forward_list();
     plain_arguments();
     plain_deferred_arguments();
     plain_arguments_lazy();

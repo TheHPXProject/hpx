@@ -117,6 +117,7 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/mismatch.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/equal.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -171,19 +172,12 @@ namespace hpx::parallel {
                 Sent1 last1, Iter2 first2, Sent2 last2, Pred&& pred,
                 Proj1&& proj1, Proj2&& proj2)
             {
-                auto dist1 = detail::distance(first1, last1);
-                auto dist2 = detail::distance(first2, last2);
-
-                if (dist1 < dist2)
-                {
-                    return false;
-                }
-
-                auto end_first = std::next(first1, dist2);
-
-                return detail::equal_binary{}.call(hpx::execution::seq, first1,
-                    end_first, first2, last2, HPX_FORWARD(Pred, pred),
-                    HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
+                return get_starts_with_result(
+                    sequential_mismatch_binary<
+                        hpx::execution::sequenced_policy>(first1, last1, first2,
+                        last2, HPX_FORWARD(Pred, pred),
+                        HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2)),
+                    last2);
             }
 
             template <typename ExPolicy, typename FwdIter1, typename Sent1,

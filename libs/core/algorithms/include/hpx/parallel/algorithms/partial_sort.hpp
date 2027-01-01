@@ -298,8 +298,7 @@ namespace hpx::parallel {
 
             if (level == 0)
             {
-                std::make_heap(first, end, comp);
-                std::sort_heap(first, middle, comp);
+                std::partial_sort(first, middle, end, comp);
                 return;
             }
 
@@ -421,8 +420,15 @@ namespace hpx::parallel {
                     HPX_MOVE(left), HPX_MOVE(right));
             }
 
+            // The range was narrowed to [first, c_last). The caller expects
+            // the end of the whole range, as in the cases above, not the end
+            // of the part that was sorted.
             return parallel_partial_sort(HPX_FORWARD(ExPolicy, policy), first,
-                middle, c_last, level - 1, HPX_FORWARD(Comp, comp));
+                middle, c_last, level - 1, HPX_FORWARD(Comp, comp))
+                .then(hpx::launch::sync, [last](hpx::future<Iter>&& f) -> Iter {
+                    f.get();
+                    return last;
+                });
         }
         /// \endcond NOINTERNAL
     }    // end namespace detail
@@ -449,7 +455,7 @@ namespace hpx::parallel {
 
         if (nmid > 1024)
         {
-            if (detail::is_sorted_sequential(first, middle, comp))
+            if (detail::is_sorted_sequential(first, first + nelem, comp))
             {
                 return first + nelem;
             }
@@ -486,7 +492,7 @@ namespace hpx::parallel {
 
         if (nmid > 1024)
         {
-            if (detail::is_sorted_sequential(first, middle, comp))
+            if (detail::is_sorted_sequential(first, first + nelem, comp))
             {
                 return hpx::make_ready_future(first + nelem);
             }

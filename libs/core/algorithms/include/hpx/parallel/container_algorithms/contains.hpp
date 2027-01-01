@@ -162,7 +162,7 @@ namespace hpx::ranges {
             typename Proj = hpx::identity>
         // clang-format off
             requires(hpx::traits::is_iterator_v<Iterator> &&
-                hpx::traits::is_iterator_v<Iterator> &&
+                std::sentinel_for<Sentinel, Iterator> &&
                 hpx::is_invocable_v<Proj,
                     typename std::iterator_traits<Iterator>::value_type>
             )
@@ -171,9 +171,6 @@ namespace hpx::ranges {
             Iterator first, Sentinel last, T const& val, Proj&& proj = Proj())
         {
             static_assert(std::input_iterator<Iterator>,
-                "Required at least input iterator.");
-
-            static_assert(std::input_iterator<Sentinel>,
                 "Required at least input iterator.");
 
             return hpx::parallel::detail::contains().call(
@@ -198,8 +195,8 @@ namespace hpx::ranges {
         // clang-format off
             requires (
                 hpx::is_execution_policy_v<ExPolicy> &&
-                hpx::traits::is_iterator_v<Iterator>&& hpx::traits::
-                is_iterator_v<Iterator> &&
+                hpx::traits::is_iterator_v<Iterator> &&
+                std::sentinel_for<Sentinel, Iterator> &&
                 hpx::is_invocable_v<Proj,
                 typename std::iterator_traits<Iterator>::value_type>
             )
@@ -209,9 +206,6 @@ namespace hpx::ranges {
             T const& val, Proj&& proj = Proj())
         {
             static_assert(hpx::traits::is_iterator_v<Iterator>,
-                "Required at least iterator.");
-
-            static_assert(hpx::traits::is_iterator_v<Sentinel>,
                 "Required at least iterator.");
 
             return hpx::parallel::detail::contains().call(
@@ -250,13 +244,13 @@ namespace hpx::ranges {
                 std::sentinel_for<Sent1,FwdIter1> &&
                 hpx::traits::is_iterator_v<FwdIter2> &&
                 std::sentinel_for<Sent2,FwdIter2> &&
-                hpx::is_invocable_v<Pred,
-                    typename std::iterator_traits<FwdIter1>::value_type,
-                    typename std::iterator_traits<FwdIter2>::value_type> &&
-                hpx::is_invocable_v<Proj1,
-                    typename std::iterator_traits<FwdIter1>::value_type> &&
-                hpx::is_invocable_v<Proj2,
-                    typename std::iterator_traits<FwdIter2>::value_type>
+                hpx::parallel::traits::is_projected_v<Proj1, FwdIter1> &&
+                hpx::parallel::traits::is_projected_v<Proj2, FwdIter2> &&
+                hpx::parallel::traits::is_indirect_callable_v<
+                    hpx::execution::sequenced_policy, Pred,
+                    hpx::parallel::traits::projected<Proj1, FwdIter1>,
+                    hpx::parallel::traits::projected<Proj2, FwdIter2>
+                >
             )
         // clang-format on
         static bool invoke_default(FwdIter1 first1, Sent1 last1,

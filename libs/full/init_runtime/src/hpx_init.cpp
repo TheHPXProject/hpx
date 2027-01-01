@@ -93,8 +93,10 @@ namespace hpx_startup {
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::detail {
 
+#if defined(HPX_HAVE_DISTRIBUTED_RUNTIME)
     // forward declarations only
     static void console_print(std::string const&);
+#endif
 
     int init_impl(
         hpx::function<int(hpx::program_options::variables_map&)> const& f,
@@ -947,6 +949,18 @@ namespace hpx {
 #endif
                     // Setup all internal parameters of the resource_partitioner
                     rp.configure_pools();
+
+                    // The partitioner may create fewer threads than requested,
+                    // hpx::get_os_thread_count() and others rely on the
+                    // configured number.
+                    if (std::size_t const num_threads =
+                            hpx::resource::get_num_threads();
+                        num_threads < hpx::util::get_entry_as<std::size_t>(
+                                          cmdline.rtcfg_, "hpx.os_threads", 0))
+                    {
+                        cmdline.rtcfg_.add_entry(
+                            "hpx.os_threads", std::to_string(num_threads));
+                    }
                 }
                 catch (hpx::exception const& e)
                 {
@@ -964,25 +978,13 @@ namespace hpx {
 
                 // Command line handling should have updated this by now.
                 HPX_ASSERT(cmdline.rtcfg_.mode_ != runtime_mode::default_);
-                if (cmdline.rtcfg_.mode_ == runtime_mode::local)
-                {
-                    LPROGRESS_ << "creating local runtime";
-                    rt.reset(new hpx::runtime(cmdline.rtcfg_, true));
-                }
-                else
-                {
-#if defined(HPX_HAVE_DISTRIBUTED_RUNTIME)
-                    for (auto const& registry : component_registries)
-                    {
-                        hpx::register_startup_function([registry]() {
-                            registry->register_component_type();
-                        });
-                    }
 
-                    LPROGRESS_ << "creating distributed runtime";
-                    rt.reset(new hpx::runtime_distributed(cmdline.rtcfg_,
-                        &hpx::detail::pre_main, &hpx::detail::post_main));
-#else
+#if !defined(HPX_HAVE_DISTRIBUTED_RUNTIME)
+                // This is an error of the application, not one of the startup
+                // of the runtime handled below: the exception leaves hpx::init.
+                if (cmdline.rtcfg_.mode_ != runtime_mode::local)
+                {
+                    resource::detail::delete_partitioner();
                     HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                         "run_or_start",
                         "Attempted to start the runtime in the mode \"{1}\", "
@@ -992,7 +994,51 @@ namespace hpx {
                         "Recompile HPX with HPX_WITH_DISTRIBUTED_RUNTIME=ON or "
                         "change the runtime mode.",
                         get_runtime_mode_name(cmdline.rtcfg_.mode_));
+                }
 #endif
+
+                // The runtime's constructor creates and starts the
+                // parcelports and bootstraps the localities: errors there
+                // (invalid settings, a parcelport that can't start) are
+                // reported like the other errors during startup, instead of
+                // leaving hpx::init. Its thread pools haven't started yet.
+                try
+                {
+                    if (cmdline.rtcfg_.mode_ == runtime_mode::local)
+                    {
+                        LPROGRESS_ << "creating local runtime";
+                        rt.reset(new hpx::runtime(cmdline.rtcfg_, true));
+                    }
+                    else
+                    {
+#if defined(HPX_HAVE_DISTRIBUTED_RUNTIME)
+                        for (auto const& registry : component_registries)
+                        {
+                            hpx::register_startup_function([registry]() {
+                                registry->register_component_type();
+                            });
+                        }
+
+                        LPROGRESS_ << "creating distributed runtime";
+                        rt.reset(new hpx::runtime_distributed(cmdline.rtcfg_,
+                            &hpx::detail::pre_main, &hpx::detail::post_main));
+#endif
+                    }
+                }
+                catch (hpx::exception const& e)
+                {
+                    resource::detail::delete_partitioner();
+                    std::cerr << "hpx::init: hpx::exception caught: "
+                              << hpx::get_error_what(e) << "\n";
+                    return -1;
+                }
+                catch (std::exception const& e)
+                {
+                    resource::detail::delete_partitioner();
+                    std::cerr
+                        << "hpx::init: std::exception caught: " << e.what()
+                        << "\n";
+                    return -1;
                 }
 
                 // Store application defined command line options

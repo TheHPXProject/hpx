@@ -1,5 +1,6 @@
 //  Copyright (c) 2007-2025 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
+//  Copyright (c) 2026 Shikha Bhadoria
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -36,6 +37,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <utility>
@@ -641,28 +643,45 @@ namespace hpx::this_thread {
             hpx::tracing::fiber_suspend_region tracy_suspend(
                 get_suspend_reason(description));
 
+            // If nextid belongs to another scheduler, dispatch it before
+            // setting the timer. schedule_thread goes through
+            // select_active_pu and can yield the caller, which advances
+            // the tag. The timer must name the upcoming suspend, not
+            // that yield (#8217).
+            bool const nextid_other_scheduler = nextid &&
+                get_thread_id_data(nextid)->get_scheduler_base() !=
+                    thrd_data->get_scheduler_base();
+            if (nextid_other_scheduler)
+            {
+                auto* scheduler =
+                    get_thread_id_data(nextid)->get_scheduler_base();
+                scheduler->schedule_thread(
+                    std::exchange(nextid, {}), threads::thread_schedule_hint());
+            }
+
+            // The timer belongs to the suspension below, which follows right
+            // after it is set: switching from active to suspended increments
+            // the tag of the thread's state. The timeout then wakes the
+            // thread only while it is still in that suspension.
+            std::int64_t const suspension_tag =
+                thrd_data->get_state().tag() + 1;
+
             std::atomic<bool> timer_started(false);
             threads::thread_id_ref_type const timer_id =
-                threads::set_thread_state(id, abs_time, &timer_started,
+                threads::detail::set_thread_state_timed(
+                    thrd_data->get_scheduler_base(), abs_time, id,
                     threads::thread_schedule_state::pending,
                     threads::thread_restart_state::timeout,
-                    threads::thread_priority::boost, true, ec);
+                    threads::thread_priority::boost,
+                    threads::thread_schedule_hint(), &timer_started, true,
+                    suspension_tag, ec);
             if (ec)
                 return threads::thread_restart_state::unknown;
 
             hpx::tracing::task_suspended(id, description);
 
-            // We might need to dispatch 'nextid' to it's correct scheduler only
-            // if our current scheduler is the same, we should yield to the id
-            if (nextid &&
-                get_thread_id_data(nextid)->get_scheduler_base() !=
-                    thrd_data->get_scheduler_base())
+            if (nextid_other_scheduler)
             {
-                auto* scheduler =
-                    get_thread_id_data(nextid)->get_scheduler_base();
-                scheduler->schedule_thread(
-                    HPX_MOVE(nextid), threads::thread_schedule_hint());
-
                 statex = self.yield(threads::thread_result_type(
                     threads::thread_schedule_state::suspended,
                     threads::invalid_thread_id));

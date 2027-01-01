@@ -234,9 +234,15 @@ function(add_hpx_module libname modulename)
         )
       endforeach()
       if(NOT ${modulename}_NO_CONFIG_IN_GENERATED_HEADERS)
+        # as in the generated header without modules, hpx/config.hpp comes
+        # first: on Windows it includes winsock2.h before anything else can
+        # include winsock.h
+        set(module_config_header "\n#include <hpx/config.hpp>\n")
         if(MSVC)
           set(module_macro_headers "${module_macro_headers}${autolink_block}")
         endif()
+      else()
+        set(module_config_header "")
       endif()
       set(template_file "global_module_header_modules.hpp.in")
     else()
@@ -628,6 +634,23 @@ function(add_hpx_module libname modulename)
     if(UNIX OR MINGW)
       if(APPLE)
         set(_module_target "-Wl,-all_load" "hpx_${modulename}")
+      elseif(
+        HPX_WITH_STATIC_LINKING
+        AND (CMAKE_SYSTEM_NAME STREQUAL "Linux"
+             OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD"
+             OR MINGW)
+      )
+        # CMake can move a module linked transitively out of a separate pair of
+        # --whole-archive flags. Keep the archive and flags together and load it
+        # before the ordinary library list at the final link step.
+        set(_module_target hpx_${modulename})
+        string(
+          CONCAT _whole_archive_option
+                 "$<HOST_LINK:SHELL:-Wl$<COMMA>--whole-archive "
+                 "\"$<TARGET_FILE:$<TARGET_NAME:hpx_${modulename}>>\" "
+                 "-Wl$<COMMA>--no-whole-archive>"
+        )
+        target_link_options(hpx_${libname} INTERFACE "${_whole_archive_option}")
       else()
         # not apple, regular linux
         set(_module_target "-Wl,--whole-archive" "hpx_${modulename}"
