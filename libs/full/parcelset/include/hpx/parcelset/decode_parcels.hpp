@@ -618,6 +618,26 @@ namespace hpx::parcelset {
             decode_message_with_chunks_zero_copy(
                 pp, buffer, parcel_count, chunks, num_thread);
 
+        // load_binary_chunk() stores receive addresses inside the parcels
+        // being decoded. A failed decode (or a drop during shutdown) destroys
+        // those parcels and returns none, so any address recorded before the
+        // failure now dangles. Clear them before the parcelport receives the
+        // chunk bytes.
+        if (parcels.empty())
+        {
+            for (serialization::serialization_chunk& chunk : chunks)
+            {
+                if (chunk.type_ ==
+                        serialization::chunk_type::chunk_type_pointer ||
+                    chunk.type_ ==
+                        serialization::chunk_type::chunk_type_const_pointer)
+                {
+                    chunk = serialization::create_pointer_chunk(
+                        nullptr, chunk.size(), chunk.memory_);
+                }
+            }
+        }
+
         buffer.chunks_ = HPX_MOVE(chunks);
         return parcels;
     }

@@ -13,6 +13,7 @@ endif()
 set(tests
     configured_parcelports
     decode_chunks_index_bounds
+    decode_failed_zero_copy_chunks
     device_conduit
     fast_path_fallback
     flush_background_work

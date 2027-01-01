@@ -65,6 +65,7 @@ namespace hpx::parcelset::policies::mpi {
           , ack_(0)
           , pp_(pp)
         {
+            dropped_zero_copy_chunks_ = false;
             header header_ = header(header_data);
             header_.assert_valid();
 
@@ -291,7 +292,7 @@ namespace hpx::parcelset::policies::mpi {
 
                 // handle zero-copy receive, this should be done on the first entry
                 // to receive_chunks only
-                if (parcels_.empty())
+                if (parcels_.empty() && !dropped_zero_copy_chunks_)
                 {
                     HPX_ASSERT(zero_copy_chunks_idx_ == 0);
 
@@ -321,6 +322,34 @@ namespace hpx::parcelset::policies::mpi {
 
                         // note that at this point, buffer_.chunks_ will have
                         // entries for all chunks, including the non-zero-copy ones
+
+                        // Decode failed or the message was dropped. Receive
+                        // the chunk bytes into scratch buffers so they are
+                        // not written into freed parcel memory, then drop
+                        // the message in done().
+                        if (parcels_.empty())
+                        {
+                            dropped_zero_copy_chunks_ = true;
+                            chunk_buffers_.clear();
+                            chunk_buffers_.resize(num_zero_copy_chunks);
+                            std::size_t zc = 0;
+                            for (auto& c : buffer_.chunks_)
+                            {
+                                if (c.type_ ==
+                                    serialization::chunk_type::chunk_type_index)
+                                {
+                                    continue;
+                                }
+                                auto const chunk_size =
+                                    static_cast<std::size_t>(
+                                        buffer_.transmission_chunks_[zc]
+                                            .second);
+                                chunk_buffers_[zc].resize(chunk_size);
+                                c = serialization::create_pointer_chunk(
+                                    chunk_buffers_[zc].data(), chunk_size);
+                                ++zc;
+                            }
+                        }
                     }
 
                     // we should have received at least one parcel if there are
@@ -412,7 +441,13 @@ namespace hpx::parcelset::policies::mpi {
             parcelset::data_point& data = buffer_.data_point_;
             data.time_ = timer_.elapsed_nanoseconds() - data.time_;
 #endif
-            if (parcels_.empty())
+            if (dropped_zero_copy_chunks_)
+            {
+                parcels_.clear();
+                buffer_ = buffer_type{};
+                chunk_buffers_.clear();
+            }
+            else if (parcels_.empty())
             {
                 // decode and handle received data
                 HPX_ASSERT(buffer_.num_chunks_.first == 0 ||
@@ -486,6 +521,7 @@ namespace hpx::parcelset::policies::mpi {
 
         std::vector<parcelset::parcel> parcels_;
         std::vector<parcelset::parcel_data_type> chunk_buffers_;
+        bool dropped_zero_copy_chunks_;
     };
 }    // namespace hpx::parcelset::policies::mpi
 

@@ -98,6 +98,7 @@ namespace hpx::parcelset::policies::lci {
         // set state
         recv_chunks_idx = 0;
         recv_zero_copy_chunks_idx = 0;
+        dropped_zero_copy_ = false;
         original_tag = tag;
         state.store(connection_state::initialized, std::memory_order_release);
         util::lci_environment::log(util::lci_environment::log_level_t::debug,
@@ -238,6 +239,29 @@ namespace hpx::parcelset::policies::lci {
 
             // note that at this point, buffer_.chunks_ will have
             // entries for all chunks, including the non-zero-copy ones
+
+            // Decode failed or the message was dropped. Receive the chunk
+            // bytes into scratch buffers, then drop the message in done().
+            if (parcels_.empty())
+            {
+                dropped_zero_copy_ = true;
+                chunk_buffers_.clear();
+                chunk_buffers_.resize(num_zero_copy_chunks);
+                std::size_t zc = 0;
+                for (auto& c : buffer.chunks_)
+                {
+                    if (c.type_ == serialization::chunk_type::chunk_type_index)
+                    {
+                        continue;
+                    }
+                    std::size_t const chunk_size = static_cast<std::size_t>(
+                        buffer.transmission_chunks_[zc].second);
+                    chunk_buffers_[zc].resize(chunk_size);
+                    c = serialization::create_pointer_chunk(
+                        chunk_buffers_[zc].data(), chunk_size);
+                    ++zc;
+                }
+            }
         }
 
         // we should have received at least one parcel if there are
@@ -254,7 +278,7 @@ namespace hpx::parcelset::policies::lci {
         HPX_UNUSED(current_state);
         // handle zero-copy receive, this should be done on the first entry
         // to receive_chunks only
-        if (parcels_.empty())
+        if (parcels_.empty() && !dropped_zero_copy_)
         {
             receive_chunks_zc_preprocess();
         }
@@ -337,7 +361,12 @@ namespace hpx::parcelset::policies::lci {
             util::lci_environment::recv_conn_timer,
             util::lci_environment::pcounter_since(conn_start_time));
         auto handle_parcels_start_time = util::lci_environment::pcounter_now();
-        if (parcels_.empty())
+        if (dropped_zero_copy_)
+        {
+            parcels_.clear();
+            chunk_buffers_.clear();
+        }
+        else if (parcels_.empty())
         {
             // decode and handle received data
             HPX_ASSERT(buffer.num_chunks_.first == 0 ||

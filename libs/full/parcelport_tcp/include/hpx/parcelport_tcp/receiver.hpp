@@ -310,6 +310,19 @@ namespace hpx::parcelset::policies::tcp {
 
                     parcels_ = decode_parcels_zero_copy(parcelport_, buffer_);
 
+                    // A failed decode returns no parcels. The chunk table
+                    // must not be used as receive destinations: close the
+                    // connection instead of reading into those addresses.
+                    if (parcels_.empty())
+                    {
+                        handler(::asio::error::make_error_code(
+                            ::asio::error::fault));
+                        --operation_in_flight_;
+                        buffer_ = parcel_buffer_type();
+                        parcels_.clear();
+                        return;
+                    }
+
                     // note that at this point, buffer_.chunks_ will have
                     // entries for all chunks, including the non-zero-copy ones
 
