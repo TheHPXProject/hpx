@@ -8,7 +8,8 @@
 // scheduling loops together. Bound tasks wait on two of three workers, not on
 // the last one, which has nothing to do, but must not leave: a bound task
 // scheduled on it later has to run there, before and after it waits. The same
-// holds for the other workers once their tasks have ended.
+// holds for the other workers once their tasks have ended. All of them go on
+// with the background work meanwhile, as a task may wait for that of any worker.
 
 #include <hpx/execution.hpp>
 #include <hpx/functional.hpp>
@@ -19,6 +20,7 @@
 #include <hpx/semaphore.hpp>
 #include <hpx/thread.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -37,6 +39,20 @@ namespace {
     constexpr std::size_t no_worker = static_cast<std::size_t>(-1);
 
     char const* scheduler_name = "";
+
+    // how often each worker of the pool has done background work
+    std::array<std::atomic<std::size_t>, num_workers> background_work_done;
+
+    bool background_work(std::size_t)
+    {
+        std::size_t const worker = hpx::get_local_worker_thread_num();
+        if (worker < num_workers)
+        {
+            background_work_done[worker].fetch_add(
+                1, std::memory_order_relaxed);
+        }
+        return false;
+    }
 
     // a bound task that waits, and the worker it runs on before and after
     struct waiting_task
@@ -80,6 +96,21 @@ namespace {
     {
         return yield_until([&] {
             return t.after.load(std::memory_order_acquire) != no_worker;
+        });
+    }
+
+    // whether each worker does background work from now on
+    bool all_do_background_work()
+    {
+        for (std::atomic<std::size_t>& done : background_work_done)
+            done.store(0, std::memory_order_relaxed);
+
+        return yield_until([] {
+            return std::all_of(background_work_done.begin(),
+                background_work_done.end(),
+                [](std::atomic<std::size_t> const& done) {
+                    return done.load(std::memory_order_relaxed) >= 10;
+                });
         });
     }
 
@@ -153,6 +184,7 @@ int hpx_main()
         pool->stop(l, false);
     }
     HPX_TEST_MSG(all_stay(), scheduler_name);
+    HPX_TEST_MSG(all_do_background_work(), scheduler_name);
 
     // the idle worker runs what is scheduled there
     waiting_task late;
@@ -168,6 +200,7 @@ int hpx_main()
         HPX_TEST_EQ(own[i].after.load(std::memory_order_acquire), i);
     }
     HPX_TEST_MSG(all_stay(), scheduler_name);
+    HPX_TEST_MSG(all_do_background_work(), scheduler_name);
 
     late.go_on.release();
     enforce(has_ended(late), "the task on the idle worker didn't go on");
@@ -185,7 +218,8 @@ void test_scheduler(int argc, char* argv[],
     init_args.cfg = {"hpx.os_threads=4"};
     init_args.rp_callback = [scheduler](hpx::resource::partitioner& rp,
                                 hpx::program_options::variables_map const&) {
-        rp.create_thread_pool("work", scheduler);
+        rp.create_thread_pool("work", scheduler,
+            hpx::threads::policies::scheduler_mode::default_, background_work);
 
         // the tests may be limited to fewer threads, one has to be left for the
         // default pool

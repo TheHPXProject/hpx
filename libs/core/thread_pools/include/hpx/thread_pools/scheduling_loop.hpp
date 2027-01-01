@@ -226,9 +226,10 @@ namespace hpx::threads::detail {
     ///////////////////////////////////////////////////////////////////////////
     // What a worker does in its scheduling loop while its pool is stopping. The
     // workers leave together once no thread is left (see
-    // scheduler_base::wait_for_leaving). Until then they run and steal as if
-    // the pool was running. The functions called from the loop are out of line,
-    // so that they don't slow it down while the pool is running.
+    // scheduler_base::wait_for_leaving). Until then they run, steal, and do
+    // background work as if the pool was running. The functions called from the
+    // loop are out of line, so that they don't slow it down while the pool is
+    // running.
     template <typename SchedulingPolicy>
     class leaving_worker
     {
@@ -261,9 +262,8 @@ namespace hpx::threads::detail {
             return waiting_;
         }
 
-        // One round of a waiting worker. Ends the waiting if there is work it
-        // could take, or if it has to go on for all. Returns true if the worker
-        // is to exit its scheduling loop.
+        // One round of a waiting worker. Ends the waiting if there are threads
+        // again. Returns true if the worker is to exit its scheduling loop.
         HPX_NOINLINE bool wait(std::atomic<hpx::state>& this_state,
             scheduling_callbacks& params, std::int64_t& idle_loop_count,
             std::int64_t const busy_loop_count,
@@ -292,8 +292,7 @@ namespace hpx::threads::detail {
                 return false;
             }
 
-            // Neither poll nor do background work, that could create threads.
-            // The worker that is not waiting does it.
+            // neither poll nor do background work, that could create threads
             if (++idle_loop_count <= scheduler_.idle_round_limit(num_thread_,
                                          params.max_idle_loop_count_))
             {
@@ -309,21 +308,28 @@ namespace hpx::threads::detail {
                     get_agent_storage();
             }
 
+            // A thread of another worker may need this one's background work,
+            // see try_to_wait.
+            if (has_threads())
+            {
+                scheduler_.SchedulingPolicy::resume_work();
+                waiting_ = false;
+            }
             // normally the last worker to wait has done this
-            if (!scheduler_.SchedulingPolicy::check_waiting_workers())
+            else if (!scheduler_.SchedulingPolicy::check_waiting_workers())
             {
                 waiting_ = false;
-                keep_going_ = true;
             }
             return false;
         }
 
-        // Called if this worker found nothing to run. Without any work it could
-        // take it starts to wait until all others have none either. The last
-        // one goes on instead while threads are left: a thread suspended until
-        // a parcel has been sent resumes only when a parcelport that is
-        // progressed by the background work reports it, or when its wait times
-        // out. Returns true if the rest of the round is to be skipped.
+        // Called if this worker found nothing to run. It starts to wait for the
+        // others once no thread is left. While there are threads it goes on,
+        // even if it can't run any of them: a thread may be suspended until the
+        // background work of this very worker reports that a parcel has been
+        // sent, as some parcelports give each worker a network device or a
+        // completion queue of its own. Returns true if the rest of the round is
+        // to be skipped.
         HPX_NOINLINE bool try_to_wait(background_work& background,
             thread_id_ref_type& next_thrd,
             hpx::execution_base::this_thread::detail::agent_storage*
@@ -333,13 +339,9 @@ namespace hpx::threads::detail {
             if (!scheduler_.SchedulingPolicy::cleanup_terminated(
                     num_thread_, true) ||
                 scheduler_.has_work_for(num_thread_, enable_stealing) ||
-                (keep_going_ &&
-                    scheduler_.SchedulingPolicy::get_thread_count() >
-                        scheduler_
-                            .SchedulingPolicy::get_background_thread_count()))
+                has_threads())
             {
-                if (keep_going_)
-                    restart(background);
+                restart(background);
                 return false;
             }
 
@@ -353,30 +355,28 @@ namespace hpx::threads::detail {
             // a waiting worker doesn't poll
             background.release_polling_role();
             waiting_ = scheduler_.SchedulingPolicy::wait_for_leaving();
-            keep_going_ = !waiting_;
             return true;
         }
 
-        // Start the background work again if this worker has stopped it before
-        // it found work or had to go on, whatever its number is: the ones that
-        // normally do it may be waiting.
+        // Start the background work again if this worker has stopped it to wait,
+        // but there were threads again.
         HPX_NOINLINE static void restart(background_work& background)
         {
             if (!background.has_thread())
-            {
-                background.enable();
                 background.start();
-            }
         }
 
     private:
+        // whether any worker has threads, apart from the background threads
+        [[nodiscard]] bool has_threads() const
+        {
+            return scheduler_.SchedulingPolicy::get_thread_count() >
+                scheduler_.SchedulingPolicy::get_background_thread_count();
+        }
+
         SchedulingPolicy& scheduler_;
         std::size_t const num_thread_;
         bool waiting_ = false;
-
-        // This worker found all others waiting, but threads are left. It goes
-        // on, with the background work as well, until there are none.
-        bool keep_going_ = false;
     };
 
     ///////////////////////////////////////////////////////////////////////////

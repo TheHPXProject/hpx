@@ -685,14 +685,13 @@ namespace hpx::threads::policies {
         // HPX thread is left: as long as there is one, it may schedule work on
         // the queues of any worker, or wait for work there.
         //
-        // A worker without work, whose state tells it to stop, calls
-        // wait_for_leaving, stays in the loop, and must not touch any queue or
-        // create threads before it has called resume_work. The last one to
-        // wait finds all others waiting, so nobody creates or moves threads
-        // while it counts them. If none is left, may_leave returns true from
-        // then on. If some are left, they are suspended: wait_for_leaving
-        // returns false, and this worker has to go on. It does the background
-        // work for all.
+        // A worker whose state tells it to stop, and that sees no thread on any
+        // queue, calls wait_for_leaving, stays in the loop, and must not touch
+        // any queue or create threads before it has called resume_work. The
+        // last one to wait finds all others waiting, so nobody creates or moves
+        // threads while it counts them again. If none is left, may_leave
+        // returns true from then on. Otherwise wait_for_leaving returns false,
+        // and this worker has to go on.
         //
         // abandon_scheduling_loop is for a worker that exits the loop in any
         // other way (on an error).
@@ -925,16 +924,12 @@ namespace hpx::threads::policies {
         /// Whether the given worker may poll the network in the step of its
         /// background work it is about to run (the answer is passed to the
         /// network background work, which then only flushes its buffers if
-        /// it is false), see detail::polling_role. While the pool is stopping,
-        /// any worker may: the chosen ones may have nothing to do and wait for
-        /// the others (see wait_for_leaving).
+        /// it is false), see detail::polling_role.
         [[nodiscard]] bool may_poll_network(
             std::size_t const num_thread) noexcept
         {
             return polling_role_.data_.may_poll(
-                       num_thread, polling_states_[num_thread].data_) ||
-                states_[num_thread].data_.load(std::memory_order_relaxed) >=
-                hpx::state::stopping;
+                num_thread, polling_states_[num_thread].data_);
         }
 
         /// Whether the given worker holds the polling role.
@@ -1197,8 +1192,8 @@ namespace hpx::threads::policies {
         //   bits, it may wrap around)
         //
         // Workers change it when they enter or leave the loop and, while the
-        // pool is stopping, when they run out of work or find some again, but
-        // never for each thread they run.
+        // pool is stopping, when they see that no thread is left or that there
+        // are threads again, but never for each thread they run.
         static constexpr std::uint64_t workers_in_loop_mask = 0xffff;
         static constexpr std::uint64_t all_may_leave = std::uint64_t(1) << 16;
         static constexpr std::uint64_t outside_creation_unit = std::uint64_t(1)

@@ -389,14 +389,11 @@ Settings: ``hpx.max_busy_loop_count``, ``hpx.max_background_threads``.
 Worker threads with an index (within their thread pool) smaller than
 ``hpx.max_background_threads`` (default: all of them, as with ``0``) do
 background work, such as sending and receiving parcels, if the
-``do_background_work`` scheduler mode is set (the default). They do it when
-they are idle, and every ``hpx.max_busy_loop_count`` (2000) |hpx| threads they
-ran. The limit applies to each thread pool separately. While a thread pool is
-stopping, any of its worker threads may do background work and poll the
-network, as the ones chosen for it may have nothing left to do. Thread pools
-created with their own background work function use all of their worker threads
-for it. Without networking, at most one worker thread per pool does the
-runtime's background work.
+``do_background_work`` scheduler mode is set (the default). They do it when they are idle, and every
+``hpx.max_busy_loop_count`` (2000) |hpx| threads they ran. The limit applies to
+each thread pool separately. Thread pools created with their own background
+work function use all of their worker threads for it. Without networking, at
+most one worker thread per pool does the runtime's background work.
 
 .. _thread_scheduler_recycling:
 

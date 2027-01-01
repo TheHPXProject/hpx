@@ -2292,10 +2292,10 @@ namespace hpx::threads::policies {
                 return false;
             }
 
-            // Attempt to steal more work. While the pool is stopping, idle
-            // workers wait until all are idle (see scheduling_loop), and each
-            // request wakes up the worker that receives it: send one only if
-            // there is something to steal, or they would never all be idle.
+            // Attempt to steal more work. The workers of a stopping pool wait
+            // for each other once no thread is left (see scheduling_loop), and
+            // each request wakes up the worker that receives it: send one only
+            // if there is something to steal, or they would never all wait.
             if (allow_stealing &&
                 (this->get_state(num_thread).load(std::memory_order_relaxed) <
                         hpx::state::stopping ||
