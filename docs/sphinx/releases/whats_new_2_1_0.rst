@@ -19,6 +19,15 @@ including ranges crossing uneven partition boundaries. It accepts ordinary
 sequenced, parallel, and task execution policies. Symmetric chunks are
 exchanged on their owning localities; remote exchanges use bounded buffers.
 
+Segmented rotate
+================
+
+``hpx::rotate`` supports distributed ``partitioned_vector`` iterators with
+bidirectional traversal. It accepts sequenced, parallel, and task execution
+policies and returns the new position of the original first element. The
+implementation performs three bounded distributed reversals, so it moves the
+range three times rather than using a single transfer pass.
+
 Heap algorithms
 ===============
 

@@ -70,6 +70,7 @@ set(tests
     partitioned_vector_replace
     partitioned_vector_replace_copy
     partitioned_vector_reverse
+    partitioned_vector_rotate
     partitioned_vector_sort
 )
 
@@ -114,6 +115,7 @@ if(NOT HPX_WITH_NETWORKING)
     partitioned_vector_merge_regressions_projected
     partitioned_vector_merge_regressions_records
     partitioned_vector_reverse
+    partitioned_vector_rotate
   )
 endif()
 
