@@ -93,10 +93,27 @@ namespace hpx::segmented {
         }
         else if constexpr (hpx::is_async_execution_policy_v<ExPolicy>)
         {
-            return result::get(hpx::async([=] {
-                return hpx::parallel::detail::segmented_shift_left(
-                    first, last, n);
-            }));
+            return result::get(hpx::parallel::execution::async_execute(
+                policy.executor(), [first, last, n] {
+                    if constexpr (hpx::is_unsequenced_execution_policy_v<
+                                      ExPolicy>)
+                    {
+                        try
+                        {
+                            return hpx::parallel::detail::segmented_shift_left(
+                                first, last, n);
+                        }
+                        catch (...)
+                        {
+                            std::terminate();
+                        }
+                    }
+                    else
+                    {
+                        return hpx::parallel::detail::segmented_shift_left(
+                            first, last, n);
+                    }
+                }));
         }
         else if constexpr (hpx::is_unsequenced_execution_policy_v<ExPolicy>)
         {
@@ -109,6 +126,14 @@ namespace hpx::segmented {
             {
                 std::terminate();
             }
+        }
+        else if constexpr (hpx::is_rebound_execution_policy_v<ExPolicy>)
+        {
+            return result::get(hpx::parallel::execution::sync_execute(
+                policy.executor(), [first, last, n] {
+                    return hpx::parallel::detail::segmented_shift_left(
+                        first, last, n);
+                }));
         }
         else
         {

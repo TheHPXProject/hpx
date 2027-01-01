@@ -153,6 +153,15 @@ int main()
     test_shift(hpx::execution::par_unseq, localities);
     test_shift(hpx::execution::seq(hpx::execution::task), localities);
     test_shift(hpx::execution::par(hpx::execution::task), localities);
+    test_shift(hpx::execution::unseq(hpx::execution::task), localities);
+    test_shift(hpx::execution::par_unseq(hpx::execution::task), localities);
+    test_shift(hpx::execution::seq.on(hpx::execution::sequenced_executor{}),
+        localities);
+    test_shift(hpx::execution::seq(hpx::execution::task)
+                   .on(hpx::execution::sequenced_executor{}),
+        localities);
+    test_shift(hpx::execution::par.on(hpx::execution::parallel_executor{}),
+        localities);
     test_scheduler_policy(localities);
     return hpx::util::report_errors();
 }
