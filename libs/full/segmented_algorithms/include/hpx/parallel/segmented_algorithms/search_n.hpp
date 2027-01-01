@@ -11,6 +11,7 @@
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/capture_dispatch.hpp>
+#include <hpx/parallel/segmented_algorithms/detail/segmented_policy.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -152,7 +153,8 @@ namespace hpx::parallel::detail {
 }    // namespace hpx::parallel::detail
 
 namespace hpx::segmented {
-    HPX_CXX_EXPORT template <hpx::execution_policy Policy,
+    HPX_CXX_EXPORT template <
+        hpx::parallel::detail::segmented_execution_policy Policy,
         hpx::segmented_iterator Iter, typename Size, typename T,
         typename Pred = hpx::parallel::detail::equal_to,
         typename Proj = hpx::identity>
@@ -160,8 +162,9 @@ namespace hpx::segmented {
     auto hpx_invoke(hpx::search_n_t, Policy policy, Iter first, Iter last,
         Size count, T const& value, Pred pred = {}, Proj proj = {})
     {
-        return parallel::detail::segmented_search_n(HPX_MOVE(policy), first,
-            last, count, value, HPX_MOVE(pred), HPX_MOVE(proj));
+        return parallel::detail::segmented_search_n(
+            parallel::detail::normalize_segmented_policy(HPX_MOVE(policy)),
+            first, last, count, value, HPX_MOVE(pred), HPX_MOVE(proj));
     }
     HPX_CXX_EXPORT template <hpx::segmented_iterator Iter, typename Size,
         typename T, typename Pred = hpx::parallel::detail::equal_to,

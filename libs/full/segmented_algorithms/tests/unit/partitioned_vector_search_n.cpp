@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
+#include <hpx/execution.hpp>
 #include <hpx/hpx_main.hpp>
 #include <hpx/include/partitioned_vector_predef.hpp>
 #include <hpx/include/runtime.hpp>
@@ -14,6 +15,9 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
+#include <execution>
+#endif
 #include <functional>
 #include <limits>
 #include <stdexcept>
@@ -65,6 +69,19 @@ int main()
     HPX_TEST(hpx::search_n(
                  par(task), b, e, 5, -1, std::equal_to<int>{}, negate_value{})
                  .get() == b + 2);
+#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
+    HPX_TEST(hpx::search_n(std::execution::seq, b, e, 5, 1) == b + 2);
+    HPX_TEST(hpx::search_n(std::execution::par, b, e, 5, 1) == b + 2);
+#endif
+    namespace ex = hpx::execution::experimental;
+    auto scheduler = ex::thread_pool_policy_scheduler(hpx::launch::async);
+    auto policy = par(task).on(ex::explicit_scheduler_executor(scheduler));
+    auto match = hpx::this_thread::experimental::sync_wait(
+        hpx::search_n(policy, b, e, 5, 1));
+    HPX_TEST(match && hpx::get<0>(*match) == b + 2);
+    auto trivial = hpx::this_thread::experimental::sync_wait(
+        hpx::search_n(policy, b, e, 0, 1));
+    HPX_TEST(trivial && hpx::get<0>(*trivial) == b);
     auto failed = hpx::search_n(par(task), b, e, 3, 1, fail{});
     bool caught = false;
     try
