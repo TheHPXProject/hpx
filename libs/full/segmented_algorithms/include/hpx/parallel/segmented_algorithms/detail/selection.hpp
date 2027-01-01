@@ -54,8 +54,8 @@ namespace hpx::parallel::detail {
             auto const length = (std::min) (remaining, space);
             auto next = it + static_cast<std::ptrdiff_t>(length);
             bool const whole_batch = length == batch_size;
-            std::vector<T> values =
-                whole_batch ? HPX_MOVE(selected) : std::vector<T>(it, next);
+            std::vector<T> values = whole_batch ? std::exchange(selected, {}) :
+                                                  std::vector<T>(it, next);
             dispatch(target::get_id(segment),
                 captured_copy<InputLocal, output_iterator>{}, policy,
                 std::true_type{}, HPX_MOVE(values), output);
