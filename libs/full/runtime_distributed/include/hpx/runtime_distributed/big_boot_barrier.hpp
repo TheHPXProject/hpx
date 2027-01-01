@@ -26,6 +26,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <condition_variable>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -78,12 +79,28 @@ namespace hpx::agas {
         };
         std::map<std::uint64_t, refusal> refusals;
 
+        // root locality: the answer to a successful registration, by its id,
+        // kept so that a repetition of the registration after a lost or late
+        // answer can be answered again (see repeat_registration)
+        struct completed_registration
+        {
+            std::uint32_t target_locality_id = 0;
+            parcelset::locality dest;
+            std::shared_ptr<notification_header> hdr;
+        };
+        std::map<std::uint64_t, completed_registration>
+            completed_registrations;
+
         // other localities: the registration has to be sent again
         bool try_again = false;
 
         // other localities: why the root locality has refused to register
         // this one, see refuse_registration
         std::string refused;
+
+        // other localities: a successful registration answer was applied
+        // already, see notify_worker (accessed with mtx held)
+        bool notification_accepted = false;
 
         void spin();
 
@@ -100,6 +117,7 @@ namespace hpx::agas {
         {
         private:
             big_boot_barrier& bbb;
+            bool notify_on_exit = true;
 
         public:
             explicit scoped_lock(big_boot_barrier& bbb_)
@@ -108,9 +126,23 @@ namespace hpx::agas {
                 bbb.mtx.lock();
             }
 
+            // Leave the lock without notifying the barrier, e.g. for a
+            // repeated registration answer that was applied already.
+            void dismiss() noexcept
+            {
+                notify_on_exit = false;
+            }
+
             ~scoped_lock()
             {
-                bbb.notify();
+                if (notify_on_exit)
+                {
+                    bbb.notify();
+                }
+                else
+                {
+                    bbb.mtx.unlock();
+                }
             }
         };
 
@@ -169,6 +201,37 @@ namespace hpx::agas {
         // Sends the refusal again if the given registration was refused
         // before (its answer may have been lost), returns whether it was.
         bool repeat_refusal(registration_header const& header);
+
+        // Remembers the answer built for a successful registration so that a
+        // repetition of the registration can be answered again. Must be
+        // called with mtx held.
+        void remember_registration(std::uint64_t id,
+            std::uint32_t target_locality_id,
+            parcelset::locality const& dest,
+            std::shared_ptr<notification_header> hdr);
+
+        // Sends the answer to a successful registration again if it was sent
+        // before (its answer may have been lost or was late), returns whether
+        // it was. The stored answer is dropped when the locality is gone (see
+        // forget_registration).
+        bool repeat_registration(registration_header const& header);
+
+        // Drops the stored answer of the given locality once it is gone.
+        void forget_registration(std::uint32_t locality_id);
+
+        // Whether a successful registration answer was applied already. Must
+        // be called with mtx held.
+        bool notification_is_accepted() const noexcept
+        {
+            return notification_accepted;
+        }
+
+        // Records that a successful registration answer was applied. Must be
+        // called with mtx held.
+        void mark_notification_accepted() noexcept
+        {
+            notification_accepted = true;
+        }
 
         // Called if the root locality has refused to register this locality,
         // which stops then (see register_with_root).

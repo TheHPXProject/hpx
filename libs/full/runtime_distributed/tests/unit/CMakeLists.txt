@@ -58,10 +58,23 @@ endif()
 # A locality gets the cores of one that is gone: launches itself as connecting
 # localities
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
-  set(tests ${tests} released_cores)
+  set(tests ${tests} released_cores registration_answer_lost)
   set(released_cores_FLAGS DEPENDENCIES process_component)
   # Force use of the TCP parcelport
   set(released_cores_PARAMETERS
+      THREADS_PER_LOCALITY
+      1
+      RUN_SERIAL
+      TIMEOUT
+      300
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+
+  # A locality that connects late registers even if the answer to its
+  # registration gets lost (launches itself as a connecting locality)
+  set(registration_answer_lost_FLAGS DEPENDENCIES process_component)
+  set(registration_answer_lost_PARAMETERS
       THREADS_PER_LOCALITY
       1
       RUN_SERIAL
