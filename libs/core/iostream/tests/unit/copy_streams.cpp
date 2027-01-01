@@ -19,14 +19,12 @@
 #include "detail/container_device.hpp"
 #include "detail/sequence.hpp"
 
-using namespace std;
-using namespace hpx;
 using namespace hpx::iostream;
 using namespace hpx::iostream::test;
 
 //------------------Definition of stream types--------------------------------//
-using vector_source = container_source<vector<char>>;
-using vector_sink = container_sink<vector<char>>;
+using vector_source = container_source<std::vector<char>>;
+using vector_sink = container_sink<std::vector<char>>;
 using vector_istream = stream<vector_source>;
 using vector_ostream = stream<vector_sink>;
 
@@ -36,13 +34,13 @@ void copy_test()
     // Stream to stream
     {
         test_sequence<> src;
-        vector<char> dest;
+        std::vector<char> dest;
         vector_istream first;
         vector_ostream second;
         first.open(vector_source(src));
         second.open(vector_sink(dest));
         HPX_TEST_MSG(hpx::iostream::copy(first, second) ==
-                    static_cast<streamsize>(src.size()) &&
+                    static_cast<std::streamsize>(src.size()) &&
                 src == dest,
             "failed copying from stream to stream");
     }
@@ -50,12 +48,12 @@ void copy_test()
     // Stream to indirect sink
     {
         test_sequence<> src;
-        vector<char> dest;
+        std::vector<char> dest;
         vector_istream in;
         vector_sink out(dest);
         in.open(vector_source(src));
         HPX_TEST_MSG(hpx::iostream::copy(in, out) ==
-                    static_cast<streamsize>(src.size()) &&
+                    static_cast<std::streamsize>(src.size()) &&
                 src == dest,
             "failed copying from stream to indirect sink");
     }
@@ -63,12 +61,12 @@ void copy_test()
     // Indirect source to stream
     {
         test_sequence<> src;
-        vector<char> dest;
+        std::vector<char> dest;
         vector_source in(src);
         vector_ostream out;
         out.open(vector_sink(dest));
         HPX_TEST_MSG(hpx::iostream::copy(in, out) ==
-                    static_cast<streamsize>(src.size()) &&
+                    static_cast<std::streamsize>(src.size()) &&
                 src == dest,
             "failed copying from indirect source to stream");
     }
@@ -76,11 +74,11 @@ void copy_test()
     // Indirect source to indirect sink
     {
         test_sequence<> src;
-        vector<char> dest;
+        std::vector<char> dest;
         vector_source in(src);
         vector_sink out(dest);
         HPX_TEST_MSG(hpx::iostream::copy(in, out) ==
-                    static_cast<streamsize>(src.size()) &&
+                    static_cast<std::streamsize>(src.size()) &&
                 src == dest,
             "failed copying from indirect source to indirect sink");
     }
@@ -88,11 +86,11 @@ void copy_test()
     // Direct source to direct sink
     {
         test_sequence<> src;
-        vector<char> dest(src.size(), '?');
+        std::vector<char> dest(src.size(), '?');
         array_source<char> in(&src[0], &src[0] + src.size());
         array_sink<char> out(&dest[0], &dest[0] + dest.size());
         HPX_TEST_MSG(hpx::iostream::copy(in, out) ==
-                    static_cast<streamsize>(src.size()) &&
+                    static_cast<std::streamsize>(src.size()) &&
                 src == dest,
             "failed copying from direct source to direct sink");
     }
@@ -100,11 +98,11 @@ void copy_test()
     // Direct source to indirect sink
     {
         test_sequence<> src;
-        vector<char> dest;
+        std::vector<char> dest;
         array_source<char> in(&src[0], &src[0] + src.size());
         vector_ostream out(dest);
         HPX_TEST_MSG(hpx::iostream::copy(in, out) ==
-                    static_cast<streamsize>(src.size()) &&
+                    static_cast<std::streamsize>(src.size()) &&
                 src == dest,
             "failed copying from direct source to indirect sink");
     }
@@ -112,12 +110,12 @@ void copy_test()
     // Indirect source to direct sink
     {
         test_sequence<> src;
-        vector<char> dest(src.size(), '?');
+        std::vector<char> dest(src.size(), '?');
         vector_istream in;
         array_sink<char> out(&dest[0], &dest[0] + dest.size());
         in.open(vector_source(src));
         HPX_TEST_MSG(hpx::iostream::copy(in, out) ==
-                    static_cast<streamsize>(src.size()) &&
+                    static_cast<std::streamsize>(src.size()) &&
                 src == dest,
             "failed copying from indirect source to direct sink");
     }
