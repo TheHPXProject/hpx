@@ -243,7 +243,7 @@ namespace hpx::parallel::detail {
         }
     }
 
-    // Sample a small number of values from each physical partition. Samples
+    // Sample at most 64 values across all physical partitions. These samples
     // only choose work boundaries; no input data is gathered by the caller.
     template <typename ExPolicy, typename Iter>
     auto sample_segmented_set_keys(Iter first, Iter last)
@@ -255,25 +255,39 @@ namespace hpx::parallel::detail {
         std::vector<hpx::future<collected_partition_values<value_type>>>
             pending;
         auto const ranges = make_partition_ranges(first, last);
-        pending.reserve(ranges.size());
+        constexpr std::size_t max_samples = 64;
+        auto const total = static_cast<std::size_t>(last - first);
+        auto const samples_per_range =
+            (std::min) (ranges.size(), max_samples / std::size_t{4});
+        auto const sample_count =
+            (std::min) (total, std::size_t{4} * samples_per_range);
+        if (sample_count == 0)
+            return std::vector<value_type>{};
+
+        auto const step = total / sample_count + (total % sample_count != 0);
+        pending.reserve((std::min) (ranges.size(), sample_count));
+        std::size_t range_offset = 0;
+        std::size_t next_sample = 0;
         try
         {
             for (auto const& range : ranges)
             {
                 auto const size = static_cast<std::size_t>(
                     std::distance(range.first, range.last));
-                auto const step = (std::max) (std::size_t{1},
-                    size / std::size_t{4} + (size % std::size_t{4} != 0));
                 std::vector<indexed_partition_range<local_iterator>> samples;
-                for (std::size_t offset = 0; offset < size; offset += step)
+                while (next_sample < range_offset + size)
                 {
+                    auto const offset = next_sample - range_offset;
                     auto at = std::next(
                         range.first, static_cast<std::ptrdiff_t>(offset));
                     samples.push_back({samples.size(),
                         {range.partition_id, at, std::next(at)}});
+                    next_sample += step;
                 }
-                pending.push_back(capture_async<value_type, local_iterator>(
-                    range.partition_id, HPX_MOVE(samples)));
+                if (!samples.empty())
+                    pending.push_back(capture_async<value_type, local_iterator>(
+                        range.partition_id, HPX_MOVE(samples)));
+                range_offset += size;
             }
         }
         catch (...)
@@ -284,7 +298,7 @@ namespace hpx::parallel::detail {
 
         auto captured = get_capture_results<ExPolicy>(HPX_MOVE(pending));
         std::vector<value_type> keys;
-        keys.reserve(ranges.size() * 4);
+        keys.reserve(sample_count);
         for (auto& part : captured)
             keys.insert(keys.end(),
                 std::make_move_iterator(part.values.begin()),
@@ -666,6 +680,7 @@ namespace hpx::parallel::detail {
             auto ready = get_capture_results<ExPolicy>(HPX_MOVE(pending));
             counts.insert(counts.end(), ready.begin(), ready.end());
             pending.clear();
+            pending.reserve(window);
         };
         try
         {
@@ -695,6 +710,7 @@ namespace hpx::parallel::detail {
                 throw std::logic_error(
                     "segmented set inputs changed between passes");
             pending.clear();
+            pending.reserve(window);
             expected_write_counts.clear();
         };
         try
@@ -759,30 +775,41 @@ namespace hpx::parallel::detail {
     {
         using policy_type = std::decay_t<ExPolicy>;
         using result_type = util::in_in_out_result<Iter1, Iter2, Iter3>;
+        using parameters_type = typename policy_type::executor_parameters_type;
+        using executor_type = typename policy_type::executor_type;
 
-        auto run = [first1, last1, first2, last2, dest, comp = HPX_MOVE(comp),
-                       proj1 = HPX_MOVE(proj1),
+        auto run = [policy, first1, last1, first2, last2, dest,
+                       comp = HPX_MOVE(comp), proj1 = HPX_MOVE(proj1),
                        proj2 = HPX_MOVE(proj2)]() mutable -> result_type {
             try
             {
-                if constexpr (hpx::is_sequenced_execution_policy_v<
-                                  policy_type> ||
-                    !std::is_empty_v<Comp> ||
-                    !std::is_trivially_copyable_v<Comp> ||
-                    !std::is_empty_v<Proj1> ||
-                    !std::is_trivially_copyable_v<Proj1> ||
-                    !std::is_empty_v<Proj2> ||
-                    !std::is_trivially_copyable_v<Proj2>)
-                {
-                    return run_segmented_set_operation<Kind, policy_type>(
-                        first1, last1, first2, last2, dest, comp, proj1, proj2);
-                }
-                else
-                {
-                    return run_distributed_segmented_set_operation<Kind,
-                        policy_type>(
-                        first1, last1, first2, last2, dest, comp, proj1, proj2);
-                }
+                hpx::parallel::util::detail::scoped_executor_parameters_ref<
+                    parameters_type, executor_type>
+                    scoped_params(policy.parameters(), policy.executor());
+
+                auto result = [&]() -> result_type {
+                    if constexpr (hpx::is_sequenced_execution_policy_v<
+                                      policy_type> ||
+                        !std::is_empty_v<Comp> ||
+                        !std::is_trivially_copyable_v<Comp> ||
+                        !std::is_empty_v<Proj1> ||
+                        !std::is_trivially_copyable_v<Proj1> ||
+                        !std::is_empty_v<Proj2> ||
+                        !std::is_trivially_copyable_v<Proj2>)
+                    {
+                        return run_segmented_set_operation<Kind, policy_type>(
+                            first1, last1, first2, last2, dest, comp, proj1,
+                            proj2);
+                    }
+                    else
+                    {
+                        return run_distributed_segmented_set_operation<Kind,
+                            policy_type>(first1, last1, first2, last2, dest,
+                            comp, proj1, proj2);
+                    }
+                }();
+                scoped_params.mark_end_of_scheduling();
+                return result;
             }
             catch (...)
             {

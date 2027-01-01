@@ -16,6 +16,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <functional>
 #include <iterator>
@@ -23,6 +24,37 @@
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
+
+struct lifecycle_parameters
+{
+    std::reference_wrapper<std::atomic<int>> begin;
+    std::reference_wrapper<std::atomic<int>> scheduled;
+    std::reference_wrapper<std::atomic<int>> end;
+
+    template <typename Executor>
+    void mark_begin_execution(Executor&&) const noexcept
+    {
+        ++begin.get();
+    }
+
+    template <typename Executor>
+    void mark_end_of_scheduling(Executor&&) const noexcept
+    {
+        ++scheduled.get();
+    }
+
+    template <typename Executor>
+    void mark_end_execution(Executor&&) const noexcept
+    {
+        ++end.get();
+    }
+};
+
+template <>
+struct hpx::execution::experimental::is_executor_parameters<
+    lifecycle_parameters> : std::true_type
+{
+};
 
 namespace {
     struct throwing_compare
@@ -276,6 +308,30 @@ int main()
     run_case(hpx::execution::par, many1, many2, localities);
     std::vector<int> equal_values(150000, 7);
     run_case(hpx::execution::par, equal_values, equal_values, localities);
+    std::vector<int> distributed1(150000);
+    std::vector<int> distributed2(150000);
+    std::iota(distributed1.begin(), distributed1.end(), 0);
+    std::iota(distributed2.begin(), distributed2.end(), 75000);
+    // More than 1 MiB of multi-key input exercises the count/write path.
+    run_case(hpx::execution::par, distributed1, distributed2, localities);
+
+    std::atomic<int> begun{0};
+    std::atomic<int> scheduled{0};
+    std::atomic<int> ended{0};
+    auto const params = lifecycle_parameters{
+        std::ref(begun), std::ref(scheduled), std::ref(ended)};
+    run_case(hpx::execution::par.with(params), first, second, localities);
+    HPX_TEST_EQ(begun.load(), 1);
+    HPX_TEST_EQ(scheduled.load(), 1);
+    HPX_TEST_EQ(ended.load(), 1);
+    begun = 0;
+    scheduled = 0;
+    ended = 0;
+    run_case(hpx::execution::par(hpx::execution::task).with(params), first,
+        second, localities);
+    HPX_TEST_EQ(begun.load(), 1);
+    HPX_TEST_EQ(scheduled.load(), 1);
+    HPX_TEST_EQ(ended.load(), 1);
     run_ranges_case(localities);
     run_heterogeneous_case(localities);
     run_exception_case(localities);
