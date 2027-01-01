@@ -11,6 +11,7 @@
 #include <hpx/include/partitioned_vector.hpp>
 #include <hpx/include/partitioned_vector_predef.hpp>
 #include <hpx/include/runtime.hpp>
+#include <hpx/modules/executors.hpp>
 #include <hpx/modules/segmented_algorithms.hpp>
 #include <hpx/modules/testing.hpp>
 
@@ -47,6 +48,9 @@ struct tracked_swap
 };
 
 HPX_REGISTER_PARTITIONED_VECTOR(tracked_swap)
+#if defined(HPX_HAVE_STATIC_LINKING)
+HPX_REGISTER_PARTITIONED_VECTOR(int)
+#endif
 
 using vector_type = hpx::partitioned_vector<int>;
 
@@ -102,6 +106,17 @@ int main()
     vector_type values(
         13, 0, hpx::explicit_container_layout({3, 1, 5, 4}, owners));
 
+    vector_type empty;
+    hpx::reverse(empty.begin(), empty.end());
+    hpx::reverse(hpx::execution::seq, empty.begin(), empty.end());
+    hpx::reverse(hpx::execution::par, empty.begin(), empty.end());
+    hpx::reverse(
+        hpx::execution::seq(hpx::execution::task), empty.begin(), empty.end())
+        .get();
+    hpx::reverse(
+        hpx::execution::par(hpx::execution::task), empty.begin(), empty.end())
+        .get();
+
     test_ranges(
         values, [](auto first, auto last) { hpx::reverse(first, last); });
     test_ranges(values, [](auto first, auto last) {
@@ -117,6 +132,17 @@ int main()
     test_ranges(values, [](auto first, auto last) {
         hpx::reverse(hpx::execution::par(hpx::execution::task), first, last)
             .get();
+    });
+    test_range(values, 0, values.size(), [](auto first, auto last) {
+        hpx::reverse(hpx::execution::par(hpx::execution::task)
+                         .on(hpx::execution::parallel_executor{}),
+            first, last)
+            .get();
+    });
+    test_range(values, 0, values.size(), [](auto first, auto last) {
+        hpx::reverse(
+            hpx::execution::par.on(hpx::execution::parallel_executor{}), first,
+            last);
     });
 
     // Eight independent exchanges require two bounded parallel batches.

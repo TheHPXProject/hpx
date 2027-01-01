@@ -108,7 +108,7 @@ namespace hpx::parallel::detail {
     /// Reverse a segmented range by pairing chunks from its two ends. At
     /// most four chunk exchanges and their bounded capture buffers are live.
     template <typename ExPolicy, typename SegIter>
-    void segmented_reverse(ExPolicy const&, SegIter first, SegIter last)
+    void segmented_reverse(ExPolicy const& policy, SegIter first, SegIter last)
     {
         using traits = hpx::traits::segmented_iterator_traits<SegIter>;
         using local_iterator = typename traits::local_iterator;
@@ -117,6 +117,9 @@ namespace hpx::parallel::detail {
 
         std::size_t remaining =
             static_cast<std::size_t>(std::distance(first, last)) / 2;
+        if (remaining == 0)
+            return;
+
         auto left_segment = traits::segment(first);
         local_iterator left = traits::local(first);
         std::vector<hpx::future<void>> pending;
@@ -179,9 +182,9 @@ namespace hpx::parallel::detail {
                     }
                     else
                     {
-                        pending.push_back(
-                            hpx::async([left_id, left, left_chunk_end, right_id,
-                                           right_chunk_begin] {
+                        pending.push_back(hpx::async(policy.executor(),
+                            [left_id, left, left_chunk_end, right_id,
+                                right_chunk_begin] {
                                 reverse_segment_pair<ExPolicy>(left_id, left,
                                     left_chunk_end, right_id,
                                     right_chunk_begin);
@@ -239,11 +242,24 @@ namespace hpx::segmented {
             "Requires at least bidirectional iterator.");
         if constexpr (hpx::is_async_execution_policy_v<ExPolicy>)
         {
-            return hpx::async([policy = HPX_FORWARD(ExPolicy, policy), first,
-                                  last]() mutable {
-                hpx::parallel::detail::segmented_reverse(
-                    policy(hpx::execution::non_task), first, last);
-            });
+            auto executor = policy.executor();
+            return hpx::async(executor,
+                [policy = HPX_FORWARD(ExPolicy, policy), first,
+                    last]() mutable {
+                    hpx::parallel::detail::segmented_reverse(
+                        policy(hpx::execution::non_task), first, last);
+                });
+        }
+        else if constexpr (hpx::is_rebound_execution_policy_v<ExPolicy>)
+        {
+            auto executor = policy.executor();
+            return hpx::async(executor,
+                [policy = HPX_FORWARD(ExPolicy, policy), first,
+                    last]() mutable {
+                    hpx::parallel::detail::segmented_reverse(
+                        policy, first, last);
+                })
+                .get();
         }
         else
         {
