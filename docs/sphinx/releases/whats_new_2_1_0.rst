@@ -25,8 +25,8 @@ Segmented rotate
 ``hpx::rotate`` supports distributed ``partitioned_vector`` iterators with
 bidirectional traversal. It accepts sequenced, parallel, and task execution
 policies and returns the new position of the original first element. The
-implementation performs three bounded distributed reversals, so it moves the
-range three times rather than using a single transfer pass.
+implementation performs three bounded distributed reversals: one on each of
+the two input subranges, followed by one on the full range.
 
 Heap algorithms
 ===============
