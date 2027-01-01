@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <iterator>
 #include <type_traits>
 #include <utility>
 #endif
@@ -30,31 +31,30 @@ namespace hpx::parallel::util {
         struct datapar_copy_n
         {
             template <typename InIter, typename OutIter>
-            HPX_HOST_DEVICE HPX_FORCEINLINE static typename std::enable_if<
-                iterators_datapar_compatible_v<InIter, OutIter, Backend> &&
+            HPX_HOST_DEVICE
+                HPX_FORCEINLINE static in_out_result<InIter, OutIter>
+                call(InIter first, std::size_t count, OutIter dest)
+            {
+                // Copy the elements individually when assignment converts them.
+                if constexpr (std::is_same_v<typename std::iterator_traits<
+                                                 InIter>::value_type,
+                                  typename std::iterator_traits<
+                                      OutIter>::value_type> &&
+                    iterators_datapar_compatible_v<InIter, OutIter, Backend> &&
                     iterator_datapar_compatible_v<InIter, Backend> &&
-                    iterator_datapar_compatible_v<OutIter, Backend>,
-                in_out_result<InIter, OutIter>>::type
-            call(InIter first, std::size_t count, OutIter dest)
-            {
-                auto ret = datapar_transform_loop_n_ind<InIter,
-                    traits::datapar_packs<0, Backend>>::call(first, count, dest,
-                    [](auto&& v) { return v; });
+                    iterator_datapar_compatible_v<OutIter, Backend>)
+                {
+                    auto ret = datapar_transform_loop_n_ind<InIter,
+                        traits::datapar_packs<0, Backend>>::call(first, count,
+                        dest, [](auto&& v) { return v; });
 
-                return util::in_out_result<InIter, OutIter>{
-                    HPX_MOVE(ret.first), HPX_MOVE(ret.second)};
-            }
-
-            template <typename InIter, typename OutIter>
-            HPX_HOST_DEVICE HPX_FORCEINLINE static typename std::enable_if<
-                !iterators_datapar_compatible_v<InIter, OutIter, Backend> ||
-                    !iterator_datapar_compatible_v<InIter, Backend> ||
-                    !iterator_datapar_compatible_v<OutIter, Backend>,
-                in_out_result<InIter, OutIter>>::type
-            call(InIter first, std::size_t count, OutIter dest)
-            {
-                return util::copy_n<hpx::execution::sequenced_policy>(
-                    first, count, dest);
+                    return {HPX_MOVE(ret.first), HPX_MOVE(ret.second)};
+                }
+                else
+                {
+                    return util::copy_n<hpx::execution::sequenced_policy>(
+                        first, count, dest);
+                }
             }
         };
     }    // namespace detail
