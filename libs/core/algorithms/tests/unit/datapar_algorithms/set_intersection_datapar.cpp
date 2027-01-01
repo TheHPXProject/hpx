@@ -10,8 +10,10 @@
 
 #if defined(HPX_HAVE_DATAPAR)
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <limits>
 #include <span>
 #include <string>

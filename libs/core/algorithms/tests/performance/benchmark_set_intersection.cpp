@@ -30,7 +30,8 @@ T const* skip(T const* first, T const* last, T key)
 {
     for (int n = 1; n < Threshold; ++n)
     {
-        if (++first == last || !(*first < key))
+        ++first;
+        if (first == last || !(*first < key))
             return first;
     }
 
