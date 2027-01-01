@@ -26,6 +26,9 @@ overloads check heap relationships across partition boundaries and return the
 first violating child. Input is read in bounded blocks; parallel policies
 overlap a limited number of those blocks.
 
+``hpx::is_heap`` and ``hpx::ranges::is_heap`` also check the heap property
+across partitions, using the segmented ``is_heap_until`` implementation.
+
 Modules in other repositories
 =============================
 
