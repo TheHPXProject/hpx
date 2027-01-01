@@ -537,6 +537,16 @@ namespace hpx::agas {
             return hpx::is_stopped_or_shutting_down() ||
                 (rts != nullptr && rts->is_shutting_down());
         }
+
+        // Test hook: registration_answer_lost asks the root locality to drop
+        // the first answer to a registration, as if the parcel got lost. The
+        // repeating registration is then answered by repeat_registration().
+        bool drop_first_registration_answer()
+        {
+            char const* const value =
+                std::getenv("HPX_TEST_DROP_FIRST_REGISTRATION_ANSWER");
+            return value != nullptr && value[0] == '1' && value[1] == '\0';
+        }
     }    // namespace detail
 
     // remote call to AGAS
@@ -560,7 +570,15 @@ namespace hpx::agas {
             return;
         }
 
-        // ignore the repetitions of a registration that was handled before
+        // A repetition of a successful registration: the answer may have been
+        // lost or may still be on its way, it is sent again
+        if (bbb.repeat_registration(header))
+        {
+            return;
+        }
+
+        // ignore the repetitions of a registration that is still being
+        // handled
         if (!bbb.add_registration(header.registration_id))
         {
             return;
@@ -719,6 +737,21 @@ namespace hpx::agas {
                 agas_client.get_status() == hpx::state::starting;
             std::uint32_t const target_locality_id =
                 naming::get_locality_id_from_gid(prefix);
+
+            // Keep the answer so that a repetition of this registration can
+            // be answered again if this one gets lost (see
+            // repeat_registration).
+            bbb.remember_registration(header.registration_id,
+                target_locality_id, dest,
+                std::make_shared<notification_header>(hdr));
+
+            if (detail::drop_first_registration_answer())
+            {
+                // Test hook, see drop_first_registration_answer(). The
+                // scoped_lock's destructor releases the barrier lock.
+                return;
+            }
+
             if (parcelset::get_parcel_handler().hold_until_running(
                     [&]() -> hpx::move_only_function<void()> {
                         if (startup_synchronization)
@@ -764,7 +797,17 @@ namespace hpx::agas {
 
         // This lock acquires the bbb mutex on creation. When it goes out of scope,
         // it's dtor calls big_boot_barrier::notify().
-        big_boot_barrier::scoped_lock lock(get_big_boot_barrier());
+        big_boot_barrier& bbb = get_big_boot_barrier();
+        big_boot_barrier::scoped_lock lock(bbb);
+
+        // A repeated answer (the root sends it again if a repetition of the
+        // registration arrives) is ignored once the first one was applied. It
+        // must not count for the startup barrier again either.
+        if (bbb.notification_is_accepted())
+        {
+            lock.dismiss();
+            return;
+        }
 
         // register all ids with this locality
         header.ids.register_ids_on_worker_loc();
@@ -825,6 +868,8 @@ namespace hpx::agas {
 
         // pre-cache all known locality endpoints in local AGAS
         agas_client.pre_cache_endpoints(header.endpoints);
+
+        bbb.mark_notification_accepted();
     }
     // }}}
 
@@ -938,6 +983,84 @@ namespace hpx::agas {
 
         send_refusal(header, r.target_locality_id, r.reason);
         return true;
+    }
+
+    void big_boot_barrier::remember_registration(std::uint64_t const id,
+        std::uint32_t const target_locality_id,
+        parcelset::locality const& dest,
+        std::shared_ptr<notification_header> hdr)
+    {
+        // caller holds mtx (see scoped_lock in register_worker)
+        completed_registration& reg = completed_registrations[id];
+        reg.target_locality_id = target_locality_id;
+        reg.dest = dest;
+        reg.hdr = HPX_MOVE(hdr);
+    }
+
+    bool big_boot_barrier::repeat_registration(
+        registration_header const& header)
+    {
+        completed_registration reg;
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            auto const it =
+                completed_registrations.find(header.registration_id);
+            if (it == completed_registrations.end() || !it->second.hdr)
+            {
+                return false;
+            }
+            reg = it->second;
+        }
+
+        notification_header hdr = *reg.hdr;
+        agas::addressing_service const& agas_client =
+            naming::get_agas_client();
+
+        // While this locality is still starting, the answer takes part in the
+        // startup synchronization, like the original one (see
+        // register_worker).
+        if (agas_client.get_status() == hpx::state::starting)
+        {
+            if (parcelset::get_parcel_handler().hold_until_running(
+                    [&]() -> hpx::move_only_function<void()> {
+                        return util::one_shot(hpx::bind_front(
+                            &big_boot_barrier::apply_notification, this, 0,
+                            reg.target_locality_id, reg.dest, HPX_MOVE(hdr)));
+                    }))
+            {
+                return true;
+            }
+        }
+
+        // Send the stored answer like the answer to a late registration.
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            hdr.endpoints = localities;
+        }
+        apply_late(0, reg.target_locality_id, reg.dest,
+            notify_worker_action(), HPX_MOVE(hdr));
+        return true;
+    }
+
+    void big_boot_barrier::forget_registration(std::uint32_t const locality_id)
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        for (auto it = completed_registrations.begin();
+             it != completed_registrations.end();)
+        {
+            if (it->second.target_locality_id == locality_id)
+            {
+                // A repetition that arrives after the removal must not wait
+                // forever for an answer: it is told that it is refused.
+                refusals.insert_or_assign(it->first,
+                    refusal{locality_id, "it was removed"});
+                it = completed_registrations.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
     }
 
     void big_boot_barrier::refuse_registration(std::string const& reason)

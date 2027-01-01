@@ -40,6 +40,7 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <hpx/runtime_distributed.hpp>
+#include <hpx/runtime_distributed/big_boot_barrier.hpp>
 #include <hpx/runtime_distributed/detail/dijkstra_termination_token.hpp>
 #include <hpx/runtime_distributed/find_localities.hpp>
 #include <hpx/runtime_distributed/runtime_fwd.hpp>
@@ -2810,6 +2811,13 @@ namespace hpx::components::server {
 
         bool const result =
             agas_client.unregister_locality(locality.get_gid(), ec);
+
+#if defined(HPX_HAVE_NETWORKING)
+        // The locality is gone: the stored answer to its registration isn't
+        // needed anymore.
+        agas::get_big_boot_barrier().forget_registration(
+            naming::get_locality_id_from_gid(locality.get_gid()));
+#endif
 
         remove_locality_from_console_connection_cache(
             locality.get_gid(), endpoints, true);
