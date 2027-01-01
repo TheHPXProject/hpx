@@ -88,6 +88,9 @@ struct record
 
 HPX_REGISTER_PARTITIONED_VECTOR(record)
 HPX_REGISTER_PARTITIONED_VECTOR(bool)
+#if defined(HPX_HAVE_STATIC_LINKING)
+HPX_REGISTER_PARTITIONED_VECTOR(int)
+#endif
 
 std::ptrdiff_t count_live_records()
 {
@@ -362,6 +365,23 @@ namespace {
             HPX_TEST(last == bits.end());
             test_equal(collect(bits), std::vector<bool>(ones.size(), true));
         }
+
+        // packed inputs
+        std::vector<bool> flags1(50, false);
+        std::vector<bool> flags2(20, false);
+        flags1.resize(80, true);
+        flags2.resize(90, true);
+        std::vector<bool> expected_flags(20, false);
+        expected_flags.resize(50, true);
+        hpx::partitioned_vector<bool> input6(flags1.size(), layout(4));
+        hpx::partitioned_vector<bool> input7(flags2.size(), layout(3, 1));
+        hpx::partitioned_vector<bool> flags(50, layout(4, 2));
+        assign(input6, flags1);
+        assign(input7, flags2);
+        HPX_TEST(hpx::set_intersection(hpx::execution::par, input6.begin(),
+                     input6.end(), input7.begin(), input7.end(),
+                     flags.begin()) == flags.end());
+        test_equal(collect(flags), expected_flags);
 
         // no result, and a destination without elements
         hpx::partitioned_vector<int> empty;

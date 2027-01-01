@@ -144,7 +144,7 @@ namespace hpx::parallel::detail {
             {
                 auto const first = traits::local(ranges[i].first);
                 auto const last = traits::local(ranges[i].last);
-                Key& key = keys[i];
+                auto&& key = keys[i];    // (may be a proxy)
                 auto const position = detail::lower_bound(
                     first, last, HPX_INVOKE(key_proj, key), comp, proj);
                 positions.push_back(
@@ -512,7 +512,7 @@ namespace hpx::parallel::detail {
         std::map<hpx::id_type, group_type> groups;
         for (std::size_t i = 0; i != keys.size(); ++i)
         {
-            Key& key = keys[i];
+            auto&& key = keys[i];    // (may be a proxy)
             auto const chunk =
                 static_cast<std::size_t>(std::distance(chunk_keys.begin(),
                     detail::lower_bound(chunk_keys.begin(), chunk_keys.end(),
