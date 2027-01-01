@@ -1144,9 +1144,6 @@ int main()
     test_when_all_vector_lifecycle();
     test_when_all_vector_lvalue_connect();
     test_when_all_vector_stopped_propagation();
-    test_when_all_vector_lifecycle();
-    test_when_all_vector_lvalue_connect();
-    test_when_all_vector_stopped_propagation();
     test_when_all_vector_regressions();
 
     return hpx::util::report_errors();
