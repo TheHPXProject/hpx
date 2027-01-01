@@ -103,7 +103,7 @@ namespace hpx {
         /// Assigns an identifier by moving it.
         id_type& operator=(id_type&& o) noexcept = default;
 
-        ~id_type() = default;
+        constexpr ~id_type() = default;
 
         /// Returns the underlying global identifier.
         naming::gid_type& get_gid();
