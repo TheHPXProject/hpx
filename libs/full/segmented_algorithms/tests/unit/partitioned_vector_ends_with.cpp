@@ -11,12 +11,18 @@
 #include <hpx/include/partitioned_vector_predef.hpp>
 #include <hpx/include/runtime.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/execution.hpp>
+#include <hpx/modules/executors.hpp>
 #include <hpx/modules/segmented_algorithms.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
+#include <execution>
+#endif
 #include <cstddef>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #if defined(HPX_HAVE_STATIC_LINKING)
@@ -60,6 +66,16 @@ int main()
     HPX_TEST(hpx::ends_with(seq, first, first, end, end));
     HPX_TEST(!hpx::ends_with(par, sub, end, first, last));
     HPX_TEST(hpx::ends_with(par, first, last, sub, end));
+#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
+    HPX_TEST(hpx::ends_with(std::execution::seq, first, last, sub, end));
+    HPX_TEST(hpx::ends_with(std::execution::par, first, last, sub, end));
+#endif
+    namespace ex = hpx::execution::experimental;
+    auto exec = ex::explicit_scheduler_executor(ex::thread_pool_scheduler{});
+    auto sender = hpx::ends_with(par(task).on(exec), first, last, sub, end);
+    auto result = hpx::this_thread::experimental::sync_wait(std::move(sender));
+    HPX_TEST(result && hpx::get<0>(*result));
+
     pattern[3] = 16;
     HPX_TEST(!hpx::ends_with(seq(task), first, last, sub, end).get());
     HPX_TEST(hpx::ends_with(par(task), first, last, sub, end, same_last_digit{})
