@@ -133,7 +133,15 @@ int hpx_main(hpx::program_options::variables_map& options)
     auto const parallel = options.count("parallel") != 0;
     if (n < 32 || n > (1u << 28) || iterations <= 0)
         std::abort();
-    std::cout << "bits,left-size,right-size,workload,parallel-path,median-us\n";
+    std::cout << "bits,left-size,right-size,workload,parallel-path,";
+    if (parallel)
+    {
+        std::cout << "pool-median-us,fork-median-us\n";
+    }
+    else
+    {
+        std::cout << "median-us\n";
+    }
     run<std::int32_t>(n, iterations, parallel);
     run<std::int64_t>(n, iterations, parallel);
     return hpx::finalize();

@@ -42,13 +42,17 @@ void test_adaptive(Policy policy)
 
     values left(8192);
     for (std::size_t i = 0; i != left.size(); ++i)
+    {
         left[i] = static_cast<std::int32_t>(2 * (i / 37));
+    }
 
     for (std::size_t ratio : {8, 15, 16, 17, 32, 64, 128})
     {
         values right;
         for (std::size_t i = 0; i < left.size(); i += ratio)
+        {
             right.push_back(left[i]);
+        }
         test_ranges(policy, left, right);
         right.front() = -1;
         test_ranges(policy, left, right);
@@ -67,7 +71,9 @@ void test_adaptive(Policy policy)
     for (std::size_t i = 512; i < left.size(); i += 16)
     {
         if (left[i] != 20)
+        {
             scan_subset.push_back(left[i]);
+        }
     }
     std::sort(scan_subset.begin(), scan_subset.end());
     test_ranges(policy, left, scan_subset);
