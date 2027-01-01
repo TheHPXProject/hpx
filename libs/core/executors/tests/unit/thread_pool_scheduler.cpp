@@ -25,6 +25,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <set>
 #include <stdexcept>
@@ -485,11 +486,9 @@ void test_just_void()
     }
 
     {
-        hpx::thread::id parent_id = hpx::this_thread::get_id();
-
         auto begin = ex::just();
         auto transfer1 = ex::continues_on(begin, ex::thread_pool_scheduler{});
-        auto work1 = ex::then(transfer1, [parent_id]() {
+        auto work1 = ex::then(transfer1, []() {
             // With domain-optimized continues_on, same-pool hops may
             // execute inline. Verify we're on a valid HPX thread.
             HPX_TEST_NEQ(hpx::thread::id(hpx::threads::invalid_thread_id),
@@ -513,11 +512,9 @@ void test_just_one_arg()
     }
 
     {
-        hpx::thread::id parent_id = hpx::this_thread::get_id();
-
         auto begin = ex::just(3);
         auto transfer1 = ex::continues_on(begin, ex::thread_pool_scheduler{});
-        auto work1 = ex::then(transfer1, [parent_id](int x) {
+        auto work1 = ex::then(transfer1, [](int x) {
             HPX_TEST_NEQ(hpx::thread::id(hpx::threads::invalid_thread_id),
                 hpx::this_thread::get_id());
             HPX_TEST_EQ(x, 3);
@@ -541,11 +538,9 @@ void test_just_two_args()
     }
 
     {
-        hpx::thread::id parent_id = hpx::this_thread::get_id();
-
         auto begin = ex::just(3, std::string("hello"));
         auto transfer1 = ex::continues_on(begin, ex::thread_pool_scheduler{});
-        auto work1 = ex::then(transfer1, [parent_id](int x, std::string y) {
+        auto work1 = ex::then(transfer1, [](int x, std::string y) {
             HPX_TEST_NEQ(hpx::thread::id(hpx::threads::invalid_thread_id),
                 hpx::this_thread::get_id());
             HPX_TEST_EQ(x, 3);
@@ -557,10 +552,8 @@ void test_just_two_args()
 
 void test_transfer_just_void()
 {
-    hpx::thread::id parent_id = hpx::this_thread::get_id();
-
     auto begin = ex::just() | ex::continues_on(ex::thread_pool_scheduler{});
-    auto work1 = ex::then(begin, [parent_id]() {
+    auto work1 = ex::then(begin, []() {
         HPX_TEST_NEQ(hpx::thread::id(hpx::threads::invalid_thread_id),
             hpx::this_thread::get_id());
     });
@@ -574,7 +567,6 @@ void test_bulk_starts_on()
     for (int n : ns)
     {
         std::vector<int> v(n, 0);
-        hpx::thread::id parent_id = hpx::this_thread::get_id();
 
         // Test starts_on pattern: bulk operation with scheduler in environment
         // Use starts_on to schedule bulk on the thread pool
@@ -599,10 +591,8 @@ void test_bulk_starts_on()
 
 void test_transfer_just_one_arg()
 {
-    hpx::thread::id parent_id = hpx::this_thread::get_id();
-
     auto begin = ex::just(3) | ex::continues_on(ex::thread_pool_scheduler{});
-    auto work1 = ex::then(begin, [parent_id](int x) {
+    auto work1 = ex::then(begin, [](int x) {
         HPX_TEST_NEQ(hpx::thread::id(hpx::threads::invalid_thread_id),
             hpx::this_thread::get_id());
         HPX_TEST_EQ(x, 3);
@@ -612,11 +602,9 @@ void test_transfer_just_one_arg()
 
 void test_transfer_just_two_args()
 {
-    hpx::thread::id parent_id = hpx::this_thread::get_id();
-
     auto begin = ex::just(3, std::string("hello")) |
         ex::continues_on(ex::thread_pool_scheduler{});
-    auto work1 = ex::then(begin, [parent_id](int x, std::string y) {
+    auto work1 = ex::then(begin, [](int x, std::string y) {
         HPX_TEST_NEQ(hpx::thread::id(hpx::threads::invalid_thread_id),
             hpx::this_thread::get_id());
         HPX_TEST_EQ(x, 3);
@@ -1707,11 +1695,10 @@ void test_bulk()
     for (auto n : ns)
     {
         std::vector<int> v(n, -1);
-        hpx::thread::id parent_id = hpx::this_thread::get_id();
 
         auto v_out = hpx::get<0>(*(tt::sync_wait(
             ex::starts_on(ex::thread_pool_scheduler{}, ex::just(std::move(v))) |
-            ex::bulk(n, [&parent_id](int i, std::vector<int>& v) {
+            ex::bulk(n, [](int i, std::vector<int>& v) {
                 v[i] = i;
                 HPX_TEST_NEQ(hpx::thread::id(hpx::threads::invalid_thread_id),
                     hpx::this_thread::get_id());
@@ -2209,24 +2196,29 @@ struct concurrency_probe
     }
 
     std::size_t const num_workers;
-    hpx::mutex mtx;
-    std::set<std::size_t> workers;
+    std::atomic<std::size_t> first_worker{static_cast<std::size_t>(-1)};
     std::atomic<int> active{0};
     std::atomic<bool> overlapped{false};
     std::atomic<bool> multiple_workers{false};
     std::chrono::steady_clock::time_point const deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(10);
 
+    // An element that yields may continue on another worker, so record the
+    // worker again after each yield.
+    void record_worker()
+    {
+        std::size_t const worker = hpx::get_worker_thread_num();
+        auto expected = static_cast<std::size_t>(-1);
+        if (!first_worker.compare_exchange_strong(expected, worker) &&
+            expected != worker)
+        {
+            multiple_workers = true;
+        }
+    }
+
     void element()
     {
-        {
-            std::lock_guard<hpx::mutex> l(mtx);
-            workers.insert(hpx::get_worker_thread_num());
-            if (workers.size() > 1)
-            {
-                multiple_workers = true;
-            }
-        }
+        record_worker();
         if (++active > 1)
         {
             overlapped = true;
@@ -2235,6 +2227,7 @@ struct concurrency_probe
             std::chrono::steady_clock::now() < deadline)
         {
             hpx::this_thread::yield();
+            record_worker();
         }
         --active;
     }
@@ -2528,6 +2521,47 @@ void test_bulk_from_os_thread()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+void test_bulk_first_core()
+{
+    std::size_t const num_os_threads = hpx::get_os_thread_count();
+    if (num_os_threads < 3)
+    {
+        return;
+    }
+
+    namespace ex = hpx::execution::experimental;
+    namespace tt = hpx::this_thread::experimental;
+
+    ex::thread_pool_scheduler base_sched{};
+    std::size_t const first_cores[] = {1, num_os_threads - 1};
+    std::size_t const item_counts[] = {1, 2, 16};
+
+    for (std::size_t const first_core : first_cores)
+    {
+        auto const sched = ex::with_first_core(base_sched, first_core);
+
+        for (std::size_t caller = 0; caller != num_os_threads; ++caller)
+        {
+            auto const caller_sched =
+                ex::with_hint(ex::with_priority(base_sched,
+                                  hpx::threads::thread_priority::bound),
+                    hpx::threads::thread_schedule_hint(
+                        static_cast<std::int16_t>(caller)));
+
+            tt::sync_wait(ex::schedule(caller_sched) | ex::then([&]() {
+                HPX_TEST_EQ(hpx::get_local_worker_thread_num(), caller);
+                for (std::size_t const num_items : item_counts)
+                {
+                    std::atomic<std::size_t> count(0);
+                    tt::sync_wait(ex::bulk(sched, ex::just(), num_items,
+                        [&](std::size_t) { ++count; }));
+                    HPX_TEST_EQ(count.load(), num_items);
+                }
+            }));
+        }
+    }
+}
+
 int hpx_main()
 {
     test_execute();
@@ -2577,6 +2611,7 @@ int hpx_main()
     test_scheduler_copy_avoidance();
     test_sender_receiver_set_error_on_execute_failure();
     test_bulk_from_os_thread();
+    test_bulk_first_core();
 
     return hpx::local::finalize();
 }

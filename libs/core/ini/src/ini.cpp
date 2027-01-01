@@ -293,6 +293,8 @@ namespace hpx::util {
                 if (!force_entry(key) && verify_existing &&
                     !current->has_entry(l, key))
                 {
+                    // The exception handlers may read the configuration.
+                    l.unlock();
                     line_msg("Attempt to initialize unknown entry: ",
                         sourcename, linenum, line);
                 }
@@ -363,6 +365,11 @@ namespace hpx::util {
         return sections_.find(sec_name) != sections_.end();
     }
 
+    // 26110: Caller failing to hold lock 'l' before calling function
+#if defined(HPX_MSVC)
+#pragma warning(push)
+#pragma warning(disable : 26110)
+#endif
     section* section::get_section(
         std::unique_lock<mutex_type>& l, std::string const& sec_name)
     {
@@ -382,6 +389,8 @@ namespace hpx::util {
             if (name.empty())
                 name = "<root>";
 
+            // The exception handlers may read the configuration.
+            l.unlock();
             HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                 "section::get_section", "No such section ({}) in section: {}",
                 sec_name, name);
@@ -391,8 +400,12 @@ namespace hpx::util {
         if (it != sections_.end())
             return &((*it).second);
 
+        std::string const name(get_name());
+
+        // The exception handlers may read the configuration.
+        l.unlock();
         HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "section::get_section",
-            "No such section ({}) in section: {}", sec_name, get_name());
+            "No such section ({}) in section: {}", sec_name, name);
     }
 
     section const* section::get_section(
@@ -414,6 +427,8 @@ namespace hpx::util {
             if (name.empty())
                 name = "<root>";
 
+            // The exception handlers may read the configuration.
+            l.unlock();
             HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                 "section::get_section", "No such section ({}) in section: {}",
                 sec_name, name);
@@ -423,9 +438,16 @@ namespace hpx::util {
         if (it != sections_.end())
             return &((*it).second);
 
+        std::string const name(get_name());
+
+        // The exception handlers may read the configuration.
+        l.unlock();
         HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "section::get_section",
-            "No such section ({}) in section: {}", sec_name, get_name());
+            "No such section ({}) in section: {}", sec_name, name);
     }
+#if defined(HPX_MSVC)
+#pragma warning(pop)
+#endif
 
     void section::add_entry(std::unique_lock<mutex_type>& l,
         std::string const& fullkey, std::string const& key, std::string val)
@@ -643,6 +665,11 @@ namespace hpx::util {
         return entries_.find(key) != entries_.end();
     }
 
+    // 26110: Caller failing to hold lock 'l' before calling function
+#if defined(HPX_MSVC)
+#pragma warning(push)
+#pragma warning(disable : 26110)
+#endif
     std::string section::get_entry(
         std::unique_lock<mutex_type>& l, std::string const& key) const
     {
@@ -659,8 +686,12 @@ namespace hpx::util {
                 return (*cit).second.get_entry(sub_key);    //-V783
             }
 
+            std::string const name(get_name());
+
+            // The exception handlers may read the configuration.
+            l.unlock();
             HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "section::get_entry",
-                "No such key ({}) in section: {}", key, get_name());
+                "No such key ({}) in section: {}", key, name);
         }
 
         if (entries_.find(key) != entries_.end())
@@ -670,9 +701,16 @@ namespace hpx::util {
             return expand(l, (*cit).second.first);    //-V783
         }
 
+        std::string const name(get_name());
+
+        // The exception handlers may read the configuration.
+        l.unlock();
         HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "section::get_entry",
-            "No such section ({}) in section: {}", key, get_name());
+            "No such section ({}) in section: {}", key, name);
     }
+#if defined(HPX_MSVC)
+#pragma warning(pop)
+#endif
 
     std::string section::get_entry(std::unique_lock<mutex_type>& l,
         std::string const& key, std::string const& default_val) const
@@ -896,6 +934,42 @@ namespace hpx::util {
                 }
             }
         }
+
+        // Only recursive entry lookups count towards the depth limit.
+        constexpr std::size_t max_expansion_depth = 64;
+
+        // Not inlined, and with a fence: this keeps the compiler from using the
+        // address of the thread_local variable again, which is wrong after an
+        // HPX thread has moved to another worker thread (see #6540).
+        HPX_NOINLINE std::size_t& expansion_depth() noexcept
+        {
+            HPX_COMPILER_FENCE;
+            thread_local std::size_t depth = 0;
+            return depth;
+        }
+
+        struct expansion_depth_guard
+        {
+            expansion_depth_guard()
+            {
+                std::size_t& depth = expansion_depth();
+                if (depth >= max_expansion_depth)
+                {
+                    // The section is locked here. Don't use
+                    // HPX_THROW_EXCEPTION, it invokes handlers that read the
+                    // runtime configuration, which would lock it again.
+                    throw hpx::exception(hpx::error::bad_parameter,
+                        "section::expand: cyclic reference or too deeply "
+                        "nested ini expansion");
+                }
+                ++depth;
+            }
+
+            ~expansion_depth_guard()
+            {
+                --expansion_depth();
+            }
+        };
     }    // namespace
 
     void section::expand(std::unique_lock<mutex_type>& l, std::string& value,
@@ -933,6 +1007,7 @@ namespace hpx::util {
         {
             std::string to_expand = value.substr(begin + 2, end - begin - 2);
             std::string::size_type const colon = find_next(":", to_expand);
+            expansion_depth_guard const guard;
 
             // the entry's value is fully expanded; escaped again, so that
             // its literal "${" and "$[" survive the final unescaping
@@ -1041,6 +1116,7 @@ namespace hpx::util {
                     to_expand == expand_this :
                     to_expand.substr(0, colon) == expand_this)
             {
+                expansion_depth_guard const guard;
                 // stored as it is, so escaped again (see expand_bracket)
                 std::string const inserted =
                     escape_expansions(colon == std::string::npos ?

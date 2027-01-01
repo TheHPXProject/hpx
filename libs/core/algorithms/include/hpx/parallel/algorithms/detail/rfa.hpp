@@ -819,6 +819,51 @@ namespace hpx::parallel::detail::rfa {
             data = {{0}};
         }
 
+        ///Whether elements up to the given absolute value can be added without
+        ///preparing for them (see prepare_for)
+        bool is_prepared_for(ftype const max_abs_val) const
+        {
+            return binned_dindex(max_abs_val) >= binned_index();
+        }
+
+        ///Prepare for adding elements up to the given absolute value
+        void prepare_for(ftype const max_abs_val)
+        {
+            binned_dmdupdate(max_abs_val, 1, 1);
+        }
+
+        ///Whether the elements have to be scaled before they are added to the
+        ///first part: only for values close to the largest one
+        bool scales_elements() const
+        {
+            return binned_index0();
+        }
+
+        ///The parts of a sum of no elements that can be added to this one with
+        ///add_parts. An element x is added to them by
+        ///
+        ///    for all parts but the last one:
+        ///        sum = part + set_lowest_bit(x); x += part - sum; part = sum;
+        ///    last part += set_lowest_bit(x);
+        ///
+        ///at most endurance() times, and only if this accumulator is prepared
+        ///for the elements and doesn't scale them.
+        std::array<ftype, FOLD> empty_parts() const
+        {
+            std::array<ftype, FOLD> parts;
+            std::copy_n(binned_bins(binned_index()), FOLD, parts.begin());
+            return parts;
+        }
+
+        ///Add the sum held by parts (see empty_parts)
+        void add_parts(std::array<ftype, FOLD> const& parts)
+        {
+            reproducible_floating_accumulator sum;
+            std::copy(parts.begin(), parts.end(), sum.data.begin());
+            sum.binned_dmrenorm(1, 1);
+            binned_dbdbadd(sum);
+        }
+
         ///Return the fold of the binned fp
         constexpr int fold() const
         {
@@ -826,7 +871,7 @@ namespace hpx::parallel::detail::rfa {
         }
 
         ///Return the endurance of the binned fp
-        constexpr size_t endurance() const
+        static constexpr size_t endurance()
         {
             return ENDURANCE;
         }
@@ -1005,9 +1050,9 @@ namespace hpx::parallel::detail::rfa {
             std::size_t added = 0;    // to each lane
 
             auto const clear_lanes = [&] {
-                ftype const* const bins = binned_bins(binned_index());
+                auto const empty = empty_parts();
                 for (int i = 0; i != FOLD; ++i)
-                    parts[i].fill(bins[i]);
+                    parts[i].fill(empty[i]);
                 added = 0;
             };
             auto const add_lanes = [&] {
@@ -1015,11 +1060,10 @@ namespace hpx::parallel::detail::rfa {
                     return;
                 for (std::size_t lane = 0; lane != lanes; ++lane)
                 {
-                    reproducible_floating_accumulator sum;
+                    std::array<ftype, FOLD> sum;
                     for (int i = 0; i != FOLD; ++i)
-                        sum.data[i] = parts[i][lane];
-                    sum.binned_dmrenorm(1, 1);
-                    binned_dbdbadd(sum);
+                        sum[i] = parts[i][lane];
+                    add_parts(sum);
                 }
             };
 
@@ -1048,7 +1092,7 @@ namespace hpx::parallel::detail::rfa {
                 if (max_abs_val < block_max)
                 {
                     max_abs_val = block_max;
-                    if (binned_dindex(block_max) < binned_index())
+                    if (!is_prepared_for(block_max))
                     {
                         add_lanes();
                         binned_dmdupdate(block_max, 1, 1);

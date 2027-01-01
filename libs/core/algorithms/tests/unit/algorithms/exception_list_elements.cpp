@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <exception>
+#include <functional>
 #include <numeric>
 #include <type_traits>
 #include <vector>
@@ -46,6 +47,34 @@ namespace {
         bool operator()(int lhs, int rhs) const
         {
             if (lhs < 64 && rhs < 64)
+            {
+                throw test_error{};
+            }
+            return lhs < rhs;
+        }
+    };
+
+    // Throws for two sums of several elements only. The tasks add single
+    // elements to their sums, combining the sums of the tasks doesn't.
+    struct sums_thrower
+    {
+        int operator()(int lhs, int rhs) const
+        {
+            if (lhs > 1 && rhs > 1)
+            {
+                throw test_error{};
+            }
+            return lhs + rhs;
+        }
+    };
+
+    // Throws for two extreme values only. Each task finds one of them,
+    // combining the results of the tasks compares those.
+    struct extreme_values_thrower
+    {
+        bool operator()(int lhs, int rhs) const
+        {
+            if (lhs == rhs)
             {
                 throw test_error{};
             }
@@ -92,6 +121,11 @@ namespace {
         {
             passed = e.size() != 0 &&
                 std::all_of(e.begin(), e.end(), &is_test_error);
+        }
+        catch (test_error const&)
+        {
+            // the exception is not in a list
+            passed = false;
         }
         HPX_TEST_MSG(passed, name);
     }
@@ -276,11 +310,92 @@ namespace {
             });
     }
 
+    // The tasks succeed, combining their results fails.
+    template <typename Policy>
+    void test_combining_results(Policy const& base_policy)
+    {
+        constexpr int chunk_size = 100;
+        auto const policy = base_policy.with(
+            hpx::execution::experimental::static_chunk_size(chunk_size));
+
+        test("reduce, combining", policy, [](auto&& p, auto& v, auto&) {
+            std::fill(v.begin(), v.end(), 1);
+            return hpx::reduce(p, v.begin(), v.end(), 1, sums_thrower{});
+        });
+
+        test("transform_reduce, combining", policy,
+            [](auto&& p, auto& v, auto&) {
+                std::fill(v.begin(), v.end(), 1);
+                return hpx::transform_reduce(
+                    p, v.begin(), v.end(), 1, sums_thrower{}, std::identity{});
+            });
+
+        // each chunk has the same smallest element
+        auto const fill_min = [](auto& v) {
+            for (std::size_t i = 0; i != v.size(); i += chunk_size)
+            {
+                v[i] = -1;
+            }
+        };
+        test("min_element, combining", policy, [&](auto&& p, auto& v, auto&) {
+            fill_min(v);
+            return hpx::min_element(
+                p, v.begin(), v.end(), extreme_values_thrower{});
+        });
+
+        test(
+            "minmax_element, combining", policy, [&](auto&& p, auto& v, auto&) {
+                fill_min(v);
+                return hpx::minmax_element(
+                    p, v.begin(), v.end(), extreme_values_thrower{});
+            });
+
+        // each chunk has the same largest element
+        test("max_element, combining", policy, [](auto&& p, auto& v, auto&) {
+            for (std::size_t i = 0; i != v.size(); i += chunk_size)
+            {
+                v[i] = static_cast<int>(size);
+            }
+            return hpx::max_element(
+                p, v.begin(), v.end(), extreme_values_thrower{});
+        });
+    }
+
+    // The first elements run while the size of the chunks is measured, before
+    // any task is started.
+    template <typename Parameters>
+    void test_measuring_chunk_size(Parameters const& params)
+    {
+        auto const policy =
+            hpx::execution::par(hpx::execution::task).with(params);
+
+        test("reduce, measuring", policy, [](auto&& p, auto& v, auto&) {
+            return hpx::reduce(p, v.begin(), v.end(), 0, thrower{});
+        });
+
+        test("count_if, measuring", policy, [](auto&& p, auto& v, auto&) {
+            return hpx::count_if(p, v.begin(), v.end(), thrower{});
+        });
+
+        test("find_if, measuring", policy, [](auto&& p, auto& v, auto&) {
+            return hpx::find_if(p, v.begin(), v.end(), thrower{});
+        });
+
+        test("mismatch, measuring", policy, [](auto&& p, auto& v, auto& w) {
+            return hpx::mismatch(
+                p, v.begin(), v.end(), w.begin(), w.end(), thrower{});
+        });
+    }
+
     template <typename Executor>
     void test_executor(Executor const& exec)
     {
         test_algorithms(hpx::execution::par.on(exec));
         test_algorithms(hpx::execution::par(hpx::execution::task).on(exec));
+
+        test_combining_results(hpx::execution::par.on(exec));
+        test_combining_results(
+            hpx::execution::par(hpx::execution::task).on(exec));
     }
 }    // namespace
 
@@ -289,6 +404,14 @@ int hpx_main()
     test_executor(hpx::execution::parallel_executor());
     test_executor(
         hpx::execution::experimental::shared_suspending_fork_join_executor());
+
+    // auto_chunk_size runs the first elements through the executor, which may
+    // put the exception into a list already, persistent_auto_chunk_size calls
+    // the function directly
+    test_measuring_chunk_size(hpx::execution::experimental::auto_chunk_size());
+    test_measuring_chunk_size(
+        hpx::execution::experimental::persistent_auto_chunk_size());
+
     return hpx::local::finalize();
 }
 

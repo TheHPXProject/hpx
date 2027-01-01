@@ -13,6 +13,7 @@
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
 
@@ -53,13 +54,13 @@ namespace hpx::parallel::detail {
     // types Args, so that its timing can be looked up for them (see
     // traits::get_task_timing_for): not if an element is passed through a
     // projection, whose result has no type here, and not if the algorithm may
-    // call F with vector packs instead, as the vectorizing policies do for
-    // every function and the kernels of the other policies for one that is
+    // call F with several elements at once, as some policies do for every
+    // function (see element_wise_policy) and the others may do for one that is
     // simd_safe.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
         typename... Args>
     inline constexpr bool is_called_with_arguments_v =
-        !hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
+        is_element_wise_policy_v<ExPolicy> &&
         !(std::is_same_v<std::decay_t<Args>, unknown_task_size_argument> ||
             ...) &&
         (sizeof...(Args) == 0 ||
@@ -169,6 +170,30 @@ namespace hpx::parallel::detail {
             iteration.size = hpx::threads::bulk_task_size(call.size, count());
         }
         return iteration;
+    }
+
+    // The size of an iteration that does what count iterations of the given size
+    // do, one after the other. An unknown or large size stays as it is.
+    HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr hpx::threads::task_size_and_time
+    task_size_of_iterations(
+        hpx::threads::task_size_and_time size, std::size_t const count) noexcept
+    {
+        using hpx::chrono::detail::saturating_product;
+
+        if (size.time.count() > 0)
+        {
+            size.time = saturating_product(size.time, count);
+            size.operations = saturating_product(size.operations, count);
+            size.bytes *= count;
+            size.footprint *= count;
+            size.size = hpx::threads::task_size_of_duration(size.time);
+        }
+        else if (size.size != hpx::threads::task_size::unknown &&
+            size.size != hpx::threads::task_size::large)
+        {
+            size.size = hpx::threads::bulk_task_size(size.size, count);
+        }
+        return size;
     }
 
     // The size of an iteration that does nothing but call f with arguments of

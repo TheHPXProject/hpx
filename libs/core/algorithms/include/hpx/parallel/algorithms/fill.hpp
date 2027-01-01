@@ -192,10 +192,9 @@ namespace hpx::parallel {
         /// \cond NOINTERNAL
 
         // The parallel fill and fill_n store each part as the sequential
-        // fill_n does: with memset where possible (see sequential_fill_n), a
-        // datapar kernel for the vectorpack policies and, with
-        // hpx/datapar.hpp, for the others where it gives the same result
-        // (see datapar/fill.hpp). The size of an element follows from whether
+        // fill_n does (see sequential_fill_n): with memset where possible, with
+        // an overload of the dispatch point where there is one, and with the
+        // loop otherwise. The size of an element follows from whether
         // memset stores the value (see get_fill_task_size), as that of copy
         // from whether memmove copies the elements; copy knows that from the
         // types, fill only from the value, at run time. The cost of the loop

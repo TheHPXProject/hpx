@@ -380,6 +380,8 @@ namespace hpx::when_all_vector_detail {
             {
                 if (--predecessors_remaining == 0)
                 {
+                    on_stop_.reset();
+
                     if (!set_stopped_error_called.load(
                             std::memory_order_acquire))
                     {
@@ -391,15 +393,25 @@ namespace hpx::when_all_vector_detail {
                         else
                         {
                             std::vector<element_value_type> values;
-                            values.reserve(num_predecessors);
-                            for (auto&& t : ts)
+                            try
                             {
+                                values.reserve(num_predecessors);
+                                for (auto&& t : ts)
+                                {
 #if defined(__NVCC__)
-                                values.push_back(std::move(t.value()));
+                                    values.push_back(std::move(t.value()));
 #else
-                                // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
-                                values.push_back(HPX_MOVE(t.value()));
+                                    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
+                                    values.push_back(HPX_MOVE(t.value()));
 #endif
+                                }
+                            }
+                            catch (...)
+                            {
+                                hpx::execution::experimental::set_error(
+                                    HPX_MOVE(receiver),
+                                    std::current_exception());
+                                return;
                             }
                             hpx::execution::experimental::set_value(
                                 HPX_MOVE(receiver), HPX_MOVE(values));
@@ -443,6 +455,8 @@ namespace hpx::when_all_vector_detail {
                 // the child operations.
                 if (stop_source_.stop_requested())
                 {
+                    on_stop_.reset();
+
                     hpx::execution::experimental::set_stopped(
                         HPX_MOVE(receiver));
                     return;
@@ -452,6 +466,8 @@ namespace hpx::when_all_vector_detail {
                 // continuation as soon as start is called.
                 if (num_predecessors == 0)
                 {
+                    on_stop_.reset();
+
                     // If the predecessor sender type sends nothing, we also
                     // send nothing to the continuation.
                     if constexpr (is_void_value_type)
@@ -571,6 +587,7 @@ namespace hpx::when_all_vector_detail {
                 if (!op_state.set_stopped_error_called.exchange(
                         true, std::memory_order_acq_rel))
                 {
+                    op_state.stop_source_.request_stop();
                     // NOLINTNEXTLINE(bugprone-throw-keyword-missing)
                     op_state.error = std::current_exception();
                 }

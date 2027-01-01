@@ -311,8 +311,9 @@ namespace hpx::parallel {
             static constexpr bool sequential(
                 ExPolicy, FwdIter_ first, Sent_ last, Pred&& pred, Proj&& proj)
             {
-                // the datapar kernel where it applies, the loop of
-                // is_sorted_sequential otherwise (see is_sorted_takes_kernel)
+                // the overload of the dispatch point where it applies, the
+                // loop of is_sorted_sequential otherwise (see
+                // is_sorted_takes_kernel)
                 if constexpr (is_sorted_takes_kernel<std::decay_t<ExPolicy>,
                                   FwdIter_, Sent_,
                                   util::invoke_projected<Pred, Proj>>::value)
@@ -438,7 +439,7 @@ namespace hpx::parallel {
             static constexpr FwdIter_ sequential(
                 ExPolicy, FwdIter_ first, Sent_ last, Pred&& pred, Proj&& proj)
             {
-                // the datapar kernel takes this over where it applies
+                // (an overload of the dispatch point may take this over)
                 return sequential_is_sorted_until<std::decay_t<ExPolicy>>(first,
                     last,
                     util::invoke_projected<Pred, Proj>(

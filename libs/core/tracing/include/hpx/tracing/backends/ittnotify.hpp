@@ -19,6 +19,7 @@
 #endif
 
 #include <hpx/modules/itt_notify.hpp>
+#include <hpx/tracing/backends/empty_device_timeline.hpp>
 
 #if !defined(HPX_HAVE_TRACING_LOCK_EVENTS)
 #include <hpx/tracing/backends/empty_lock_context.hpp>

@@ -9,7 +9,10 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/rfa.hpp>
+#include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -35,63 +38,68 @@ namespace hpx::parallel::detail {
         return sum;
     }
 
+    // The sequential dispatch point of reduce_deterministic, a template on the
+    // kind of the policy only (see policy_kind_t): it gives the accumulator of
+    // init and the elements of a range, given by its end or by its number of
+    // elements.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_reduce_deterministic_t final
+      : hpx::detail::tag_dispatch<sequential_reduce_deterministic_t<ExPolicy>,
+            hpx::detail::no_base>
     {
-        // The operation isn't called: the elements are always added up.
-        template <typename InIterB, typename InIterE, typename T,
-            typename Reduce>
-        HPX_HOST_DEVICE HPX_FORCEINLINE constexpr T operator()(
-            InIterB first, InIterE last, T init, Reduce&&) const
+        template <typename InIterB, typename InIterE, typename T>
+        static constexpr rfa::reproducible_floating_accumulator<T>
+        invoke_default(InIterB first, InIterE last, T init)
         {
-            /// TODO: Put constraint on Reduce to be a binary plus operator
             return detail::deterministic_sum(
-                first, [&](InIterB const& it) { return it == last; }, init)
-                .conv();
+                first, [&](InIterB const& it) { return it == last; }, init);
         }
-    };
 
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    struct sequential_reduce_deterministic_rfa_t final
-    {
-        // the accumulator of init and the given number of elements
         template <typename InIterB, typename T>
-        HPX_HOST_DEVICE
-            HPX_FORCEINLINE constexpr rfa::reproducible_floating_accumulator<T>
-            operator()(InIterB first, std::size_t count, T init) const
+        static constexpr rfa::reproducible_floating_accumulator<T>
+        invoke_default(InIterB first, std::size_t count, T init)
         {
             return detail::deterministic_sum(
                 first, [&](InIterB const&) { return count-- == 0; }, init);
         }
     };
 
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename Iter, typename T>
+    struct parts_iteration_cost<sequential_reduce_deterministic_t<Kind>, Iter,
+        T>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::reduce_deterministic;
+    };
+
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_reduce_deterministic_t<ExPolicy>
+    inline constexpr sequential_reduce_deterministic_t<policy_kind_t<ExPolicy>>
         sequential_reduce_deterministic =
-            sequential_reduce_deterministic_t<ExPolicy>{};
+            sequential_reduce_deterministic_t<policy_kind_t<ExPolicy>>{};
 #else
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename... Args>
     HPX_HOST_DEVICE HPX_FORCEINLINE auto sequential_reduce_deterministic(
         Args&&... args)
     {
-        return sequential_reduce_deterministic_t<ExPolicy>{}(
+        return sequential_reduce_deterministic_t<policy_kind_t<ExPolicy>>{}(
             std::forward<Args>(args)...);
     }
 #endif
 
-#if !defined(HPX_COMPUTE_DEVICE_CODE)
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
-    inline constexpr sequential_reduce_deterministic_rfa_t<ExPolicy>
-        sequential_reduce_deterministic_rfa =
-            sequential_reduce_deterministic_rfa_t<ExPolicy>{};
-#else
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename... Args>
-    HPX_HOST_DEVICE HPX_FORCEINLINE auto sequential_reduce_deterministic_rfa(
-        Args&&... args)
+    // The iterations of a chunk of a parallel reduce_deterministic: a
+    // named type, as the ones of the other algorithms.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename T>
+    struct reduce_deterministic_iteration
     {
-        return sequential_reduce_deterministic_rfa_t<ExPolicy>{}(
-            std::forward<Args>(args)...);
-    }
-#endif
+        template <typename Iter>
+        HPX_HOST_DEVICE
+            HPX_FORCEINLINE constexpr rfa::reproducible_floating_accumulator<T>
+            operator()(Iter part_begin, std::size_t part_size) const
+        {
+            return detail::sequential_reduce_deterministic<ExPolicy>(
+                part_begin, part_size, T(0));
+        }
+    };
 }    // namespace hpx::parallel::detail

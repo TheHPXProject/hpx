@@ -280,7 +280,7 @@ then last about as long as the step itself (2\ :sup:`n` microseconds, at most
 ``hpx.max_idle_backoff_time``) times the scale, and at most as many as without
 it, so that an idle worker sleeps within about a millisecond. The
 ``adaptive-spin`` tuner changes the scale for each worker thread if
-``hpx.scheduler_tuner.tune_rounds_scale`` is ``1`` (see
+``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale`` is ``1`` (see
 :ref:`ini_hpx_scheduler_tuner`).
 The other schedulers use no scale. Each worker thread measures how many
 iterations it runs per microsecond over each run of them between two steps
@@ -320,7 +320,13 @@ within a round of the spin instead of after a wake up, which takes a few
 microseconds on Linux and a millisecond or more on Windows. The sentinel isn't
 counted as a spinning worker thread when deciding whom to wake up (see
 :ref:`thread_scheduler_wake_up`). It keeps one processing unit busy while the
-pool is idle.
+pool is idle, which with several processes on a node is one processing unit
+per process. With the ``local-priority-tuned-fifo`` scheduler
+``hpx.scheduler_policy.idle_sentinel=0`` turns the sentinel off, so that all
+idle worker threads sleep, and the ``adaptive-spin`` tuner turns it off and on
+by what it costs and saves if
+``hpx.scheduler_tuner.adaptive-spin.tune_sentinel`` is ``1`` (see
+:ref:`ini_hpx_scheduler_policy` and :ref:`ini_hpx_scheduler_tuner`).
 
 Creating new work wakes the sleeping worker threads; the local priority queue
 scheduler wakes at most one of them for a nano or small task (see
@@ -387,9 +393,9 @@ Background work
 Settings: ``hpx.max_busy_loop_count``, ``hpx.max_background_threads``.
 
 Worker threads with an index (within their thread pool) smaller than
-``hpx.max_background_threads`` (default: all of them) do background work, such
-as sending and receiving parcels, if the ``do_background_work`` scheduler mode
-is set (the default). They do it when they are idle, and every
+``hpx.max_background_threads`` (default: all of them, as with ``0``) do
+background work, such as sending and receiving parcels, if the
+``do_background_work`` scheduler mode is set (the default). They do it when they are idle, and every
 ``hpx.max_busy_loop_count`` (2000) |hpx| threads they ran. The limit applies to
 each thread pool separately. Thread pools created with their own background
 work function use all of their worker threads for it. Without networking, at
@@ -481,10 +487,6 @@ these modes has no effect there.
      * on
      * Worker threads lower their operating system thread priority when they
        start.
-   * * ``delay_exit`` (``0x4``)
-     * on
-     * During shutdown, worker threads keep looking for work for a while before
-       they exit.
    * * ``fast_idle_mode`` (``0x8``)
      * off (always on for the work-requesting schedulers)
      * Idle workers steal staged tasks right away, without the early minima,

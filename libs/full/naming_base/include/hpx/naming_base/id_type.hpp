@@ -103,7 +103,11 @@ namespace hpx {
         /// Assigns an identifier by moving it.
         id_type& operator=(id_type&& o) noexcept = default;
 
-        ~id_type() = default;
+        // constexpr is spelled out for nvcc, which doesn't treat a destructor
+        // declared as defaulted as constexpr. Without it, the predefined
+        // distribution policies that hold an id_type can't be constexpr
+        // variables there.
+        constexpr ~id_type() = default;
 
         /// Returns the underlying global identifier.
         naming::gid_type& get_gid();

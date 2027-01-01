@@ -394,8 +394,17 @@ namespace hpx::tuning {
                 ") isn't a number; what this HPX doesn't know of the file "
                 "is ignored\n";
         }
-        if (read <= file_version)
+        if (read == file_version)
             return {};
+        if (read < file_version)
+        {
+            return "hpx: warning: the file of tuned settings in the "
+                   "configuration has version " +
+                version + ", older than this HPX's " +
+                std::to_string(file_version) +
+                "; settings that moved since aren't read, write the file "
+                "again with hpx_tune\n";
+        }
 
         return "hpx: warning: the file of tuned settings in the "
                "configuration has version " +

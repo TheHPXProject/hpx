@@ -37,6 +37,8 @@ namespace hpx::parcelset::policies::lci {
             error_code const&, parcelset::locality const&,
             std::shared_ptr<sender_connection_base>)>;
 
+        friend struct sender_base;
+
     public:
         enum class return_status_t
         {
@@ -72,7 +74,9 @@ namespace hpx::parcelset::policies::lci {
 
         void async_write(handler_type&& handler,
             postprocess_handler_type&& parcel_postprocess);
-        virtual void load(handler_type&& handler,
+        // Returns false if the parcelport is being stopped and there was no
+        // buffer for the message in time: it isn't sent then.
+        virtual bool load(handler_type&& handler,
             postprocess_handler_type&& parcel_postprocess) = 0;
         return_t send(bool in_bg_work);
         virtual return_t send_nb() = 0;
@@ -83,6 +87,9 @@ namespace hpx::parcelset::policies::lci {
         int dst_rank;
         handler_type handler_;
         postprocess_handler_type postprocess_handler_;
+        // set if the message has a postprocess_handler_, which belongs to the
+        // sender while the message is being sent (see sender_base::abandon)
+        bool returns_to_parcelport_ = false;
         parcelport* pp_;
         parcelset::locality there_;
         parcelport::device_t* device_p;

@@ -437,6 +437,20 @@ if(DEFINED HPX_WITH_RUN_MAIN_EVERYWHERE)
   unset(HPX_WITH_RUN_MAIN_EVERYWHERECategory CACHE)
 endif()
 
+if(DEFINED HPX_WITH_POWER_COUNTER)
+  # OFF was the default
+  if(HPX_WITH_POWER_COUNTER)
+    message(
+      WARNING
+        "HPX_WITH_POWER_COUNTER has been removed and is ignored. On Linux, the "
+        "performance counter /sensors/energy returns the energy used by the "
+        "processors."
+    )
+  endif()
+  unset(HPX_WITH_POWER_COUNTER CACHE)
+  unset(HPX_WITH_POWER_COUNTERCategory CACHE)
+endif()
+
 # ##############################################################################
 # Some platforms do not support dynamic linking. Enable this to link all
 # libraries statically. This also changes some of the internals of HPX related

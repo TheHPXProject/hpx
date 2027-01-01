@@ -113,6 +113,40 @@ struct F
     double value = 1.0;
 };
 
+// The innermost member can be created from any type, which must not be mistaken
+// for a base class.
+struct from_anything
+{
+    std::string text;
+
+    from_anything() = default;
+
+    template <typename T>
+    from_anything(T const&)
+    {
+    }
+};
+
+struct holds_from_anything
+{
+    from_anything data;
+
+    template <typename Archive>
+    void serialize(Archive& ar, unsigned)
+    {
+        // clang-format off
+        ar & data.text;
+        // clang-format on
+    }
+};
+
+struct G
+{
+    holds_from_anything data;
+};
+
+HPX_IS_NOT_BITWISE_SERIALIZABLE(G)
+
 template <typename T>
 constexpr bool is_single_member_struct = hpx::traits::has_single_member<T>() &&
     hpx::traits::detail::arity<T>().value == 1 &&
@@ -122,6 +156,7 @@ static_assert(is_single_member_struct<C>, "is_single_member_struct<C>");
 static_assert(is_single_member_struct<D>, "is_single_member_struct<D>");
 static_assert(is_single_member_struct<E>, "is_single_member_struct<E>");
 static_assert(is_single_member_struct<F>, "is_single_member_struct<F>");
+static_assert(is_single_member_struct<G>, "is_single_member_struct<G>");
 
 // the others are not mistaken for one
 struct empty
@@ -140,6 +175,10 @@ struct derived_from_a : A
 };
 
 struct derived_from_c : C
+{
+};
+
+struct derived_from_g : G
 {
 };
 
@@ -172,10 +211,9 @@ static_assert(hpx::traits::has_single_member<empty_member>() ==
     !std::is_empty_v<empty_member>);
 static_assert(hpx::traits::has_struct_serialization<empty>::value);
 static_assert(hpx::traits::has_struct_serialization<empty_member>::value);
-#if !defined(HPX_MSVC) || !defined(HPX_HAVE_CXX_MODULES)
 static_assert(!hpx::traits::has_single_member<derived_from_a>());
 static_assert(!hpx::traits::has_single_member<derived_from_c>());
-#endif
+static_assert(!hpx::traits::has_single_member<derived_from_g>());
 #if !defined(HPX_MSVC)
 // MSVC doesn't initialize the elements of the array separately here. This makes
 // no difference: the array is the only member, and arrays can be serialized.
@@ -308,13 +346,53 @@ struct middle_empty
 static_assert(hpx::traits::detail::arity<middle_empty>().value == 4);
 static_assert(hpx::traits::has_struct_serialization<middle_empty>::value);
 
-// On MSVC with C++ modules, is_paren_constructible is approximated by
-// brace-constructibility, which counts array elements separately, so the
-// member count cannot be checked there.
-#if !defined(HPX_MSVC) || !defined(HPX_HAVE_CXX_MODULES)
+// The elements of the array must not be counted separately.
 static_assert(hpx::traits::detail::arity<array_and_tail>().value == 2);
 static_assert(hpx::traits::has_struct_serialization<array_and_tail>::value);
-#endif
+
+struct array_and_struct
+{
+    int values[3];
+    A a;
+};
+
+static_assert(hpx::traits::detail::arity<array_and_struct>().value == 2);
+
+// A member with an explicit default constructor can't be initialized from empty
+// braces.
+struct explicit_default
+{
+    int value = 0;
+
+    explicit explicit_default() = default;
+
+    template <typename Archive>
+    void serialize(Archive& ar, unsigned)
+    {
+        // clang-format off
+        ar & value;
+        // clang-format on
+    }
+};
+
+struct explicit_and_struct
+{
+    explicit_default first;
+    A second;
+};
+
+HPX_IS_NOT_BITWISE_SERIALIZABLE(explicit_and_struct)
+
+struct struct_and_explicit
+{
+    A first;
+    explicit_default second;
+};
+
+static_assert(hpx::traits::detail::arity<explicit_and_struct>().value == 2);
+static_assert(hpx::traits::detail::arity<struct_and_explicit>().value == 2);
+static_assert(
+    hpx::traits::has_struct_serialization<explicit_and_struct>::value);
 
 // The braced probe also stops at a member it cannot initialize from a single
 // braced wildcard, a reference to a non-copyable type for instance. Such a
@@ -490,6 +568,10 @@ void test_single_member()
     HPX_TEST(round_trip(e).a == e.a);
 
     HPX_TEST_EQ(round_trip(F{2.5}).value, 2.5);
+
+    G g;
+    g.data.data.text = "test_string";
+    HPX_TEST_EQ(round_trip(g).data.data.text, g.data.data.text);
 }
 
 void test_optional_members()
@@ -546,14 +628,19 @@ void test_optional_members()
     HPX_TEST_EQ(middle_restored.second, middle.second);
     HPX_TEST_EQ(middle_restored.last, middle.last);
 
-#if !defined(HPX_MSVC) || !defined(HPX_HAVE_CXX_MODULES)
     array_and_tail const array_value{{1, 2, 3}, 4};
     auto array_restored = round_trip(array_value);
     HPX_TEST_EQ(array_restored.values[0], array_value.values[0]);
     HPX_TEST_EQ(array_restored.values[1], array_value.values[1]);
     HPX_TEST_EQ(array_restored.values[2], array_value.values[2]);
     HPX_TEST_EQ(array_restored.tail, array_value.tail);
-#endif
+
+    explicit_and_struct explicit_value;
+    explicit_value.first.value = 5;
+    explicit_value.second = A{"test_string", 1234.8281, -1919};
+    auto explicit_restored = round_trip(explicit_value);
+    HPX_TEST_EQ(explicit_restored.first.value, explicit_value.first.value);
+    HPX_TEST(explicit_restored.second == explicit_value.second);
 
     with_public_members_and_constructor const constructed{7, 8};
     auto constructed_restored = round_trip(constructed);

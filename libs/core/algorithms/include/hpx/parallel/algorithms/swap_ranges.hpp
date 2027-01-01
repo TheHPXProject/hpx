@@ -154,8 +154,8 @@ namespace hpx::parallel {
                 std::random_access_iterator<FwdIter2>)
             {
                 // each part swaps its elements through the dispatch point of
-                // the loop, which the datapar kernel overloads (partitioned
-                // as for_each, which gives each part its index)
+                // the loop (partitioned as for_each, which gives each part
+                // its index)
                 using result_type = swap_ranges_result<FwdIter1, FwdIter2>;
                 auto f = swap_ranges_iteration<std::decay_t<ExPolicy>, FwdIter1,
                     FwdIter2>{first2};

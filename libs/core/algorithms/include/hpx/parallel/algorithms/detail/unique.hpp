@@ -28,6 +28,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <type_traits>
 #include <utility>
 #endif
@@ -89,6 +90,20 @@ namespace hpx::parallel::detail {
         emit(base);
     }
 
+    HPX_CXX_CORE_EXPORT template <typename FwdIter, typename Sent,
+        typename Pred, typename Proj>
+    constexpr util::in_out_result<FwdIter, FwdIter> sequential_unique_result(
+        FwdIter first, Sent last, Pred&& pred, Proj&& proj)
+    {
+        FwdIter result = first;
+        for_each_unique(first, last, pred, proj, [&](FwdIter& base) {
+            if (result != base)
+                *result = std::ranges::iter_move(base);
+            ++result;
+        });
+        return {HPX_MOVE(result), HPX_MOVE(first)};
+    }
+
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_unique_t final
       : hpx::detail::tag_dispatch<sequential_unique_t<ExPolicy>,
@@ -98,13 +113,9 @@ namespace hpx::parallel::detail {
         static constexpr FwdIter invoke_default(
             FwdIter first, Sent last, Pred&& pred, Proj&& proj)
         {
-            FwdIter result = first;
-            for_each_unique(first, last, pred, proj, [&](FwdIter& base) {
-                if (result != base)
-                    *result = std::ranges::iter_move(base);
-                ++result;
-            });
-            return result;
+            return sequential_unique_result(
+                first, last, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj))
+                .in;
         }
     };
 
@@ -263,9 +274,9 @@ namespace hpx::parallel::detail {
         // which is the first element). The first form counts the elements
         // of the part that unique_copy copies, the second copies them to
         // dest. Both compare the elements with the last one they keep,
-        // starting with the element part_begin; as the vector kernels
-        // (datapar/unique.hpp) compare each element with the one before it
-        // instead, both forms always take the same path.
+        // starting with the element part_begin; as overloads may compare each
+        // element with the one before it instead, both forms always take the
+        // same path.
         template <typename FwdIter, typename Pred, typename Proj>
         static constexpr std::size_t invoke_default(
             FwdIter part_begin, std::size_t part_size, Pred&& pred, Proj&& proj)

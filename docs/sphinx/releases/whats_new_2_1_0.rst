@@ -128,6 +128,19 @@ the memory back where workers are rarely idle.
 Breaking changes
 ================
 
+- ``hpx::parcelset::get_message_handler`` returns a
+  ``std::shared_ptr<hpx::parcelset::policies::message_handler>`` instead of a
+  plain pointer: a handler may be removed at any time, when its locality is
+  disconnected. Specializations of ``hpx::traits::action_message_handler`` have
+  to return the same type.
+
+- ``hpx::ranges::remove``, ``remove_if``, ``unique``, and ``rotate`` now
+  return ``subrange_t<Iter>`` instead of ``subrange_t<Iter, Sent>`` if the
+  sentinel has a different type than the iterator, as the algorithms in
+  ``std::ranges`` do. ``result.end()`` is therefore an iterator and not the
+  sentinel anymore. Code that uses iterator pairs or common ranges is not
+  affected.
+
 - A ``hpx::components::component_storage`` client created from the id of a
   storage refers to that storage, like any other client. Before, it created a
   new storage, also where |hpx| creates clients from ids (``hpx::new_`` for
@@ -140,6 +153,12 @@ Breaking changes
   ``std::string`` so unregistration cannot invalidate the result. Store the
   string before taking a ``std::string_view`` of it, and update explicitly
   typed member-function pointers to use the new return type.
+
+- The scheduler mode ``delay_exit`` has been removed from
+  ``hpx::threads::policies::scheduler_mode``. The worker threads of a thread
+  pool that is stopping now always stay until no work is left on any of them.
+  Remove the flag where it was used; its bit (``0x4``) is ignored in
+  ``hpx.default_scheduler_mode``.
 
 - The execution-policy overloads of ``hpx::ranges::all_of``, ``any_of``,
   ``none_of``, ``count``, ``count_if``, ``contains``, ``equal``,
@@ -160,6 +179,12 @@ Breaking changes
   copyable search values in their asynchronous operation state. Noncopyable
   lvalues, including arrays, are borrowed and must remain valid until the
   returned future becomes ready, even if the future is discarded.
+- With ``par(task)``, the future returned by a parallel algorithm now also
+  holds an ``hpx::exception_list`` if a function passed to the algorithm throws
+  while the results of the tasks are combined, or while the size of the chunks
+  is measured. Before, it could hold the original exception in these cases. Code
+  that catches the original exception has to catch ``hpx::exception_list``
+  instead, as for ``par``. ``std::bad_alloc`` is still passed on as it is.
 - The task size facilities (``hpx::threads::task_size``,
   ``hpx::task_size_duration``, ``hpx::bulk_task_size``,
   ``hpx::traits::get_task_size`` and ``hpx::traits::get_task_size_for``) moved
@@ -175,6 +200,10 @@ Breaking changes
   ``hpx::threads::thread_state`` stays in ``coroutines``. Code that included
   ``hpx/coroutines/thread_enums.hpp`` directly for the enumerations has to
   include ``hpx/modules/thread_support.hpp`` instead.
+- ``hpx.max_background_threads=0`` now means all worker threads, as the
+  default does. Before, no worker thread did background work: with
+  networking, the parcelports polled by it made no progress, and without
+  networking, AGAS did no garbage collection.
 - ``hpx::optional`` and ``hpx::variant`` are now always ``std::optional`` and
   ``std::variant``. |hpx| doesn't have its own implementations anymore. The
   configuration tests ``HPX_WITH_CXX17_COPY_ELISION`` and
@@ -261,6 +290,14 @@ Breaking changes
   types that are named automatically. Registering two types under the same
   serialization name now throws a ``serialization_error``; give one of them
   another name with ``HPX_SERIALIZATION_REGISTER_CLASS_NAME``.
+- The outdated component for the performance counter
+  ``/runtime/average_power`` has been removed, together with its CMake option
+  ``HPX_WITH_POWER_COUNTER``. It needed the Power API library (``pwr``) and was
+  off by default. On Linux, two new counters need no other library:
+  ``/sensors/energy`` returns the energy the x86 processors of a machine have
+  used (see :ref:`its description <energy_sensor_counter>`), ``/sensors/power``
+  the current power of a device that has a sensor in ``/sys/class/hwmon`` (see
+  :ref:`its description <power_sensor_counter>`).
 - The deprecated Vc backend of the data-parallel algorithms has been removed
   (``HPX_WITH_DATAPAR_BACKEND=VC``, ``HPX_WITH_DATAPAR_VC_NO_LIBRARY``,
   ``HPX_HAVE_DATAPAR_VC``). Use ``EVE``, which supports MSVC now, or
@@ -397,6 +434,16 @@ AGAS
 - ``hpx::agas::find_symbols`` returns the names held by the remaining
   localities while a locality is being lost, instead of failing with
   ``hpx::error::locality_was_disconnected`` (:hpx-pr:`8883`).
+- A locality that leaves with ``hpx::disconnect`` now waits for up to five
+  seconds until the other localities have the results of the calls they made to
+  it. Before, a call that arrived while it stopped its threads was dropped, and
+  its future never became ready. New calls to a locality that is about to leave
+  fail with ``hpx::error::locality_was_disconnected``. This doesn't cover calls
+  to objects that can migrate, calls HPX doesn't track (such as
+  ``hpx::async_continue``), or calls that are still open after the five
+  seconds: their futures may still never become ready. All of this needs
+  ``HPX_WITH_FORCE_DISCONNECT=ON`` or ``HPX_WITH_SUPERVISION=ON``
+  (:hpx-pr:`9235`).
 - The error HPX reports for a call to a lost locality names that locality:
   ``hpx::parcelset::is_locality_lost_error(e, locality_id)`` tells whether
   ``e`` reports the loss of ``locality_id``, and

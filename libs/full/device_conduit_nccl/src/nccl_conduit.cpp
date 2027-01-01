@@ -100,6 +100,18 @@ namespace hpx::parcelset::device_conduits {
                 hpx::error::network_error, std::string(function) + ": " + msg));
         }
 
+        // a parcel to another locality wasn't sent: whether that locality has
+        // left stays visible in the error (see parcel::on_receive_complete)
+        std::exception_ptr send_error(
+            char const* function, std::string msg, std::error_code const& ec)
+        {
+            hpx::error const code = parcelset::is_locality_lost_error(ec) ?
+                hpx::error::locality_was_disconnected :
+                hpx::error::network_error;
+            return std::make_exception_ptr(hpx::exception(code,
+                std::string(function) + ": " + msg + ": " + ec.message()));
+        }
+
         std::exception_ptr nccl_error(char const* function, char const* what,
             ncclResult_t const result, ncclComm_t const comm = nullptr)
         {
@@ -466,12 +478,16 @@ namespace hpx::parcelset::device_conduits {
 
         // tells the sender 'peer' that the chunks 'tags' won't be asked for
         // (called without locks held: this sends a parcel); if that fails
-        // too, the sender's chunks stay held until the locality is removed
+        // too, the sender's chunks stay held until the locality is removed;
+        // a sender that has left isn't told
         void tell_dropped(std::uint32_t const peer,
             std::vector<std::uint64_t> tags,
             std::exception_ptr const& error) noexcept
         {
-            if (tags.empty())
+            if (tags.empty() ||
+                hpx::get_error(error) ==
+                    hpx::error::locality_was_disconnected ||
+                parcelset::locality_was_disconnected(peer))
             {
                 return;
             }
@@ -1378,10 +1394,10 @@ namespace hpx::parcelset::device_conduits {
                                 if (ec)
                                 {
                                     not_sent(HPX_MOVE(tags),
-                                        make_error(conduit_progress,
+                                        send_error(conduit_progress,
                                             "the request for a round "
-                                            "couldn't be sent: " +
-                                                ec.message()));
+                                            "couldn't be sent",
+                                            ec));
                                 }
                             },
                             here, HPX_MOVE(r));

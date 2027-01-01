@@ -63,6 +63,8 @@ namespace hpx::threads::policies {
         free_pass_after_wake_ =
             parameters.add("hpx.scheduler_policy.free_pass_after_wake", 0u, 1u,
                 pool_wide, as_switch(policy_init.free_pass_after_wake_));
+        idle_sentinel_ = parameters.add("hpx.scheduler_policy.idle_sentinel",
+            0u, 1u, pool_wide, as_switch(policy_init.idle_sentinel_));
     }
 
     void scheduling_policy::register_wake_parameters(

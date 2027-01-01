@@ -238,8 +238,7 @@ namespace hpx::parallel {
                 if constexpr (std::random_access_iterator<BidirIter>)
                 {
                     // the first half swaps with the second, through the
-                    // dispatch point of the loop, which the datapar kernel
-                    // overloads
+                    // dispatch point of the loop
                     sequential_reverse_n<ExPolicy>(first, last2,
                         static_cast<std::size_t>((last2 - first) / 2));
                 }
@@ -268,9 +267,8 @@ namespace hpx::parallel {
                 {
                     // the parts cover the first half, each swaps its elements
                     // with the mirrored ones through the dispatch point of
-                    // the loop, which the datapar kernel overloads
-                    // (partitioned as for_each, which gives each part its
-                    // index)
+                    // the loop (partitioned as for_each, which gives each
+                    // part its index)
                     auto f =
                         reverse_iteration<std::decay_t<ExPolicy>, BidirIter>{
                             last2};

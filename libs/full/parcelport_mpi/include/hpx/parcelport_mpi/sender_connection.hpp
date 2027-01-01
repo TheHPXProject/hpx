@@ -36,8 +36,9 @@ namespace hpx::parcelset::policies::mpi {
     struct sender;
     struct sender_connection;
 
-    int acquire_tag(sender*) noexcept;
-    void add_connection(sender*, std::shared_ptr<sender_connection> const&);
+    HPX_EXPORT int acquire_tag(sender*) noexcept;
+    HPX_EXPORT void add_connection(
+        sender*, std::shared_ptr<sender_connection> const&);
 
     struct sender_connection
       : parcelset::parcelport_connection<sender_connection>
@@ -376,6 +377,28 @@ namespace hpx::parcelset::policies::mpi {
 
             state_ = connection_state::initialized;
             return true;
+        }
+
+        // Take the handler that returns this connection to the parcelport,
+        // for a message that the parcelport doesn't wait for anymore.
+        post_handler_type take_postprocess_handler() noexcept
+        {
+            post_handler_type handler;
+            std::swap(handler, postprocess_handler_);
+            return handler;
+        }
+
+        // MPI won't complete the pending request of this connection anymore.
+        // The memory it refers to must be kept nevertheless.
+        void cancel_request() noexcept
+        {
+            if (request_ptr_ != nullptr)
+            {
+                util::mpi_environment::scoped_lock l;
+                MPI_Cancel(request_ptr_);
+                MPI_Request_free(request_ptr_);
+                request_ptr_ = nullptr;
+            }
         }
 
         bool request_done()
