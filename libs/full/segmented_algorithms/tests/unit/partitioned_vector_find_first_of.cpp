@@ -92,6 +92,10 @@ int main()
                  std::execution::par, b, input.end(), n + 1, n + 7) == b + 3);
 #endif
     namespace ex = hpx::execution::experimental;
+    using local_policy = decltype(par(task).on(ex::scheduler_executor(
+        ex::thread_pool_policy_scheduler(hpx::launch::async))));
+    static_assert(
+        !hpx::parallel::detail::segmented_execution_policy<local_policy>);
     auto scheduler_policy = par(task).on(ex::explicit_scheduler_executor(
         ex::thread_pool_policy_scheduler(hpx::launch::async)));
     auto sender =
