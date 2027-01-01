@@ -8,8 +8,8 @@
 // reaches, nano below that (task_size_of_duration), the wrapper has that size and
 // keeps the time (get_task_size, get_task_timing), forwards its arguments, and
 // the wrappers that forward sizes (the binders, deferred_call, one_shot,
-// annotated_function, function_with_size) forward the time as well. The
-// wrappers of a loop body also forward what each core costs the loop. A
+// annotated_function, function_with_size) forward the time as well, and what it
+// follows from: the bytes, the operations and what each core costs a loop. A
 // function can give its time for the types of its arguments instead
 // (get_task_timing_for), which the wrappers forward for the call they make.
 
@@ -345,14 +345,18 @@ namespace {
         expected.operations = picoseconds(0);
         expect_timing(with_task_size(inner, bytes), expected);
 
-        // the binders give size and time only
-        expect_timing(hpx::bind(inner, hpx::placeholders::_1),
-            task_size_and_time{task_size::nano, picoseconds(1000)});
-        expect_timing(hpx::bind_back(inner, 1),
-            task_size_and_time{task_size::nano, picoseconds(1000)});
-
-        // annotated_function gives everything
+        // the other wrappers give everything
+        expect_timing(hpx::bind(inner, hpx::placeholders::_1), all);
+        expect_timing(hpx::bind_front(inner, 1), all);
+        expect_timing(hpx::bind_back(inner, 1), all);
+        expect_timing(hpx::util::deferred_call(inner, 1), all);
+        expect_timing(hpx::util::one_shot(inner), all);
         expect_timing(hpx::annotated_function(inner, "annotated"), all);
+
+        // at any depth
+        expect_timing(hpx::util::one_shot(hpx::bind_back(
+                          hpx::bind(inner, hpx::placeholders::_1), 1)),
+            all);
     }
 
     template <typename F>
