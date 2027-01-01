@@ -17,8 +17,6 @@
 #include <string>
 #include <vector>
 
-#include "hpx/batch_environments/detail/pjm_environment.hpp"
-
 void set_env(char const* name, char const* value)
 {
 #if defined(HPX_WINDOWS)
@@ -42,12 +40,13 @@ void test(char const* cores, std::size_t expected)
     set_env("FLIB_AFFINITY_ON_PROCESS", cores);
 
     std::vector<std::string> nodes;
-    hpx::util::batch_environments::detail::pjm_environment const env(
-        nodes, false, false);
+    hpx::util::batch_environment const env(nodes);
 
-    HPX_TEST(env.valid());
-    HPX_TEST_EQ(env.num_localities(), static_cast<std::size_t>(1));
-    HPX_TEST_EQ(env.num_threads(), expected);
+    HPX_TEST(env.found_batch_environment());
+    HPX_TEST_EQ(env.get_batch_name(), std::string("PJM"));
+    HPX_TEST_EQ(
+        env.retrieve_number_of_localities(), static_cast<std::size_t>(1));
+    HPX_TEST_EQ(env.retrieve_number_of_threads(), expected);
 }
 
 int main()
