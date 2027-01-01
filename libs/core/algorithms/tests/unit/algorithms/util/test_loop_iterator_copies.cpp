@@ -60,8 +60,11 @@ struct basic_owning_iterator
 
     basic_owning_iterator& operator=(basic_owning_iterator const& rhs)
     {
-        data_ = rhs.data_;
-        pos_ = rhs.pos_;
+        if (this != &rhs)
+        {
+            data_ = rhs.data_;
+            pos_ = rhs.pos_;
+        }
         ++copies;
         return *this;
     }
