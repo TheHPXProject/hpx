@@ -169,6 +169,11 @@ static_assert(std::contiguous_iterator<contiguous_owning_iterator>);
 
 constexpr std::size_t size = 1000003;
 
+// The sum of all elements, this needs more than 32 bits.
+constexpr long long sum =
+    static_cast<long long>(size) * static_cast<long long>(size - 1) / 2;
+static_assert(sum == 500002500003);
+
 // The number of copies may depend on the number of chunks, but not on the
 // number of elements.
 template <typename F>
@@ -219,8 +224,6 @@ void test_loops()
     owning_iterator const first(data.source);
     owning_iterator const dest(data.dest);
     owning_iterator const last = first + size;
-
-    auto const sum = static_cast<long long>(size * (size - 1) / 2);
 
     test_copies("loop_n", [&] {
         long long result = 0;
@@ -287,8 +290,6 @@ void test_contiguous_loops()
     contiguous_owning_iterator const first(data.source);
     contiguous_owning_iterator const dest(data.dest);
     contiguous_owning_iterator const last = first + size;
-
-    auto const sum = static_cast<long long>(size * (size - 1) / 2);
 
     test_copies("loop_n_ind, contiguous", [&] {
         long long result = 0;
