@@ -50,6 +50,16 @@ struct remote_equal
     }
 };
 
+struct throw_on_needle
+{
+    int operator()(int value) const
+    {
+        if (value == 123)
+            throw std::runtime_error("needle projection");
+        return value;
+    }
+};
+
 int main()
 {
     auto sites = hpx::find_all_localities();
@@ -67,7 +77,7 @@ int main()
     HPX_TEST(hpx::search_n(par, b, e,
                  (std::numeric_limits<unsigned long long>::max)(), 1) == e);
     HPX_TEST(hpx::search_n(
-                 par(task), b, e, 5, -1, std::equal_to<int>{}, negate_value{})
+                 par(task), b, e, 5, 1, std::equal_to<int>{}, negate_value{})
                  .get() == b + 2);
 #if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
     HPX_TEST(hpx::search_n(std::execution::seq, b, e, 5, 1) == b + 2);
@@ -93,6 +103,18 @@ int main()
         caught = true;
     }
     HPX_TEST(caught);
+    auto projection_error = hpx::search_n(
+        seq(task), b, e, 1, 123, std::equal_to<int>{}, throw_on_needle{});
+    bool caught_projection_error = false;
+    try
+    {
+        projection_error.get();
+    }
+    catch (hpx::exception_list const&)
+    {
+        caught_projection_error = true;
+    }
+    HPX_TEST(caught_projection_error);
     if (sites.size() > 1)
     {
         // A caller-side traversal would never satisfy this predicate.

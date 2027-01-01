@@ -116,6 +116,7 @@ namespace hpx::parallel::detail {
             // and the first complete run travel back from the owners.
             hpx::detail::try_catch_exception_ptr(
                 [&] {
+                    auto projected = HPX_INVOKE(proj, value);
                     for (auto const& range : make_partition_ranges(first, last))
                     {
                         for (auto begin = range.first; begin != range.last;)
@@ -126,7 +127,7 @@ namespace hpx::parallel::detail {
                                     std::distance(begin, range.last)));
                             pending.emplace_back(dispatch_async(
                                 range.partition_id, summarize_equal_run{}, sync,
-                                std::true_type{}, begin, end, needed, value,
+                                std::true_type{}, begin, end, needed, projected,
                                 pred, proj));
                             begin = end;
                             if (pending.size() == window)
@@ -140,7 +141,8 @@ namespace hpx::parallel::detail {
                 },
                 [&](std::exception_ptr e) {
                     wait_for_started(pending);
-                    std::rethrow_exception(e);
+                    handle_exception<std::decay_t<decltype(sync)>>::call(
+                        HPX_MOVE(e));
                 });
             return found;
         };
