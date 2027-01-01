@@ -23,6 +23,7 @@
 #endif
 #include <numeric>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -106,6 +107,17 @@ int main()
 #endif
 
     namespace ex = hpx::execution::experimental;
+    auto future_executor = ex::scheduler_executor(
+        ex::thread_pool_policy_scheduler(hpx::launch::async));
+    v[7] = 2;
+    auto future = hpx::inplace_merge(
+        par(task).on(future_executor), v.begin(), v.begin() + 8, v.end());
+    static_assert(std::is_same_v<decltype(future), hpx::future<void>>);
+    future.get();
+    HPX_TEST_EQ(static_cast<int>(v[7]), 1);
+    HPX_TEST_EQ(static_cast<int>(v[15]), 2);
+
+    v[15] = 1;
     auto scheduler = ex::explicit_scheduler_executor(
         ex::thread_pool_policy_scheduler(hpx::launch::async));
     v[7] = 2;

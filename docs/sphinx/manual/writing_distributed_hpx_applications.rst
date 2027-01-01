@@ -1282,8 +1282,10 @@ Segmented algorithms on partitioned vectors
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Include ``<hpx/modules/segmented_algorithms.hpp>`` to use these overloads.
-Task policies return futures. A task policy bound to a scheduler executor
-returns a sender.
+The partition-owner behavior below applies to the segmented overloads.
+Policies bound to a scheduler executor use generic algorithm dispatch.
+Task policies return futures with ``scheduler_executor`` and senders with
+``explicit_scheduler_executor``. Ordinary task policies return futures.
 
 * ``hpx::inplace_merge`` stably merges two adjacent sorted subranges. Within
   a single partition it merges directly. Across partitions it uses merge-path
@@ -1293,6 +1295,8 @@ returns a sender.
   results back. Temporary element storage on each locality is proportional
   to its participating output, plus transient input transfers. The caller
   keeps partition metadata and the keys used to locate merge boundaries.
+  For this algorithm, both scheduler adapters start the coordinator on
+  the supplied scheduler. Each remote owner uses a local executor.
 
 .. _partitioned_vector_views:
 

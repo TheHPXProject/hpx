@@ -94,7 +94,8 @@ namespace hpx::segmented {
             }
         };
 
-        if constexpr (hpx::execution_policy_has_scheduler_executor_v<Policy>)
+        if constexpr (!hpx::parallel::detail::segmented_execution_policy<
+                          Policy>)
         {
             // Start the coordinator on the caller's scheduler. Remote owners
             // need a locality-independent executor for the same policy kind.
