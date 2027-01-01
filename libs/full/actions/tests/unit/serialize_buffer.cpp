@@ -170,6 +170,6 @@ int hpx_main()
 int main(int argc, char* argv[])
 {
     HPX_TEST_EQ(hpx::init(argc, argv), 0);
-    return 0;
+    return hpx::util::report_errors();
 }
 #endif

@@ -89,6 +89,6 @@ int main()
 
     hpx::wait_all(join);
 
-    return 0;
+    return hpx::util::report_errors();
 }
 #endif

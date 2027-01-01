@@ -274,6 +274,6 @@ int main()
 
     reset_globals();
 
-    return 0;
+    return hpx::util::report_errors();
 }
 #endif

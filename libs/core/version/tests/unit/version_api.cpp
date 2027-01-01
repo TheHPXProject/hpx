@@ -20,5 +20,5 @@ int main()
     HPX_TEST_EQ(
         hpx::full_version(), static_cast<std::uint32_t>(HPX_VERSION_FULL));
 
-    return 0;
+    return hpx::util::report_errors();
 }

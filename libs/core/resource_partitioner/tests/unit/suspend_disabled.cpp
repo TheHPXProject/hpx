@@ -62,4 +62,6 @@ int main(int argc, char* argv[])
     };
 
     HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, init_args), 0);
+
+    return hpx::util::report_errors();
 }

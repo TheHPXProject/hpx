@@ -90,6 +90,6 @@ void test_create_single_instance()
 int main()
 {
     test_create_single_instance();
-    return 0;
+    return hpx::util::report_errors();
 }
 #endif
