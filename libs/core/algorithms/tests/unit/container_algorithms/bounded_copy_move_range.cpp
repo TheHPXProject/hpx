@@ -85,10 +85,12 @@ namespace {
     void test_bounds(Algorithm algorithm)
     {
         using namespace hpx::execution;
-        test_large_transfer(algorithm, par, 4097, 8193);
-        test_large_transfer(algorithm, par, 8193, 4097);
-        test_large_transfer(algorithm, par(task), 4097, 8193);
-        test_large_transfer(algorithm, par(task), 8193, 4097);
+        auto const chunked =
+            par.with(hpx::execution::experimental::static_chunk_size(100));
+        test_large_transfer(algorithm, chunked, 4097, 8193);
+        test_large_transfer(algorithm, chunked, 8193, 4097);
+        test_large_transfer(algorithm, chunked(task), 4097, 8193);
+        test_large_transfer(algorithm, chunked(task), 8193, 4097);
         int in[]{1, 2, 3};
         int out[]{0, 0, 0, 99};
         auto short_output = algorithm(par, in, in + 3, out, sentinel{out + 2});
