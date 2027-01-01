@@ -138,6 +138,14 @@ int main() { return 0; }"
 int main() { return 0; }"
     FLAGS ${_flags}
   )
+  # the flags of an RVV library configured with a vector length come last
+  if(("${ARGN}" MATCHES "xtheadvector" AND NOT HPX_RVV_0_7_1)
+     OR ("${ARGN}" MATCHES "rv64gcv" AND HPX_RVV_0_7_1)
+  )
+    hpx_error(
+      "HPX_WITH_DATAPAR_BACKEND=RVV: the RVV library was configured for another version of the vector extension (${_options}) than the one of HPX_WITH_DATAPAR_ARCH (${ARGN}), use one that matches (or HPX_WITH_FETCH_RVV=ON)"
+    )
+  endif()
   if(HPX_RVV_0_7_1)
     hpx_check_rvv_0_7_1_compiler()
     # The T-Head C920 (SG2042) sometimes compares vectors with the element width
