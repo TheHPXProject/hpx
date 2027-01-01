@@ -88,6 +88,7 @@ namespace {
                 {localities[0], localities[1], localities[0]}));
         values[17000] = 6;
         values[18000] = 7;
+        values[27000] = 8;
 
         HPX_TEST(hpx::is_heap_until(hpx::execution::par, values.begin(),
                      values.end()) == values.begin() + 17000);
@@ -101,6 +102,11 @@ namespace {
                 throw std::bad_alloc{};
             return false;
         };
+        HPX_TEST_THROW(hpx::is_heap_until(hpx::execution::par, values.begin(),
+                           values.end(), throwing_less),
+            std::bad_alloc);
+
+        values[1] = 5;
         HPX_TEST_THROW(hpx::is_heap_until(hpx::execution::par, values.begin(),
                            values.end(), throwing_less),
             std::bad_alloc);
