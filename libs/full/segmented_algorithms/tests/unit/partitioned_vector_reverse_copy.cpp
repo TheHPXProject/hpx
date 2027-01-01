@@ -9,10 +9,47 @@
 #include <hpx/include/partitioned_vector.hpp>
 #include <hpx/include/partitioned_vector_predef.hpp>
 #include <hpx/modules/segmented_algorithms.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
 #include <vector>
+
+struct const_sensitive_value
+{
+    int value = 0;
+    bool assigned_from_const = false;
+
+    const_sensitive_value() = default;
+    const_sensitive_value(const_sensitive_value const&) = default;
+
+    explicit const_sensitive_value(int value)
+      : value(value)
+    {
+    }
+
+    const_sensitive_value& operator=(const_sensitive_value const& other)
+    {
+        value = other.value;
+        assigned_from_const = true;
+        return *this;
+    }
+
+    const_sensitive_value& operator=(const_sensitive_value& other)
+    {
+        value = other.value;
+        assigned_from_const = false;
+        return *this;
+    }
+
+    template <typename Archive>
+    void serialize(Archive& ar, unsigned)
+    {
+        ar & value & assigned_from_const;
+    }
+};
+
+HPX_REGISTER_PARTITIONED_VECTOR(const_sensitive_value)
 
 #if defined(HPX_HAVE_STATIC_LINKING)
 HPX_REGISTER_PARTITIONED_VECTOR(int)
@@ -111,10 +148,36 @@ void test_reverse_copy_without_policy(
     }
 }
 
+void test_const_assignment(std::vector<hpx::id_type> const& localities)
+{
+    hpx::partitioned_vector<const_sensitive_value> input(4,
+        hpx::explicit_container_layout(
+            {2, 2}, {localities.front(), localities.back()}));
+    hpx::partitioned_vector<const_sensitive_value> output(4,
+        const_sensitive_value{},
+        hpx::explicit_container_layout(
+            {2, 2}, {localities.front(), localities.back()}));
+    for (std::size_t i = 0; i != input.size(); ++i)
+    {
+        input[i] = const_sensitive_value{static_cast<int>(i + 1)};
+    }
+
+    hpx::partitioned_vector<const_sensitive_value> const& source = input;
+    HPX_TEST(hpx::reverse_copy(source.begin(), source.end(), output.begin()) ==
+        output.end());
+    for (std::size_t i = 0; i != output.size(); ++i)
+    {
+        const_sensitive_value const value = output[i];
+        HPX_TEST_EQ(value.value, 4 - static_cast<int>(i));
+        HPX_TEST(value.assigned_from_const);
+    }
+}
+
 int main()
 {
     auto const localities = hpx::find_all_localities();
     test_reverse_copy_without_policy(localities);
+    test_const_assignment(localities);
     test_reverse_copy(hpx::execution::seq, localities);
     test_reverse_copy(hpx::execution::par, localities);
     test_reverse_copy(hpx::execution::seq(hpx::execution::task), localities);
