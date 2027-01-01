@@ -7,12 +7,9 @@
 //  (See accompanying file LICENSE_1_0.txt or copy at
 //  http://www.boost.org/LICENSE_1_0.txt)
 
-#include <hpx/config.hpp>
-#include <hpx/modules/filesystem.hpp>
-#include <hpx/modules/string_util.hpp>
-
-#include "function_hyper.hpp"
 #include "length_check.hpp"
+#include "function_hyper.hpp"
+#include "text_tools.hpp"
 
 #include <boost/regex.hpp>
 
@@ -22,7 +19,7 @@
 #include <string>
 
 using namespace std;
-namespace fs = hpx::filesystem;
+namespace fs = std::filesystem;
 
 namespace boost { namespace inspect {
     length_check::length_check(std::size_t setting)
@@ -46,16 +43,16 @@ namespace boost { namespace inspect {
 
     struct pattern
     {
-        char const* const rx_;
+        boost::regex rx_;
         int pos_;
     };
 
     // lines to ignore
     static pattern const patterns[] = {
-        {"\\s*#\\s*error", 0},      // #error
-        {"\\s*#\\s*include", 0},    // #include
-        {"https?://", -1},          // urls
-        {"///", -1}                 // doc-strings
+        {boost::regex("\\s*#\\s*error"), 0},      // #error
+        {boost::regex("\\s*#\\s*include"), 0},    // #include
+        {boost::regex("https?://"), -1},          // urls
+        {boost::regex("///"), -1}                 // doc-strings
     };
 
     void length_check::inspect(const string& library_name,
@@ -80,43 +77,18 @@ namespace boost { namespace inspect {
         std::size_t p = 0;
         vector<string> someline, lineorder;
 
-        hpx::string_util::char_separator sep(
-            "\n", "", hpx::string_util::empty_token_policy::keep);
-        hpx::string_util::tokenizer tokens(contents, sep);
-        for (const auto& t : tokens)
-        {
-            std::size_t rend = t.find_first_of("\r"), size = t.size();
-            if (rend == size - 1)
-            {
-                someline.push_back(t.substr(0, t.size() - 1));
-            }
-            else
-            {
-                hpx::string_util::char_separator sep2(
-                    "\r", "", hpx::string_util::empty_token_policy::keep);
-                hpx::string_util::tokenizer tokens2(t, sep2);
-                for (const auto& u : tokens2)
-                {
-                    if (!u.empty() && u.back() == '\r')
-                        someline.push_back(u.substr(0, u.size() - 1));
-                    else
-                        someline.push_back(u);
-                }
-            }
-        }
+        someline = split_lines(contents);
 
         while (p < someline.size())
         {
             currline++;
             bool check_not = false;
-            boost::regex error_note, http_note;
 
             for (std::size_t i = 0; i != sizeof(patterns) / sizeof(patterns[0]);
                  ++i)
             {
-                boost::regex rx(patterns[i].rx_);
                 boost::smatch m;
-                if (boost::regex_search(someline[p], m, rx))
+                if (boost::regex_search(someline[p], m, patterns[i].rx_))
                 {
                     // skip this line if either no position is specified
                     // or the pattern was found at the given position

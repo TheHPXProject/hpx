@@ -7,11 +7,9 @@
 //  (See accompanying file LICENSE_1_0.txt or copy at
 //  http://www.boost.org/LICENSE_1_0.txt)
 
-#include <hpx/config.hpp>
-
+#include "unnamed_namespace_check.hpp"
 #include "boost/regex.hpp"
 #include "function_hyper.hpp"
-#include "unnamed_namespace_check.hpp"
 
 #include <string>
 

@@ -7,12 +7,10 @@
 //  (See accompanying file LICENSE_1_0.txt or copy at
 //  http://www.boost.org/LICENSE_1_0.txt)
 
-#include <hpx/config.hpp>
-#include <hpx/modules/string_util.hpp>
-
+#include "tab_check.hpp"
 #include <string>
 #include "function_hyper.hpp"
-#include "tab_check.hpp"
+#include "text_tools.hpp"
 
 namespace boost { namespace inspect {
     tab_check::tab_check()
@@ -44,30 +42,7 @@ namespace boost { namespace inspect {
         size_t p = 0;
         std::vector<std::string> someline, lineorder;
 
-        hpx::string_util::char_separator sep(
-            "\n", "", hpx::string_util::empty_token_policy::keep);
-        hpx::string_util::tokenizer tokens(contents, sep);
-        for (const auto& t : tokens)
-        {
-            size_t rend = t.find_first_of("\r"), size = t.size();
-            if (rend == size - 1)
-            {
-                someline.push_back(t.substr(0, t.size() - 1));
-            }
-            else
-            {
-                hpx::string_util::char_separator sep2(
-                    "\r", "", hpx::string_util::empty_token_policy::keep);
-                hpx::string_util::tokenizer tokens2(t, sep2);
-                for (const auto& u : tokens2)
-                {
-                    if (!u.empty() && u.back() == '\r')
-                        someline.push_back(u.substr(0, u.size() - 1));
-                    else
-                        someline.push_back(u);
-                }
-            }
-        }
+        someline = split_lines(contents);
         while (p < someline.size())
         {
             currline++;

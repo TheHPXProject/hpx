@@ -7,19 +7,16 @@
 //  (See accompanying file LICENSE_1_0.txt or copy at
 //  http://www.boost.org/LICENSE_1_0.txt)
 
-#include <hpx/config.hpp>
-#include <hpx/modules/filesystem.hpp>
-#include <hpx/modules/string_util.hpp>
-
+#include "link_check.hpp"
 #include <cstdlib>
 #include <set>
 #include "boost/regex.hpp"
 #include "function_hyper.hpp"
-#include "link_check.hpp"
+#include "text_tools.hpp"
 
 // #include <iostream>
 
-namespace fs = hpx::filesystem;
+namespace fs = std::filesystem;
 
 namespace {
     boost::regex html_bookmark_regex(
@@ -175,9 +172,9 @@ namespace boost { namespace inspect {
                 if (a_what[4].matched)
                 {
                     string tag(a_what[1].first, a_what[1].second);
-                    hpx::string_util::to_lower(tag);
+                    to_lower(tag);
                     string attribute(a_what[2].first, a_what[2].second);
-                    hpx::string_util::to_lower(attribute);
+                    to_lower(attribute);
                     string bookmark(a_what[4].first, a_what[4].second);
 
                     bool name_following_id =
@@ -195,7 +192,7 @@ namespace boost { namespace inspect {
                         // w3.org recommends case-insensitive checking for duplicate bookmarks
                         // since some browsers do a case-insensitive match.
                         string bookmark_lowercase(bookmark);
-                        hpx::string_util::to_lower(bookmark_lowercase);
+                        to_lower(bookmark_lowercase);
 
                         std::pair<bookmark_set::iterator, bool> result =
                             bookmarks_lowercase.insert(bookmark_lowercase);
@@ -234,7 +231,7 @@ namespace boost { namespace inspect {
                 if (what[3].matched)
                 {
                     string type(what[1].first, what[1].second);
-                    hpx::string_util::to_lower(type);
+                    to_lower(type);
 
                     // TODO: Complain if 'link' tags use external stylesheets.
                     do_url(string(what[3].first, what[3].second), library_name,

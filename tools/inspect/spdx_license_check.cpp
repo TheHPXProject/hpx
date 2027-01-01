@@ -6,11 +6,9 @@
 //  (See accompanying file LICENSE_1_0.txt or copy at
 //  http://www.boost.org/LICENSE_1_0.txt)
 
-#include <hpx/config.hpp>
-
+#include "spdx_license_check.hpp"
 #include "boost/regex.hpp"
 #include "function_hyper.hpp"
-#include "spdx_license_check.hpp"
 
 namespace {
     boost::regex spdx_license_regex(

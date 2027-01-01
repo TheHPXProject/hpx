@@ -8,15 +8,11 @@
 //  (See accompanying file LICENSE_1_0.txt or copy at
 //  http://www.boost.org/LICENSE_1_0.txt)
 
-#include <hpx/config.hpp>
-#include <hpx/modules/string_util.hpp>
-
-#include <boost/next_prior.hpp>
-
+#include "end_check.hpp"
 #include <iterator>
 #include <string>
-#include "end_check.hpp"
 #include "function_hyper.hpp"
+#include "text_tools.hpp"
 
 namespace boost { namespace inspect {
     end_check::end_check()
@@ -41,17 +37,12 @@ namespace boost { namespace inspect {
         if (contents.find("hpxinspect:"
                           "noend") != string::npos)
             return;
-        hpx::string_util::char_separator sep(
-            "\n", "", hpx::string_util::empty_token_policy::keep);
-        hpx::string_util::tokenizer tokens(contents, sep);
-        const auto linenumb = std::distance(tokens.begin(), tokens.end());
-        std::string lineloc = std::to_string(linenumb);
+        std::string const lineloc =
+            std::to_string(split(contents, '\n').size());
         // this file deliberately contains errors
         const char test_file_name[] = "wrong_line_ends_test.cpp";
 
-        char final_char = contents.begin() == contents.end() ?
-            '\0' :
-            *(boost::prior(contents.end()));
+        char const final_char = contents.empty() ? '\0' : contents.back();
 
         bool failed = final_char != '\n' && final_char != '\r';
 

@@ -2,15 +2,12 @@
 
 //  Copyright Beman Dawes   2002.
 //  Copyright Gennaro Prota 2006.
-//  Copyright Hartmut Kaiser 2016.
+//  Copyright Hartmut Kaiser 2016-2027.
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0.
 //  (See accompanying file LICENSE_1_0.txt or copy at
 //  http://www.boost.org/LICENSE_1_0.txt)
-
-#include <hpx/config.hpp>
-#include <hpx/modules/format.hpp>
 
 #include <algorithm>
 
@@ -154,8 +151,8 @@ namespace boost { namespace inspect {
                         error(library_name, full_path,
                             string(name()) + " deprecated #include (" +
                                 found_include + ") on line " +
-                                linelink(full_path,
-                                    hpx::util::to_string(line_number)) +
+                                linelink(
+                                    full_path, std::to_string(line_number)) +
                                 " use " + m.format(d.data->use_instead) +
                                 " instead");
                     }

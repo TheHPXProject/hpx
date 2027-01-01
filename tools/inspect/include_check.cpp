@@ -8,9 +8,6 @@
 //  (See accompanying file LICENSE_1_0.txt or copy at
 //  http://www.boost.org/LICENSE_1_0.txt)
 
-#include <hpx/config.hpp>
-#include <hpx/modules/format.hpp>
-
 #include <algorithm>
 
 #include "boost/regex.hpp"
@@ -479,8 +476,8 @@ namespace boost { namespace inspect {
                             string(name()) + " missing #include (" +
                                 m.format(d.data->include[0]) + ") for symbol " +
                                 m.format(d.data->name) + " on line " +
-                                linelink(full_path,
-                                    hpx::util::to_string(line_number)));
+                                linelink(
+                                    full_path, std::to_string(line_number)));
                     }
                     checked_includes.insert(m.format(d.data->include[0]));
                 }

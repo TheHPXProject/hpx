@@ -8,9 +8,6 @@
 //  (See accompanying file LICENSE_1_0.txt or copy at
 //  http://www.boost.org/LICENSE_1_0.txt)
 
-#include <hpx/config.hpp>
-#include <hpx/modules/format.hpp>
-
 #include <algorithm>
 
 #include "boost/regex.hpp"
@@ -98,7 +95,7 @@ namespace boost { namespace inspect {
                 error(library_name, full_path,
                     string(name()) +
                         " violation of Boost min/max guidelines on line " +
-                        linelink(full_path, hpx::util::to_string(line_number)));
+                        linelink(full_path, std::to_string(line_number)));
             }
         }
     }

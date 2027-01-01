@@ -11,16 +11,15 @@
 
 #pragma once
 
-#include <hpx/modules/filesystem.hpp>
-
 #include <cstddef>
+#include <filesystem>
 #include <iostream>
 #include <ostream>
 #include <set>
 #include <string>
 
-using hpx::filesystem::path;
 using std::string;
+using std::filesystem::path;
 
 namespace boost { namespace inspect {
     typedef std::set<string> string_set;
