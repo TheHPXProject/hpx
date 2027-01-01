@@ -26,6 +26,7 @@ set(parcelset_headers
     hpx/parcelset/parcelport_connection.hpp
     hpx/parcelset/parcelset_fwd.hpp
     hpx/parcelset/parcel_buffer.hpp
+    hpx/parcelset/reschedule_send.hpp
 )
 
 set(parcelset_macro_headers hpx/parcelset/macros.hpp)

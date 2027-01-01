@@ -15,6 +15,7 @@
 #include <boost/accumulators/accumulators.hpp>
 
 #include <hpx/assert.hpp>
+#include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
@@ -23,7 +24,7 @@
 #include <hpx/modules/plugin.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/statistics.hpp>
-#include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/util.hpp>
 
@@ -125,6 +126,82 @@ namespace hpx::plugins::parcel {
         };
     }}    // namespace detail
 
+    ///////////////////////////////////////////////////////////////////////////
+    namespace detail {
+
+        // The handlers that are notified about changes of the configuration.
+        // It can't unregister a callback, so there is only one for each
+        // parameter, not one for each handler.
+        class live_handlers
+        {
+        public:
+            static live_handlers& instance()
+            {
+                static live_handlers handlers;
+                return handlers;
+            }
+
+            void add(std::shared_ptr<callback_target> const& target)
+            {
+                std::scoped_lock<hpx::spinlock> l(mtx_);
+                targets_.push_back(target);
+            }
+
+            void remove(std::shared_ptr<callback_target> const& target)
+            {
+                std::scoped_lock<hpx::spinlock> l(mtx_);
+                std::erase(targets_, target);
+            }
+
+            void notify(void (coalescing_message_handler::*f)())
+            {
+                std::vector<std::shared_ptr<callback_target>> targets;
+                {
+                    std::scoped_lock<hpx::spinlock> l(mtx_);
+                    targets = targets_;
+                }
+                for (auto const& target : targets)
+                {
+                    target->invoke(f);
+                }
+            }
+
+        private:
+            hpx::spinlock mtx_;
+            std::vector<std::shared_ptr<callback_target>> targets_;
+        };
+    }    // namespace detail
+
+    detail::callback_registration::callback_registration(
+        coalescing_message_handler* handler)
+      : target_(std::make_shared<callback_target>(handler))
+    {
+        live_handlers::instance().add(target_);
+    }
+
+    detail::callback_registration::~callback_registration()
+    {
+        live_handlers::instance().remove(target_);
+        target_->detach();
+    }
+
+    // Each runtime has its own configuration, this is called once for each.
+    void coalescing_message_handler::register_config_callbacks()
+    {
+        set_config_entry_callback(
+            "hpx.plugins.coalescing_message_handler.num_messages",
+            [](std::string const&, std::string const&) {
+                detail::live_handlers::instance().notify(
+                    &coalescing_message_handler::update_num_messages);
+            });
+        set_config_entry_callback(
+            "hpx.plugins.coalescing_message_handler.interval",
+            [](std::string const&, std::string const&) {
+                detail::live_handlers::instance().notify(
+                    &coalescing_message_handler::update_interval);
+            });
+    }
+
     void coalescing_message_handler::update_num_messages()
     {
         std::scoped_lock<mutex_type> l(mtx_);
@@ -164,34 +241,36 @@ namespace hpx::plugins::parcel {
       , histogram_min_boundary_(-1)
       , histogram_max_boundary_(-1)
       , histogram_num_buckets_(-1)
+      , callbacks_(this)
     {
         // register performance counter functions
         coalescing_counter_registry::instance().register_action(action_name,
-            hpx::bind_front(
-                &coalescing_message_handler::get_parcels_count, this),
-            hpx::bind_front(
-                &coalescing_message_handler::get_messages_count, this),
-            hpx::bind_front(
-                &coalescing_message_handler::get_parcels_per_message_count,
-                this),
-            hpx::bind_front(
-                &coalescing_message_handler::get_average_time_between_parcels,
-                this),
-            hpx::bind_front(&coalescing_message_handler::
-                                get_time_between_parcels_histogram_creator,
-                this));
-
-        // register parameter update callbacks
-        set_config_entry_callback(
-            "hpx.plugins.coalescing_message_handler.num_messages",
-            hpx::bind(&coalescing_message_handler::update_num_messages, this));
-        set_config_entry_callback(
-            "hpx.plugins.coalescing_message_handler.interval",
-            hpx::bind(&coalescing_message_handler::update_interval, this));
+            make_callback(&coalescing_message_handler::get_parcels_count),
+            make_callback(&coalescing_message_handler::get_messages_count),
+            make_callback(
+                &coalescing_message_handler::get_parcels_per_message_count),
+            make_callback(
+                &coalescing_message_handler::get_average_time_between_parcels),
+            make_callback(&coalescing_message_handler::
+                    get_time_between_parcels_histogram_creator));
     }
 
     void coalescing_message_handler::put_parcel(parcelset::locality const& dest,
-        parcelset::parcel p, write_handler_type f)
+        parcelset::parcel p, write_handler_type f) noexcept
+    {
+        // Doesn't throw (see parcelset::policies::message_handler): an error
+        // before the parcel is in the buffer, or handed to the parcelport,
+        // goes to f. Once it is, f is empty and nothing is called here.
+        hpx::detail::try_catch_exception_ptr(
+            [&] { put_parcel_impl(dest, p, f); },
+            [&](std::exception_ptr const& ep) {
+                parcelset::detail::complete_with_error(p, f, ep);
+            });
+    }
+
+    void coalescing_message_handler::put_parcel_impl(
+        parcelset::locality const& dest, parcelset::parcel& p,
+        write_handler_type& f)
     {
         std::unique_lock<mutex_type> l(mtx_);
         ++num_parcels_;
@@ -224,7 +303,7 @@ namespace hpx::plugins::parcel {
         }
 
         detail::message_buffer::message_buffer_append_state const s =
-            buffer_.append(dest, HPX_MOVE(p), HPX_MOVE(f));
+            buffer_.append(dest, p, f);
 
         switch (s)
         {
@@ -235,13 +314,9 @@ namespace hpx::plugins::parcel {
             {
                 l.unlock();
 
-                // The parcel is in the buffer and will be sent: no exception
-                // may leave here, the caller would report an error for a
-                // parcel that is delivered (a continuation would set its LCO
-                // with the value and with the error, and the second one
-                // would reach an LCO that is gone). If the timer doesn't
-                // start (it is too late during shutdown to register its
-                // termination), the buffer is sent right away.
+                // The parcel is in the buffer and will be sent. If the timer
+                // doesn't start (it is too late during shutdown to register
+                // its termination), the buffer is sent right away.
                 bool const started = hpx::detail::try_catch_exception_ptr(
                     [&]() { return timer_.start(interval); },
                     [&](std::exception_ptr const& e) {
@@ -272,10 +347,9 @@ namespace hpx::plugins::parcel {
         case detail::message_buffer::message_buffer_append_state::
             singleton_buffer:
         default:
-            l.unlock();
-            HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                "coalescing_message_handler::put_parcel",
-                "unexpected return value from message_buffer::append");
+            // append doesn't return anything else
+            HPX_ASSERT(false);
+            break;
         }
     }
 
@@ -490,27 +564,28 @@ namespace hpx::plugins::parcel {
         hpx::function<std::vector<std::int64_t>(bool)>& result)
     {
         std::scoped_lock<mutex_type> l(mtx_);
-        if (time_between_parcels_)
+        if (!time_between_parcels_)
         {
-            result = hpx::bind_front(
-                &coalescing_message_handler::get_time_between_parcels_histogram,
-                this);
-            return;
+            histogram_min_boundary_ = min_boundary;
+            histogram_max_boundary_ = max_boundary;
+            histogram_num_buckets_ = num_buckets;
+
+            time_between_parcels_ =
+                std::make_unique<detail::histogram_collector>(
+                    min_boundary, max_boundary, num_buckets);
+
+            last_parcel_time_ = static_cast<std::int64_t>(
+                hpx::chrono::high_resolution_clock::now());
         }
 
-        histogram_min_boundary_ = min_boundary;
-        histogram_max_boundary_ = max_boundary;
-        histogram_num_buckets_ = num_buckets;
-
-        time_between_parcels_ = std::make_unique<detail::histogram_collector>(
-            min_boundary, max_boundary, num_buckets);
-
-        last_parcel_time_ = static_cast<std::int64_t>(
-            hpx::chrono::high_resolution_clock::now());
-
-        result = hpx::bind_front(
-            &coalescing_message_handler::get_time_between_parcels_histogram,
-            this);
+        // the histogram is never empty, unless the handler is gone
+        result = [f = make_callback(&coalescing_message_handler::
+                          get_time_between_parcels_histogram)](bool reset) {
+            std::vector<std::int64_t> values = f(reset);
+            return !values.empty() ?
+                values :
+                coalescing_counter_registry::empty_histogram(reset);
+        };
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -522,6 +597,32 @@ namespace hpx::plugins::parcel {
         if (&ec != &throws)
             ec = make_success_code();
     }
+
+    ///////////////////////////////////////////////////////////////////////////
+    // This function will be registered as a startup function for HPX below.
+    //
+    // That means it will be executed in a HPX-thread before hpx_main, but after
+    // the runtime has been initialized and started.
+    void startup()
+    {
+        install_coalescing_counter_types();
+        coalescing_message_handler::register_config_callbacks();
+    }
+
+    bool get_startup(
+        hpx::startup_function_type& startup_func, bool& pre_startup)
+    {
+        startup_func = startup;    // function to run during startup
+        pre_startup = true;        // run 'startup' as pre-startup function
+        return true;
+    }
 }    // namespace hpx::plugins::parcel
+
+///////////////////////////////////////////////////////////////////////////////
+// Register a startup function which will be called as a HPX-thread during
+// runtime startup.
+//
+// Note that this macro can be used not more than once in one module.
+HPX_REGISTER_STARTUP_MODULE_DYNAMIC(hpx::plugins::parcel::get_startup)
 
 #endif

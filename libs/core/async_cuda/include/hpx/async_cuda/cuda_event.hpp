@@ -70,7 +70,10 @@ namespace hpx::cuda::experimental {
             }
         }
 
-        inline bool pop(cudaEvent_t& event, int const device = 0)
+        // Not inlined: std::call_once uses thread_local variables of the
+        // standard library, and a task that was suspended between two calls
+        // can continue on another worker (see #6540)
+        HPX_NOINLINE bool pop(cudaEvent_t& event, int const device = 0)
         {
             HPX_ASSERT_MSG(device >= 0 && device < max_number_devices_,
                 "Accessing CUDA event pool with invalid device ID!");

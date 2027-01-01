@@ -215,8 +215,12 @@ namespace hpx::iostreams {
             // destination.
             if (!this->detail::data_buffer::empty_locked())
             {
-                // Create the next buffer, returns the previous buffer
+                // Create the next buffer, returns the previous buffer. Count
+                // it while the lock is held: uninitialize relies on a count
+                // of zero meaning that nothing was sent.
                 data_buffer next = this->detail::data_buffer::init_locked();
+                std::uint64_t const generation =
+                    generational_count_.fetch_add(1, std::memory_order_relaxed);
 
                 // Unlock the mutex before we cleanup.
                 l.unlock();
@@ -224,8 +228,8 @@ namespace hpx::iostreams {
                 // Perform the write operation, then destroy the old buffer and
                 // stream.
                 typedef server::output_stream::write_async_action action_type;
-                hpx::post<action_type>(this->get_id(), hpx::get_locality_id(),
-                    generational_count_++, next);
+                hpx::post<action_type>(
+                    this->get_id(), hpx::get_locality_id(), generation, next);
             }
 #else
             HPX_ASSERT(false);
@@ -256,8 +260,11 @@ namespace hpx::iostreams {
 
             // Send even empty buffer to flush the data buffered server-side.
 
-            // Create the next buffer, returns the previous buffer
+            // Create the next buffer, returns the previous buffer, and count
+            // it while the lock is held (see uninitialize)
             data_buffer next = this->detail::data_buffer::init_locked();
+            std::uint64_t const generation =
+                generational_count_.fetch_add(1, std::memory_order_relaxed);
 
             // 26110: Caller failing to hold lock 'l'
 #if defined(HPX_MSVC)
@@ -273,8 +280,8 @@ namespace hpx::iostreams {
             // Perform the write operation, then destroy the old buffer and
             // stream.
             typedef server::output_stream::write_sync_action action_type;
-            hpx::async<action_type>(this->get_id(), hpx::get_locality_id(),
-                generational_count_++, next)
+            hpx::async<action_type>(
+                this->get_id(), hpx::get_locality_id(), generation, next)
                 .get();
 #else
             HPX_ASSERT(false);
@@ -305,8 +312,11 @@ namespace hpx::iostreams {
                     return true;
                 }
 
-                // Create the next buffer, returns the previous buffer
+                // Create the next buffer, returns the previous buffer, and
+                // count it while the lock is held (see uninitialize)
                 data_buffer next = this->detail::data_buffer::init_locked();
+                std::uint64_t const generation =
+                    generational_count_.fetch_add(1, std::memory_order_relaxed);
 
                 // Unlock the mutex before we clean up.
                 l.unlock();
@@ -319,8 +329,8 @@ namespace hpx::iostreams {
                 // Perform the write operation, then destroy the old buffer and
                 // stream.
                 typedef server::output_stream::write_async_action action_type;
-                hpx::post<action_type>(this->get_id(), hpx::get_locality_id(),
-                    generational_count_++, next);
+                hpx::post<action_type>(
+                    this->get_id(), hpx::get_locality_id(), generation, next);
             }
             return true;
 #else
@@ -353,6 +363,45 @@ namespace hpx::iostreams {
 
                 // what is written from now on goes to the local stream
                 local_stream_ = &detail::get_outstream(tag);
+
+                // A locality other than the console gets the id of the
+                // console's stream object only once the console has created
+                // it and registered its name (see create_ostream). If nothing
+                // was sent to the console yet, nothing needs the id, and
+                // waiting for it may never end: a console that doesn't load
+                // the iostreams component never creates the object. Release
+                // the stream without waiting then, and write what wasn't sent
+                // to the local stream; release_ostream doesn't use the id.
+                // Text written with << that hasn't been flushed may still be
+                // in the stream buffer, and what didn't fit there (more than
+                // its size) in the data buffer: only a flush sends, and
+                // counts a generation.
+                if (!this->base_type::is_ready() &&
+                    generational_count_.load(std::memory_order_relaxed) == 0)
+                {
+                    // Invalidate the stream while the lock is held: a writer
+                    // that takes the lock afterwards sees valid() == false
+                    // and writes to the local stream instead of waiting for
+                    // the id, too.
+                    this->base_type::free();
+
+                    // Flushing moves the text left in the stream buffer into
+                    // the data buffer, after what overflowed into it before,
+                    // and flush() writes the data buffer to the local stream,
+                    // as the stream is no longer valid. Whatever is still in
+                    // the data buffer then is written here, so that nothing
+                    // depends on the stream reaching flush().
+                    *static_cast<stream_base_type*>(this) << std::flush;
+                    if (!this->detail::data_buffer::empty_locked())
+                    {
+                        this->detail::data_buffer::write_locked_to(
+                            *local_stream_);
+                    }
+
+                    l.unlock();
+                    detail::release_ostream(tag, hpx::invalid_id);
+                    return;
+                }
 
                 streaming_operator_sync(
                     hpx::iostreams::flush_type(), l);    // unlocks

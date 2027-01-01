@@ -71,5 +71,13 @@ namespace hpx::serialization {
             detail::fundamental_types expected, void* address,
             std::size_t count, bool allow_zero_copy_receive,
             chunk_memory memory) = 0;
+
+        // The number of bytes load_binary can still read, the largest possible
+        // value if a filter is used (its data size isn't known).
+        [[nodiscard]] virtual std::size_t bytes_left() const noexcept = 0;
+        // Whether the array to be read next is a zero-copy chunk of the given
+        // size.
+        [[nodiscard]] virtual bool next_is_chunk(
+            std::size_t size) const noexcept = 0;
     };
 }    // namespace hpx::serialization

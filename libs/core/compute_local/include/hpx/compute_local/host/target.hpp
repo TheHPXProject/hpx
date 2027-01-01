@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <type_traits>
 #include <utility>
 #include <vector>
 #endif
@@ -107,5 +108,23 @@ namespace hpx::compute::host {
         native_handle_type handle_;
     };
 }    // namespace hpx::compute::host
+
+namespace hpx::traits {
+
+    // the mask of the target's PUs
+    template <>
+    struct needs_preprocessing<hpx::compute::host::target> : std::false_type
+    {
+    };
+
+    // target is complete here, unlike the elements the vector's own answer
+    // has to allow for (get_targets returns such a vector, and the target
+    // distribution policy sends one)
+    template <typename Allocator>
+    struct needs_preprocessing<
+        std::vector<hpx::compute::host::target, Allocator>> : std::false_type
+    {
+    };
+}    // namespace hpx::traits
 
 #include <hpx/config/warnings_suffix.hpp>

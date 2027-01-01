@@ -311,15 +311,13 @@ namespace hpx::collectives::detail {
             // exactly once even though the shared carriers remain in place.
             // The result has one segment per input contributor, containing
             // all of that contributor's selected-column rows.
-            constexpr char const* operation =
-                "hpx::collectives::detail::ragged_rows::ragged_rows";
+            // The arrival step has already validated every input carrier.
             std::size_t const num_columns = values.size();
             HPX_ASSERT(num_columns != 0 && column < num_columns);
 
             std::size_t total_size = 0;
             for (auto const& value : values)
             {
-                value.validate_for_exchange(num_columns, operation);
                 std::size_t const num_source_rows =
                     value.num_segments() / num_columns;
                 for (std::size_t row = 0; row != num_source_rows; ++row)
@@ -389,8 +387,9 @@ namespace hpx::collectives::detail {
 
         [[nodiscard]] std::size_t segment_size(std::size_t const segment) const
         {
-            HPX_ASSERT(is_valid());
             HPX_ASSERT(segment < num_segments());
+            HPX_ASSERT(offsets_[segment] <= offsets_[segment + 1]);
+            HPX_ASSERT(offsets_[segment + 1] <= data_.size());
             return offsets_[segment + 1] - offsets_[segment];
         }
 
@@ -441,16 +440,18 @@ namespace hpx::collectives::detail {
 
 namespace hpx::traits {
 
-    // the data and the row sizes or offsets
+    // the data and the row sizes or offsets: as the elements answer (T is
+    // complete here, unlike the elements the vector's own answer has to
+    // allow for)
     template <typename T>
     struct needs_preprocessing<hpx::collectives::detail::uniform_rows<T>>
-      : std::bool_constant<needs_preprocessing_v<std::vector<T>>>
+      : std::bool_constant<needs_preprocessing_v<T>>
     {
     };
 
     template <typename T>
     struct needs_preprocessing<hpx::collectives::detail::ragged_rows<T>>
-      : std::bool_constant<needs_preprocessing_v<std::vector<T>>>
+      : std::bool_constant<needs_preprocessing_v<T>>
     {
     };
 }    // namespace hpx::traits

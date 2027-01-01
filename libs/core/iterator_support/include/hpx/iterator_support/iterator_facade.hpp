@@ -37,11 +37,27 @@ namespace hpx::util {
     {
     public:
         template <typename Iterator1, typename Iterator2>
-        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr bool
-        equal(Iterator1 const& lhs, Iterator2 const& rhs) noexcept(noexcept(
-            std::declval<Iterator1>().equal(std::declval<Iterator2>())))
+            requires(requires(
+                Iterator1 const& a, Iterator2 const& b) { a.equal(b); })
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr bool equal(
+            Iterator1 const& lhs,
+            Iterator2 const& rhs) noexcept(noexcept(lhs.equal(rhs)))
         {
             return lhs.equal(rhs);
+        }
+
+        template <typename Iterator1, typename Iterator2>
+            requires(
+                !requires(Iterator1 const& a, Iterator2 const& b) {
+                    a.equal(b);
+                } && std::is_convertible_v<Iterator1, Iterator2> &&
+                requires(
+                    Iterator1 const& a, Iterator2 const& b) { b.equal(a); })
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr bool equal(
+            Iterator1 const& lhs,
+            Iterator2 const& rhs) noexcept(noexcept(rhs.equal(lhs)))
+        {
+            return rhs.equal(lhs);
         }
 
         template <typename Iterator>
@@ -86,13 +102,32 @@ namespace hpx::util {
         }
 
         template <typename Iterator1, typename Iterator2>
+            requires(requires(
+                Iterator1 const& a, Iterator2 const& b) { a.distance_to(b); })
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr
-            typename std::iterator_traits<Iterator1>::difference_type
+            typename std::iterator_traits<
+                std::conditional_t<std::is_convertible_v<Iterator2, Iterator1>,
+                    Iterator1, Iterator2>>::difference_type
             distance_to(Iterator1 const& lhs, Iterator2 const& rhs) noexcept(
-                noexcept(std::declval<Iterator1>().distance_to(
-                    std::declval<Iterator2>())))
+                noexcept(lhs.distance_to(rhs)))
         {
             return lhs.distance_to(rhs);
+        }
+
+        template <typename Iterator1, typename Iterator2>
+            requires(
+                !requires(Iterator1 const& a, Iterator2 const& b) {
+                    a.distance_to(b);
+                } && std::is_convertible_v<Iterator1, Iterator2> &&
+                requires(Iterator1 const& a, Iterator2 const& b) {
+                    b.distance_to(a);
+                })
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr
+            typename std::iterator_traits<Iterator2>::difference_type
+            distance_to(Iterator1 const& lhs, Iterator2 const& rhs) noexcept(
+                noexcept(-rhs.distance_to(lhs)))
+        {
+            return -rhs.distance_to(lhs);
         }
     };
 
@@ -166,13 +201,15 @@ namespace hpx::util {
                 return *static_cast<Derived*>(this);
             }
 
-            HPX_HOST_DEVICE constexpr Derived const& derived() const noexcept
+            HPX_HOST_DEVICE HPX_FORCEINLINE constexpr Derived const& derived()
+                const noexcept
             {
                 return *static_cast<Derived const*>(this);
             }
 
         public:
-            HPX_HOST_DEVICE constexpr decltype(auto) operator*() const
+            HPX_HOST_DEVICE HPX_FORCEINLINE constexpr decltype(auto) operator*()
+                const
                 noexcept(noexcept(iterator_core_access::dereference<reference>(
                     std::declval<Derived>())))
             {
@@ -187,8 +224,9 @@ namespace hpx::util {
                 return arrow_dispatch<Reference>::call(*this->derived());
             }
 
-            HPX_HOST_DEVICE Derived& operator++() noexcept(noexcept(
-                iterator_core_access::increment(std::declval<Derived&>())))
+            HPX_HOST_DEVICE HPX_FORCEINLINE Derived& operator++() noexcept(
+                noexcept(
+                    iterator_core_access::increment(std::declval<Derived&>())))
             {
                 Derived& this_ = this->derived();
                 iterator_core_access::increment(this_);
@@ -218,8 +256,9 @@ namespace hpx::util {
 
             HPX_HOST_DEVICE iterator_facade_base() = default;
 
-            HPX_HOST_DEVICE Derived& operator--() noexcept(noexcept(
-                iterator_core_access::decrement(std::declval<Derived&>())))
+            HPX_HOST_DEVICE HPX_FORCEINLINE Derived& operator--() noexcept(
+                noexcept(
+                    iterator_core_access::decrement(std::declval<Derived&>())))
             {
                 Derived& this_ = this->derived();
                 iterator_core_access::decrement(this_);
@@ -398,7 +437,8 @@ namespace hpx::util {
                 }
             }
 
-            HPX_HOST_DEVICE Derived& operator+=(difference_type n) noexcept(
+            HPX_HOST_DEVICE HPX_FORCEINLINE Derived&
+            operator+=(difference_type n) noexcept(
                 noexcept(iterator_core_access::advance(
                     std::declval<Derived&>(), std::declval<difference_type>())))
             {
@@ -407,7 +447,8 @@ namespace hpx::util {
                 return this_;
             }
 
-            HPX_HOST_DEVICE constexpr Derived operator+(difference_type n) const
+            HPX_HOST_DEVICE HPX_FORCEINLINE constexpr Derived operator+(
+                difference_type n) const
                 noexcept(noexcept(iterator_core_access::advance(
                     std::declval<Derived&>(), std::declval<difference_type>())))
             {
@@ -415,7 +456,8 @@ namespace hpx::util {
                 return result += n;
             }
 
-            HPX_HOST_DEVICE Derived& operator-=(difference_type n) noexcept(
+            HPX_HOST_DEVICE HPX_FORCEINLINE Derived&
+            operator-=(difference_type n) noexcept(
                 noexcept(iterator_core_access::advance(std::declval<Derived&>(),
                     -std::declval<difference_type>())))
             {
@@ -424,7 +466,8 @@ namespace hpx::util {
                 return this_;
             }
 
-            HPX_HOST_DEVICE constexpr Derived operator-(difference_type n) const
+            HPX_HOST_DEVICE HPX_FORCEINLINE constexpr Derived operator-(
+                difference_type n) const
                 noexcept(noexcept(
                     iterator_core_access::advance(std::declval<Derived&>(),
                         -std::declval<difference_type>())))
@@ -637,6 +680,11 @@ namespace hpx::util {
 
     namespace detail {
 
+        template <typename Facade1, typename Facade2>
+        using choose_interoperable_t =
+            std::conditional_t<std::is_convertible_v<Facade2, Facade1>, Facade1,
+                Facade2>;
+
         template <typename Facade1, typename Facade2, typename Return,
             typename = std::void_t<decltype(iterator_core_access::equal(
                 std::declval<Facade1>(), std::declval<Facade2>()))>>
@@ -740,22 +788,35 @@ namespace hpx::util {
                 static_cast<Derived2 const&>(rhs));
     }
 
-    HPX_UTIL_ITERATOR_FACADE_INTEROP_HEAD_EX(constexpr, -,
-        typename std::iterator_traits<Derived2>::difference_type,
-        detail::enable_random_access_operations)
-    {
-        return iterator_core_access::distance_to(
-            static_cast<Derived1 const&>(rhs),
-            static_cast<Derived2 const&>(lhs));
-    }
-
 #undef HPX_UTIL_ITERATOR_FACADE_INTEROP_HEAD_EX
 #undef HPX_UTIL_ITERATOR_FACADE_INTEROP_HEAD
+
+    HPX_CXX_CORE_EXPORT template <typename Derived1, typename T1,
+        typename Category1, typename Reference1, typename Distance1,
+        typename Pointer1, typename Derived2, typename T2, typename Category2,
+        typename Reference2, typename Distance2, typename Pointer2>
+    HPX_HOST_DEVICE constexpr
+        typename ::hpx::util::detail::enable_operator_interoperable_ex<Derived1,
+            Derived2,
+            typename std::iterator_traits<detail::choose_interoperable_t<
+                Derived1, Derived2>>::difference_type,
+            detail::enable_random_access_operations<
+                typename Derived1::iterator_category,
+                typename Derived2::iterator_category>>::type
+        operator-(iterator_facade<Derived1, T1, Category1, Reference1,
+                      Distance1, Pointer1> const& lhs,
+            iterator_facade<Derived2, T2, Category2, Reference2, Distance2,
+                Pointer2> const& rhs)
+    {
+        return iterator_core_access::distance_to(
+            static_cast<Derived2 const&>(rhs),
+            static_cast<Derived1 const&>(lhs));
+    }
 
     HPX_CXX_CORE_EXPORT template <typename Derived, typename T,
         typename Category, typename Reference, typename Distance,
         typename Pointer>
-    HPX_HOST_DEVICE constexpr std::enable_if_t<
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr std::enable_if_t<
         std::is_same_v<typename Derived::iterator_category,
             std::random_access_iterator_tag>,
         Derived>
@@ -772,7 +833,7 @@ namespace hpx::util {
     HPX_CXX_CORE_EXPORT template <typename Derived, typename T,
         typename Category, typename Reference, typename Distance,
         typename Pointer>
-    HPX_HOST_DEVICE constexpr std::enable_if_t<
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr std::enable_if_t<
         std::is_same_v<typename Derived::iterator_category,
             std::random_access_iterator_tag>,
         Derived>

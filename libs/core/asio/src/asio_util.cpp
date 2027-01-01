@@ -33,6 +33,8 @@
 #undef ASSERT
 #undef MSTCPIP_ASSERT_UNDEFINED
 #endif
+#else
+#include <fcntl.h>
 #endif
 
 #include <cstdint>
@@ -323,11 +325,32 @@ namespace hpx::util {
             address, port);
     }
 
+    void set_close_on_exec(
+        ::asio::ip::tcp::socket::native_handle_type const s) noexcept
+    {
+        // Ignore failures: the socket works without this as well
+#if defined(HPX_WINDOWS)
+        // (asio's handle is a class here, which converts to a SOCKET)
+        SOCKET const handle = s;
+        SetHandleInformation(
+            reinterpret_cast<HANDLE>(handle), HANDLE_FLAG_INHERIT, 0);
+#else
+        if (int const flags = ::fcntl(s, F_GETFD); flags != -1)
+        {
+            ::fcntl(s, F_SETFD, flags | FD_CLOEXEC);
+        }
+#endif
+    }
+
     void open_socket_for_connect(::asio::ip::tcp::socket& s,
         ::asio::ip::tcp::endpoint const& ep, std::error_code& ec)
     {
         // NOLINTNEXTLINE(bugprone-unused-return-value)
         s.open(ep.protocol(), ec);
+        if (!ec)
+        {
+            set_close_on_exec(s.native_handle());
+        }
 #if defined(HPX_WINDOWS)
         if (!ec)
         {

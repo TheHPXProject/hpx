@@ -232,8 +232,7 @@ void init_resource_partitioner_handler(
 
             auto scheduler = std::make_unique<numa_scheduler>(scheduler_init);
 
-            init.mode_ =
-                scheduler_mode::do_background_work | scheduler_mode::delay_exit;
+            init.mode_ = scheduler_mode::do_background_work;
 
             auto pool = std::make_unique<
                 hpx::threads::detail::scheduled_thread_pool<numa_scheduler>>(

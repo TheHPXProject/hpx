@@ -13,6 +13,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/mpi_base.hpp>
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
@@ -23,6 +24,7 @@
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/util.hpp>
+#include <hpx/parcelport_mpi/header.hpp>
 #include <hpx/parcelport_mpi/locality.hpp>
 #include <hpx/parcelport_mpi/receiver.hpp>
 #include <hpx/parcelport_mpi/sender.hpp>
@@ -42,8 +44,10 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <type_traits>
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -264,6 +268,10 @@ namespace hpx::parcelset {
             {
                 while (do_background_work(0, parcelport_background_mode::all))
                 {
+                    // The peer may be waiting here as well, for the rest of a
+                    // message this locality has given up on.
+                    sender_.progress_abandoned();
+
                     if (threads::get_self_ptr())
                     {
                         hpx::this_thread::suspend(
@@ -275,13 +283,24 @@ namespace hpx::parcelset {
                 bool expected = false;
                 if (stopped_.compare_exchange_strong(expected, true))
                 {
-                    util::mpi_environment::scoped_lock l;
-
-                    int const ret =
-                        MPI_Barrier(util::mpi_environment::communicator());
-                    util::mpi_environment::check_mpi_error(
-                        l, HPX_CURRENT_SOURCE_LOCATION(), ret);
+                    wait_for_all_localities();
                 }
+            }
+
+            // The messages that were added to the sender and not sent yet
+            // (see parcelport_impl::flush_parcels_for_shutdown).
+            std::size_t pending_sends() const noexcept
+            {
+                return sender_.pending();
+            }
+
+            // Don't wait for the pending messages any longer. They are still
+            // sent while do_stop() waits for the other localities.
+            void abort_outgoing_connections(std::error_code const& reason)
+            {
+                sender_.abandon(error_code(reason, reason.message(),
+                    "mpi::parcelport::abort_outgoing_connections", __FILE__,
+                    __LINE__, throwmode::lightweight));
             }
 
             /// Return the name of this locality
@@ -313,8 +332,17 @@ namespace hpx::parcelset {
             bool background_work(
                 std::size_t num_thread, parcelport_background_mode mode)
             {
+                // only the workers below background_threads_, and only when
+                // they may poll the network now (no_poll: the progress of the
+                // sender and receiver is the polling). With fewer workers
+                // allowed (background_threads_, MPI without multi-threading)
+                // the scheduler's choice of pollers is ignored: a worker it
+                // lets poll may be one MPI doesn't, and nobody would poll
                 if (stopped_.load(std::memory_order_acquire) ||
-                    num_thread >= background_threads_)
+                    num_thread >= background_threads_ ||
+                    ((mode & parcelport_background_mode::no_poll) &&
+                        background_threads_ ==
+                            (std::numeric_limits<std::size_t>::max)()))
                 {
                     return false;
                 }
@@ -339,6 +367,23 @@ namespace hpx::parcelset {
             constexpr std::size_t get_max_header_receives() const noexcept
             {
                 return max_header_receives_;
+            }
+
+            // How large try_send_fast makes the buffer of the one-pass
+            // encode at first (with hpx.parcel.mpi.sendimm=1): what still
+            // fits into the header message after its fixed part. The header
+            // can be as large as the zero-copy serialization threshold and
+            // carries the data with it if they fit (see
+            // header::get_header_size), so a parcel that goes out in one
+            // message never grows its buffer. The 512 bytes of the other
+            // parcelports if the threshold leaves no room.
+            std::size_t encode_buffer_size() const noexcept
+            {
+                std::size_t const max_header_size =
+                    get_zero_copy_serialization_threshold();
+                constexpr std::size_t fixed = sizeof(header::header_format_t);
+                return max_header_size > fixed + 512 ? max_header_size - fixed :
+                                                       512;
             }
 
             bool send_immediate(parcelset::parcelport* pp,
@@ -386,6 +431,47 @@ namespace hpx::parcelset {
             }
 
         private:
+            // No locality can leave before all others have stopped: most MPI
+            // launchers end the whole application if one of its processes
+            // exits early. A locality that has given up on some of its
+            // messages (see abort_outgoing_connections) goes on sending them
+            // meanwhile: a peer that stood still and continues has perhaps
+            // received the first part of a message and waits for the rest
+            // before it stops.
+            void wait_for_all_localities()
+            {
+                MPI_Request barrier = MPI_REQUEST_NULL;
+                {
+                    util::mpi_environment::scoped_lock l;
+                    int const ret = MPI_Ibarrier(
+                        util::mpi_environment::communicator(), &barrier);
+                    util::mpi_environment::check_mpi_error(
+                        l, HPX_CURRENT_SOURCE_LOCATION(), ret);
+                }
+
+                hpx::util::yield_while(
+                    [&] {
+                        sender_.progress_abandoned();
+
+                        util::mpi_environment::scoped_lock l;
+                        int completed = 0;
+                        int const ret =
+                            MPI_Test(&barrier, &completed, MPI_STATUS_IGNORE);
+                        util::mpi_environment::check_mpi_error(
+                            l, HPX_CURRENT_SOURCE_LOCATION(), ret);
+                        return completed == 0;
+                    },
+                    "mpi::parcelport::wait_for_all_localities");
+
+                if (std::size_t const count = sender_.leak_abandoned();
+                    count != 0)
+                {
+                    LPT_(warning).format("mpi::parcelport: {} messages were "
+                                         "never received by their destination",
+                        count);
+                }
+            }
+
             std::atomic<bool> stopped_;
 
             sender sender_;
@@ -481,8 +567,9 @@ struct hpx::traits::plugin_config_data<
             // number of cores that do background work, default: all
             "background_threads = "
             "${HPX_HAVE_PARCELPORT_MPI_BACKGROUND_THREADS:-1}\n"
-            "sendimm = 0\n"
+            "sendimm = ${HPX_HAVE_PARCELPORT_MPI_SENDIMM:0}\n"
             "ack_handshake = 0\n"
+            "flush_timeout = ${HPX_HAVE_PARCELPORT_MPI_FLUSH_TIMEOUT:30000}\n"
             "max_header_receives = "
             "${HPX_HAVE_PARCELPORT_MPI_MAX_HEADER_RECEIVES:0}\n"
 

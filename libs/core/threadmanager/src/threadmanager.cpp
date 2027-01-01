@@ -33,16 +33,21 @@
 #include <hpx/modules/util.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <functional>
 #include <iosfwd>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <numeric>
 #include <string>
+#include <string_view>
+#include <system_error>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -50,6 +55,50 @@
 namespace hpx::threads {
 
     namespace {
+
+        // The workers that may poll the network (hpx.polling_workers): all
+        // (the default), load (load=1), load=k, or a number of workers (the
+        // first ones of each pool). Anything else is an error.
+        std::pair<policies::polling_workers, std::size_t>
+        polling_workers_setting(util::runtime_configuration const& cfg)
+        {
+            std::string const value =
+                cfg.get_entry("hpx.polling_workers", "all");
+            if (value.empty() || value == "all")
+            {
+                return {policies::polling_workers::all, 0};
+            }
+            if (value == "load")
+            {
+                return {policies::polling_workers::load, 1};
+            }
+
+            // a positive number, N or the k of load=k
+            auto const number =
+                [&value](std::string_view const digits) -> std::size_t {
+                std::size_t count = 0;
+                char const* const first = std::to_address(digits.begin());
+                char const* const end = std::to_address(digits.end());
+                if (auto const [ptr, ec] = std::from_chars(first, end, count);
+                    ec != std::errc() || ptr != end || count == 0)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                        "threadmanager::get_init_parameters",
+                        "hpx.polling_workers must be all, load, load=k or N "
+                        "with k and N greater than zero, not '{}'",
+                        value);
+                }
+                return count;
+            };
+
+            constexpr std::string_view load_prefix = "load=";
+            if (std::string_view(value).starts_with(load_prefix))
+            {
+                return {policies::polling_workers::load,
+                    number(std::string_view(value).substr(load_prefix.size()))};
+            }
+            return {policies::polling_workers::fixed, number(value)};
+        }
 
         // Waits until busy() returned false required_count times in a row,
         // or until abs_time (if given) has passed or stop_requested() returned
@@ -164,9 +213,12 @@ namespace hpx::threads {
         }
 
         // The name of a pool's section of the idle tuning table,
-        // hpx.idle_tuning.<scheduler>.<tuner>, where the tuner is
-        // hpx.scheduler_tuner for the tuned scheduler and "none" for all
-        // others; empty for a scheduler that has no name there.
+        // hpx.idle_tuning.<scheduler>.<tuner>. For the tuned scheduler the
+        // tuner is the part of hpx.scheduler_tuner that decides idle
+        // settings: adaptive-spin if it is listed, otherwise static (the
+        // other parts don't change what the idle settings should be); "none"
+        // for all other schedulers. Empty for a scheduler that has no name
+        // there.
         std::string idle_tuning_table(util::runtime_configuration const& cfg,
             resource::scheduling_policy const policy)
         {
@@ -174,11 +226,14 @@ namespace hpx::threads {
             if (scheduler == nullptr)
                 return {};
 
-            std::string const tuner = policy ==
-                    resource::scheduling_policy::local_priority_tuned_fifo ?
-                hpx::util::get_entry_as<std::string>(
-                    cfg, "hpx.scheduler_tuner", "static") :
-                std::string("none");
+            std::string tuner("none");
+            if (policy ==
+                resource::scheduling_policy::local_priority_tuned_fifo)
+            {
+                tuner = policies::idle_tuning_tuner(
+                    hpx::util::get_entry_as<std::string>(
+                        cfg, "hpx.scheduler_tuner", "static"));
+            }
             return std::string("hpx.idle_tuning.") + scheduler + "." + tuner;
         }
 
@@ -360,7 +415,7 @@ namespace hpx::threads {
         std::ptrdiff_t const huge_stacksize =
             rtcfg_.get_stack_size(thread_stacksize::huge);
 
-        return policies::thread_queue_init_parameters(max_thread_count,
+        policies::thread_queue_init_parameters parameters(max_thread_count,
             min_tasks_to_steal_pending, min_tasks_to_steal_staged,
             min_add_new_count, max_add_new_count, min_delete_count,
             max_delete_count, max_terminated_threads, init_threads_count,
@@ -369,6 +424,14 @@ namespace hpx::threads {
             min_tasks_to_steal_staged_early, idle_loop_count_steal_staged,
             min_tasks_to_steal_pending_early, min_idle_backoff_time,
             idle_backoff_steal_check_interval);
+
+        // the workers that may poll the network, the same choice in every
+        // pool (a scheduler takes it on construction)
+        std::tie(parameters.polling_workers_, parameters.polling_count_) =
+            polling_workers_setting(rtcfg_);
+        parameters.polling_refused_rounds_ = get_entry_as<std::uint32_t>(
+            rtcfg_, "hpx.polling_refused_rounds", 4);
+        return parameters;
     }
 
     void threadmanager::create_scheduler_user_defined(
@@ -1000,26 +1063,25 @@ namespace hpx::threads {
         policies::thread_queue_init_parameters const base_queue_init =
             get_init_parameters();
 
+        // 0 means all workers: no worker doing background work would leave
+        // the network unpolled and AGAS without garbage collection
         std::size_t base_max_background_threads =
             hpx::util::get_entry_as<std::size_t>(rtcfg_,
                 "hpx.max_background_threads",
                 (std::numeric_limits<std::size_t>::max)());
+        if (base_max_background_threads == 0)
+        {
+            base_max_background_threads =
+                (std::numeric_limits<std::size_t>::max)();
+        }
 
         // The distributed runtime's background callback also performs
-        // non-network work, such as AGAS garbage collection. Keep one worker
-        // eligible when the callback is nonempty and the configured maximum
-        // is nonzero.
+        // non-network work, such as AGAS garbage collection. Without
+        // networking, one worker does it if the callback is nonempty.
         if (!rtcfg_.enable_networking())
         {
-            if (network_background_callback_.empty() ||
-                base_max_background_threads == 0)
-            {
-                base_max_background_threads = 0;
-            }
-            else
-            {
-                base_max_background_threads = 1;
-            }
+            base_max_background_threads =
+                network_background_callback_.empty() ? 0 : 1;
         }
 
         // instantiate the pools
@@ -1059,21 +1121,29 @@ namespace hpx::threads {
                 {
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
+                    // the background work of the pool always runs, the
+                    // answer whether the worker may poll the network now is
+                    // for the network's
                     overall_background_work =
                         [this, background_work](std::size_t num_thread,
+                            bool const may_poll,
                             detail::single_writer_counter& t1,
                             detail::single_writer_counter& t2) -> bool {
                         bool result = background_work(num_thread);
                         return network_background_callback_(
-                                   num_thread, t1, t2) ||
+                                   num_thread, may_poll, t1, t2) ||
                             result;
                     };
 #else
-                    overall_background_work =
-                        [this, background_work](
-                            std::size_t const num_thread) -> bool {
+                    // the background work of the pool always runs, the
+                    // answer whether the worker may poll the network now is
+                    // for the network's
+                    overall_background_work = [this, background_work](
+                                                  std::size_t const num_thread,
+                                                  bool const may_poll) -> bool {
                         bool const result = background_work(num_thread);
-                        return network_background_callback_(num_thread) ||
+                        return network_background_callback_(
+                                   num_thread, may_poll) ||
                             result;
                     };
 #endif
@@ -1083,13 +1153,17 @@ namespace hpx::threads {
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
                     overall_background_work =
-                        [background_work](std::size_t num_thread,
+                        [background_work](std::size_t num_thread, bool,
                             detail::single_writer_counter&,
                             detail::single_writer_counter&) -> bool {
                         return background_work(num_thread);
                     };
 #else
-                    overall_background_work = background_work;
+                    overall_background_work = [background_work](
+                                                  std::size_t const num_thread,
+                                                  bool) -> bool {
+                        return background_work(num_thread);
+                    };
 #endif
                 }
 
@@ -1109,9 +1183,12 @@ namespace hpx::threads {
             thread_pool_init.fast_idle_cap_time_ = idle_tuned_cap_time(
                 rtcfg_, fast_idle_cap_time, sched_type, num_threads_in_pool);
 
-            policies::thread_queue_init_parameters const thread_queue_init =
+            policies::thread_queue_init_parameters thread_queue_init =
                 idle_tuned_parameters(
                     rtcfg_, base_queue_init, sched_type, num_threads_in_pool);
+            // only the workers that do background work poll the network
+            thread_queue_init.background_workers_ =
+                (std::min) (num_threads_in_pool, pool_max_background_threads);
 
             switch (sched_type)
             {
@@ -1792,6 +1869,23 @@ namespace hpx::threads {
         return result;
     }
 #endif
+
+    std::int64_t threadmanager::get_num_stack_allocations(bool reset) const
+    {
+        std::int64_t result = 0;
+        for (auto const& pool_iter : pools_)
+            result += pool_iter->get_num_stack_allocations(all_threads, reset);
+        return result;
+    }
+
+    std::int64_t threadmanager::get_num_stack_cache_overflows(bool reset) const
+    {
+        std::int64_t result = 0;
+        for (auto const& pool_iter : pools_)
+            result +=
+                pool_iter->get_num_stack_cache_overflows(all_threads, reset);
+        return result;
+    }
 #endif
 
 #ifdef HPX_HAVE_THREAD_STEALING_COUNTS
@@ -1885,10 +1979,6 @@ namespace hpx::threads {
 #endif
                 return false;
             }
-
-            // set all states of all schedulers to "running"
-            if (policies::scheduler_base* sched = pool_iter->get_scheduler())
-                sched->set_all_states(hpx::state::running);
         }
 
         LTM_(info).format("run: running");

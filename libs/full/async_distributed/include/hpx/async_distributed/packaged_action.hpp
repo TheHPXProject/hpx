@@ -62,35 +62,14 @@ namespace hpx::lcos {
                 if (ec)
                 {
                     // A lost destination is reported as
-                    // locality_was_disconnected (see
-                    // parcelset::is_locality_lost_error()), whatever the
-                    // category of the error the parcel layer passed on.
-                    if (parcelset::is_locality_lost_error(ec) ||
-                        hpx::detail::locality_is_disconnected(
-                            p.destination_locality_id()))
-                    {
-                        // The error names the destination, so that the
-                        // caller can tell its loss from that of another
-                        // locality (see parcelset::is_locality_lost_error(
-                        // std::exception_ptr const&, std::uint32_t)).
-                        std::exception_ptr exception =
-                            parcelset::with_lost_locality(
-                                HPX_GET_EXCEPTION(
-                                    hpx::error_code(
-                                        hpx::error::locality_was_disconnected,
-                                        hpx::throwmode::lightweight),
-                                    "packaged_action::parcel_write_handler",
-                                    parcelset::dump_parcel(p)),
-                                p.destination_locality_id());
-                        shared_state->set_exception(exception);
-                    }
-                    else
-                    {
-                        std::exception_ptr exception = HPX_GET_EXCEPTION(ec,
-                            "packaged_action::parcel_write_handler",
-                            parcelset::dump_parcel(p));
-                        shared_state->set_exception(exception);
-                    }
+                    // locality_was_disconnected, whatever the category of the
+                    // error the parcel layer passed on, naming the
+                    // destination (see parcelset::make_send_error).
+                    shared_state->set_exception(parcelset::make_send_error(ec,
+                        p, "packaged_action::parcel_write_handler",
+                        parcelset::is_locality_lost_error(ec) ||
+                            hpx::detail::locality_is_disconnected(
+                                p.destination_locality_id())));
                 }
             }
         };
@@ -119,35 +98,14 @@ namespace hpx::lcos {
                 if (ec)
                 {
                     // A lost destination is reported as
-                    // locality_was_disconnected (see
-                    // parcelset::is_locality_lost_error()), whatever the
-                    // category of the error the parcel layer passed on.
-                    if (parcelset::is_locality_lost_error(ec) ||
-                        hpx::detail::locality_is_disconnected(
-                            p.destination_locality_id()))
-                    {
-                        // The error names the destination, so that the
-                        // caller can tell its loss from that of another
-                        // locality (see parcelset::is_locality_lost_error(
-                        // std::exception_ptr const&, std::uint32_t)).
-                        std::exception_ptr exception =
-                            parcelset::with_lost_locality(
-                                HPX_GET_EXCEPTION(
-                                    hpx::error_code(
-                                        hpx::error::locality_was_disconnected,
-                                        hpx::throwmode::lightweight),
-                                    "packaged_action::parcel_write_handler",
-                                    parcelset::dump_parcel(p)),
-                                p.destination_locality_id());
-                        shared_state->set_exception(exception);
-                    }
-                    else
-                    {
-                        std::exception_ptr exception = HPX_GET_EXCEPTION(ec,
-                            "packaged_action::parcel_write_handler_cb",
-                            parcelset::dump_parcel(p));
-                        shared_state->set_exception(exception);
-                    }
+                    // locality_was_disconnected, whatever the category of the
+                    // error the parcel layer passed on, naming the
+                    // destination (see parcelset::make_send_error).
+                    shared_state->set_exception(parcelset::make_send_error(ec,
+                        p, "packaged_action::parcel_write_handler_cb",
+                        parcelset::is_locality_lost_error(ec) ||
+                            hpx::detail::locality_is_disconnected(
+                                p.destination_locality_id())));
                 }
 
                 // invoke user supplied callback
@@ -254,7 +212,10 @@ namespace hpx::lcos {
             }
             else if (destination.locality != agas::get_locality_id())
             {
-                shared_state.track(destination.locality);
+                if (!shared_state.track(destination.locality))
+                {
+                    return;    // completed already, the locality is leaving
+                }
             }
 
             try

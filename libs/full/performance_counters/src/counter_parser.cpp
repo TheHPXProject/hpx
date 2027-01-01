@@ -39,6 +39,10 @@ namespace {
     ///    /objectname{parentinstancename#*/instancename#*}/countername#parameters
     ///    /objectname{/basecounter}/countername,parameters
     ///
+    /// The parameters are all of the rest of the name. Those of a base counter
+    /// end at the '}' that ends its name. They can have pairs of braces, as
+    /// names of counters can be parameters, too.
+    ///
     namespace x3 = boost::spirit::x3;
 
     x3::rule<class path_parser, hpx::performance_counters::path_elements> const
@@ -52,6 +56,8 @@ namespace {
     x3::rule<class subchild, hpx::performance_counters::instance_name> const
         subchild = "subchild";
     x3::rule<class raw_uint, std::string> const raw_uint = "raw_uint";
+    x3::rule<class base_path> const base_path = "base_path";
+    x3::rule<class braces> const braces = "braces";
 
     auto const path_parser_def =
         -x3::lit(hpx::performance_counters::counter_prefix) >> '/' >>
@@ -61,7 +67,14 @@ namespace {
     auto const instance_def = '{' >> parent >> -('/' >> child) >>
         -('/' >> subchild) >> '}';
 
-    auto const parent_def = &x3::lit('/') >> x3::raw[path_parser] >>
+    auto const base_path_def = -x3::lit(
+                                   hpx::performance_counters::counter_prefix) >>
+        '/' >> +~x3::char_("/{#@") >> -instance >>
+        -('/' >> +~x3::char_("#}@")) >> -('@' >> +(~x3::char_("{}") | braces));
+
+    auto const braces_def = '{' >> *(~x3::char_("{}") | braces) >> '}';
+
+    auto const parent_def = &x3::lit('/') >> x3::raw[base_path] >>
             x3::attr("-1") >> x3::attr(true)
         // base counter
         | +~x3::char_("#/}") >>
@@ -85,7 +98,8 @@ namespace {
     auto const raw_uint_def = x3::raw[x3::uint_];
 
     BOOST_SPIRIT_DEFINE(    //-V801
-        path_parser, instance, parent, child, subchild, raw_uint)
+        path_parser, instance, parent, child, subchild, raw_uint, base_path,
+        braces)
 
 }    // namespace
 

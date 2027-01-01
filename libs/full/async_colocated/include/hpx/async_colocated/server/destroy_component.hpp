@@ -80,13 +80,10 @@ namespace hpx::components::server {
     HPX_CXX_EXPORT template <typename Component>
     void destroy(naming::gid_type const& gid)
     {
-        naming::address addr;
-        if (!agas::resolve_local(gid, addr))
-        {
-            HPX_THROW_EXCEPTION(hpx::error::unknown_component_address,
-                "destroy<Component>",
-                "global id: {} is not bound to any component instance", gid);
-        }
+        // This waits if the component is being migrated, and throws if the id
+        // is not bound to any component instance.
+        naming::address const addr = agas::resolve(launch::sync,
+            hpx::id_type(gid, hpx::id_type::management_type::unmanaged));
 
         destroy<Component>(gid, addr);
     }

@@ -15,6 +15,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
 
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/naming.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_local.hpp>
@@ -334,7 +335,12 @@ namespace hpx::parcelset::detail {
 
     std::uint32_t parcel::destination_locality_id() const
     {
-        return naming::get_locality_id_from_gid(destination_locality());
+        // The address of a parcel that AGAS has to route is still empty. The
+        // locality that created the id resolves it, the parcel goes there
+        // first.
+        naming::gid_type const& locality = destination_locality();
+        return naming::get_locality_id_from_gid(
+            locality ? locality : data_.dest_);
     }
 
     naming::gid_type const& parcel::destination_locality() const
@@ -418,7 +424,7 @@ namespace hpx::parcelset::detail {
         return p->get_serialization_filter();
     }
 
-    policies::message_handler* parcel::get_message_handler(
+    std::shared_ptr<policies::message_handler> parcel::get_message_handler(
         locality const& loc) const
     {
         hpx::optional<parcelset::parcel> const p =
@@ -548,6 +554,13 @@ namespace hpx::parcelset::detail {
                 data_.addr_.type_, comptype, *this);
         }
 
+        // The destination may be of a type derived from the one the action
+        // was defined for: report its actual type, if it is known.
+        if (data_.addr_.type_ !=
+            to_int(components::component_enum_type::invalid))
+        {
+            return std::make_pair(lva, data_.addr_.type_);
+        }
         return std::make_pair(lva, comptype);
     }
 
@@ -668,11 +681,34 @@ namespace hpx::parcelset::detail {
         }
 
         // continuation support, this is handled in the transfer action
-        action_->load_schedule(ar, HPX_MOVE(data_.dest_), p.first, p.second,
-            num_thread, deferred_schedule);
+        [[maybe_unused]] bool const executed =
+            action_->load_schedule(ar, HPX_MOVE(data_.dest_), p.first, p.second,
+                num_thread, deferred_schedule);
+
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+        // report only an action that has run inline, a direct action may also
+        // be deferred or run by a new thread
+        if (executed)
+        {
+            hpx::tracing::parcel_action_done(
+                data_.parcel_id_.get_msb(), data_.parcel_id_.get_lsb());
+        }
+#endif
 
         // a direct action that is deferred isn't scheduled yet
         return deferred_schedule ? loaded::kept : loaded::scheduled;
+    }
+
+    // The action holds the continuation. A parcel whose action was
+    // scheduled has handed the continuation on, a reset parcel has no action.
+    bool parcel::trigger_continuation_error(std::exception_ptr const& e)
+    {
+        return action_ && action_->trigger_continuation_error(e);
+    }
+
+    bool parcel::trigger_destination_error(std::exception_ptr const& e)
+    {
+        return action_ && action_->trigger_destination_error(data_.dest_, e);
     }
 
     bool parcel::schedule_action(std::size_t num_thread)
@@ -711,8 +747,18 @@ namespace hpx::parcelset::detail {
 
         // dispatch action, register work item either with or without
         // continuation support, this is handled in the transfer action
-        action_->schedule_thread(
+        [[maybe_unused]] bool const executed = action_->schedule_thread(
             HPX_MOVE(data_.dest_), p.first, p.second, num_thread);
+
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+        // report only an action that has run inline, a direct action may also
+        // be run by a new thread
+        if (executed)
+        {
+            hpx::tracing::parcel_action_done(
+                data_.parcel_id_.get_msb(), data_.parcel_id_.get_lsb());
+        }
+#endif
         return false;
     }
 
@@ -758,9 +804,24 @@ namespace hpx::parcelset::detail {
         {
             auto shared_f =
                 std::make_shared<hpx::move_only_function<void()>>(HPX_MOVE(f));
-            completion->when_done([shared_f, c = completion.get()]() {
+            std::uint32_t const source =
+                naming::get_locality_id_from_gid(data_.source_id_);
+            completion->when_done([shared_f, source, c = completion.get()]() {
                 if (std::exception_ptr const failed = c->error())
                 {
+                    // no fault of this locality if the one the data comes
+                    // from has left before all of it was here: the parcel is
+                    // dropped
+                    if (hpx::get_error(failed) ==
+                            hpx::error::locality_was_disconnected ||
+                        parcelset::locality_was_disconnected(source))
+                    {
+                        LPT_(warning).format(
+                            "parcel::on_receive_complete: dropped a parcel "
+                            "from locality {}, its data wasn't received: {}",
+                            source, hpx::get_error_what(failed));
+                        return;
+                    }
                     hpx::report_error(failed);
                     return;
                 }

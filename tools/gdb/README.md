@@ -69,13 +69,16 @@ program is started or attached to. They need HPX's debug information
     to 56); the address to continue at is at offset 64, the stack pointer
     after the switch is `m_sp + 72`.
   - Boost.Context (`HPX_WITH_GENERIC_CONTEXT_COROUTINES`, and the context on
-    aarch64): `ctx_` of the coroutine is the `fcontext_t` that
+    aarch64 and riscv64): `ctx_` of the coroutine is the `fcontext_t` that
     `jump_fcontext` returned, a pointer to the registers it saved. Their
     layout depends on the version of Boost.Context and on how it was built
     (e.g. the shadow stack on x86_64), so `hpx.py` reads it from the
     program's own `jump_fcontext`. If that fails (no symbol `jump_fcontext`,
     or code it doesn't know), the commands say that the thread's stack is
-    unavailable rather than assume a layout.
+    unavailable rather than assume a layout. It knows `jump_fcontext` on
+    x86_64, aarch64 and riscv64. On riscv64 (`jump_riscv64_sysv_elf_gas.S`)
+    it saves fs0 to fs11, s0 to s11 and ra on the stack, and ra once more as
+    the address to continue at; the stack is shown with s0 to s11 and ra.
 
   The commands show the thread's stack with these registers through a gdb
   unwinder (`gdb.unwinder`): it reports them as the registers of the caller

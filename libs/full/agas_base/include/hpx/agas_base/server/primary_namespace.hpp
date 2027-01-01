@@ -19,6 +19,7 @@
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset_base.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/synchronization.hpp>
 
 #include <hpx/agas_base/agas_fwd.hpp>
@@ -32,12 +33,29 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #endif
 
 #include <hpx/config/warnings_prefix.hpp>
+
+namespace hpx::traits {
+
+    // the requests of decrement_credit answer as their tuple does (a number
+    // and two ids without credits); the tuple is complete here, unlike the
+    // elements the vector's own answer has to allow for
+    template <typename Allocator>
+    struct needs_preprocessing<std::vector<
+        hpx::tuple<std::int64_t, hpx::naming::gid_type, hpx::naming::gid_type>,
+        Allocator>>
+      : std::bool_constant<needs_preprocessing_v<hpx::tuple<std::int64_t,
+            hpx::naming::gid_type, hpx::naming::gid_type>>>
+    {
+    };
+}    // namespace hpx::traits
 
 namespace hpx::agas {
 
@@ -251,6 +269,15 @@ namespace hpx::agas::server {
         void wait_for_migration_locked(std::unique_lock<mutex_type>& l,
             naming::gid_type const& id, error_code& ec);
 
+    private:
+        bool is_migrating_locked(
+            std::unique_lock<mutex_type>& l, naming::gid_type const& id) const;
+
+        // Returns nothing if the object is being migrated and
+        // wait_for_migration is false.
+        std::optional<resolved_type> resolve_gid_impl(
+            naming::gid_type const& id, bool wait_for_migration);
+
     public:
         primary_namespace()
           : base_type(agas::primary_ns_msb, agas::primary_ns_lsb)
@@ -299,6 +326,11 @@ namespace hpx::agas::server {
             naming::gid_type const& locality);
 
         resolved_type resolve_gid(naming::gid_type const& id);
+
+        // As resolve_gid, but returns nothing instead of waiting if the
+        // object is being migrated.
+        std::optional<resolved_type> try_resolve_gid(
+            naming::gid_type const& id);
 
         hpx::id_type colocate(naming::gid_type const& id);
 

@@ -389,6 +389,56 @@ namespace test {
                 "",
                 -1, -1, -1, false)
         },
+        // the parameters of a base counter
+        {   "/objectname{/base{parentinstancename#2/instancename#1}"
+            "/basename@device}/countername@100,2",
+            "/objectname/countername",
+            hpx::performance_counters::counter_path_elements(
+                "objectname",
+                "countername",
+                "100,2",
+                "/base{parentinstancename#2/instancename#1}/basename@device",
+                "",
+                "",
+                -1, -1, -1, true)
+        },
+        {   "/objectname{/base/basename@/a#b/c@d}/countername",
+            "/objectname/countername",
+            hpx::performance_counters::counter_path_elements(
+                "objectname",
+                "countername",
+                "",
+                "/base/basename@/a#b/c@d",
+                "",
+                "",
+                -1, -1, -1, true)
+        },
+        // the parameters of a base counter are names of counters
+        {   "/objectname{/base/add@/x{a#0/total}/y,/x{a#1/b{c}}/y}"
+            "/countername@3",
+            "/objectname/countername",
+            hpx::performance_counters::counter_path_elements(
+                "objectname",
+                "countername",
+                "3",
+                "/base/add@/x{a#0/total}/y,/x{a#1/b{c}}/y",
+                "",
+                "",
+                -1, -1, -1, true)
+        },
+        // a base counter with a base counter
+        {   "/objectname{/middle{/base{a#0/total}/basename@device}/mean@10}"
+            "/countername@100",
+            "/objectname/countername",
+            hpx::performance_counters::counter_path_elements(
+                "objectname",
+                "countername",
+                "100",
+                "/middle{/base{a#0/total}/basename@device}/mean@10",
+                "",
+                "",
+                -1, -1, -1, true)
+        },
         {   "", "", hpx::performance_counters::counter_path_elements() }
     };
     // clang-format on

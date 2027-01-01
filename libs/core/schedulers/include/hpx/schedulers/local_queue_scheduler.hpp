@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2023 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2011      Bryce Lelbach
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -270,6 +270,41 @@ namespace hpx::threads::policies {
         }
 #endif
 
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+        std::int64_t get_num_stack_allocations(
+            std::size_t num_thread, bool reset) override
+        {
+            return sum_queue_counts(num_thread, [reset](thread_queue_type& q) {
+                return q.get_num_stack_allocations(reset);
+            });
+        }
+
+        std::int64_t get_num_stack_cache_overflows(
+            std::size_t num_thread, bool reset) override
+        {
+            return sum_queue_counts(num_thread, [reset](thread_queue_type& q) {
+                return q.get_num_stack_cache_overflows(reset);
+            });
+        }
+
+    private:
+        // Each worker has exactly one queue, which no other worker's count
+        // includes. -1 means all queues.
+        template <typename F>
+        std::int64_t sum_queue_counts(std::size_t num_thread, F&& f)
+        {
+            if (num_thread != static_cast<std::size_t>(-1))
+                return f(*queues_[num_thread]);
+
+            std::int64_t result = 0;
+            for (std::size_t i = 0; i != queues_.size(); ++i)
+                result += f(*queues_[i]);
+            return result;
+        }
+
+    public:
+#endif
+
         ///////////////////////////////////////////////////////////////////////
         void abort_all_suspended_threads() override
         {
@@ -293,31 +328,23 @@ namespace hpx::threads::policies {
             return queues_[num_thread]->cleanup_terminated(delete_all);
         }
 
+        std::size_t release_dirty_stacks(
+            std::size_t num_thread, std::size_t max_count) override
+        {
+            return queues_[num_thread]->release_dirty_stacks(max_count);
+        }
+
         ///////////////////////////////////////////////////////////////////////
         // create a new thread and schedule it if the initial state is equal to
         // pending
         void create_thread(thread_init_data& data, thread_id_ref_type* id,
             error_code& ec) override
         {
-            std::size_t num_thread =
-                data.schedulehint.mode() == thread_schedule_hint_mode::thread ?
-                data.schedulehint.hint :
-                static_cast<std::size_t>(-1);
-
-            std::size_t const queue_size = queues_.size();
-
-            if (static_cast<std::size_t>(-1) == num_thread)
-            {
-                num_thread = curr_queue_++ % queue_size;
-            }
-            else if (num_thread >= queue_size)
-            {
-                num_thread %= queue_size;
-            }
+            std::size_t num_thread = select_target_thread(data.schedulehint);
 
             num_thread = select_active_pu(num_thread);
 
-            HPX_ASSERT(num_thread < queue_size);
+            HPX_ASSERT(num_thread < queues_.size());
             queues_[num_thread]->create_thread(data, id, ec);
 
             LTM_(debug)
@@ -446,29 +473,12 @@ namespace hpx::threads::policies {
             threads::thread_schedule_hint schedulehint, bool allow_fallback,
             thread_priority /* priority */ = thread_priority::default_) override
         {
-            // NOTE: This scheduler ignores NUMA hints.
-            auto num_thread = static_cast<std::size_t>(-1);
-            if (schedulehint.mode() ==
-                thread_schedule_hint_mode::thread)    //-V1051
-            {
-                num_thread = schedulehint.hint;
-            }
-            else
+            if (schedulehint.mode() != thread_schedule_hint_mode::thread)
             {
                 allow_fallback = false;
             }
 
-            std::size_t const queue_size = queues_.size();
-
-            if (static_cast<std::size_t>(-1) == num_thread)
-            {
-                num_thread = curr_queue_++ % queue_size;
-            }
-            else if (num_thread >= queue_size)
-            {
-                num_thread %= queue_size;
-            }
-
+            std::size_t num_thread = select_target_thread(schedulehint);
             num_thread = select_active_pu(num_thread, allow_fallback);
 
             HPX_ASSERT(get_thread_id_data(thrd)->get_scheduler_base() == this);
@@ -489,29 +499,12 @@ namespace hpx::threads::policies {
             threads::thread_schedule_hint schedulehint, bool allow_fallback,
             thread_priority /* priority */ = thread_priority::default_) override
         {
-            // NOTE: This scheduler ignores NUMA hints.
-            auto num_thread = static_cast<std::size_t>(-1);
-            if (schedulehint.mode() ==
-                thread_schedule_hint_mode::thread)    //-V1051
-            {
-                num_thread = schedulehint.hint;
-            }
-            else
+            if (schedulehint.mode() != thread_schedule_hint_mode::thread)
             {
                 allow_fallback = false;
             }
 
-            std::size_t const queue_size = queues_.size();
-
-            if (static_cast<std::size_t>(-1) == num_thread)
-            {
-                num_thread = curr_queue_++ % queue_size;
-            }
-            else if (num_thread >= queue_size)
-            {
-                num_thread %= queue_size;
-            }
-
+            std::size_t num_thread = select_target_thread(schedulehint);
             num_thread = select_active_pu(num_thread, allow_fallback);
 
             HPX_ASSERT(get_thread_id_data(thrd)->get_scheduler_base() == this);
@@ -742,8 +735,8 @@ namespace hpx::threads::policies {
 
         // This is a function which gets called periodically by the thread
         // manager to allow for maintenance tasks to be executed in the
-        // scheduler. Returns true if the OS thread calling this function has to
-        // be terminated (i.e. no more work has to be done).
+        // scheduler. Returns true if the worker calling this function may be
+        // suspended (i.e. it has no more work to do).
         bool wait_or_add_new(std::size_t num_thread, bool running,
             std::int64_t& idle_loop_count, bool enable_stealing,
             std::size_t& added, thread_id_ref_type* = nullptr)
@@ -797,9 +790,8 @@ namespace hpx::threads::policies {
                     {
                         continue;
                     }
-                    result = queues_[num_thread]->wait_or_add_new(
-                                 running, added, queues_[idx]) &&
-                        result;
+                    queues_[num_thread]->steal_staged(added, queues_[idx]);
+                    result = false;
                     if (0 != added)
                     {
                         queues_[idx]->increment_num_stolen_from_staged(added);
@@ -834,9 +826,8 @@ namespace hpx::threads::policies {
                         continue;
                     }
 
-                    result = queues_[num_thread]->wait_or_add_new(
-                                 running, added, queues_[idx]) &&
-                        result;
+                    queues_[num_thread]->steal_staged(added, queues_[idx]);
+                    result = false;
                     if (0 != added)
                     {
                         queues_[idx]->increment_num_stolen_from_staged(added);
@@ -877,44 +868,6 @@ namespace hpx::threads::policies {
             return result;
         }
 
-        // Called by the scheduling loop of the last worker to leave during
-        // shutdown while it takes over the work left (see scheduling_loop).
-        // Stealing may not reach the workers of other NUMA domains: move the
-        // work left on the queues of workers that have left their scheduling
-        // loop to the queue of this worker. This returns true if any work was
-        // moved.
-        bool take_over_work(std::size_t num_thread)
-        {
-            HPX_ASSERT(num_thread < queues_.size());
-
-            std::size_t added = 0;
-            thread_queue_type* this_queue = queues_[num_thread];
-            for (std::size_t i = 0; i != queues_.size(); ++i)
-            {
-                if (i == num_thread ||
-                    this->get_state(i).load(std::memory_order_relaxed) !=
-                        hpx::state::stopped)
-                {
-                    continue;
-                }
-
-                // staged threads (running == false skips the minimum)
-                thread_queue_type* q = queues_[i];
-                this_queue->wait_or_add_new(false, added, q, true);
-
-                // pending threads
-                while (true)
-                {
-                    thread_id_ref_type thrd;
-                    if (!q->get_next_thread(thrd, false, true))
-                        break;
-                    this_queue->schedule_thread(HPX_MOVE(thrd), true);
-                    ++added;
-                }
-            }
-            return added != 0;
-        }
-
         ///////////////////////////////////////////////////////////////////////
         void on_start_thread(std::size_t num_thread) override
         {
@@ -932,6 +885,11 @@ namespace hpx::threads::policies {
             auto const& topo = create_topology();
 
             // pre-calculate certain constants for the given thread number
+            detail::init_numa_domain_routing(numa_routing_, queues_.size(),
+                affinity_data_, [this](std::size_t i) {
+                    return local_to_global_thread_index(i);
+                });
+
             std::size_t const num_pu = affinity_data_.get_pu_num(
                 local_to_global_thread_index(num_thread));
             mask_cref_type machine_mask = topo.get_machine_affinity_mask();
@@ -1013,6 +971,39 @@ namespace hpx::threads::policies {
         }
 
     protected:
+        std::size_t select_target_thread(
+            threads::thread_schedule_hint const& schedulehint)
+        {
+            std::size_t const queue_size = queues_.size();
+            std::size_t num_thread = static_cast<std::size_t>(-1);
+
+            if (schedulehint.mode() == thread_schedule_hint_mode::thread)
+            {
+                if (schedulehint.hint >= 0)
+                {
+                    num_thread = static_cast<std::size_t>(schedulehint.hint);
+                }
+            }
+            else if (schedulehint.mode() == thread_schedule_hint_mode::numa)
+            {
+                // Note: unlike local_priority_queue_scheduler, this does not
+                // search for an active worker within the domain, so with
+                // elasticity a suspended worker can send the thread elsewhere.
+                num_thread = detail::select_numa_domain_worker(
+                    numa_routing_, schedulehint.hint);
+            }
+
+            if (static_cast<std::size_t>(-1) == num_thread)
+            {
+                num_thread = curr_queue_++ % queue_size;
+            }
+            else if (num_thread >= queue_size)
+            {
+                num_thread %= queue_size;
+            }
+            return num_thread;
+        }
+
         std::vector<thread_queue_type*> queues_;
         // Round-robin counter for threads created without a placement hint.
         // It is written by every spawning thread; keep it on its own cache
@@ -1030,6 +1021,7 @@ namespace hpx::threads::policies {
 #endif
         std::vector<mask_type> numa_domain_masks_;
         std::vector<mask_type> outside_numa_domain_masks_;
+        detail::numa_domain_routing numa_routing_;
     };
 }    // namespace hpx::threads::policies
 

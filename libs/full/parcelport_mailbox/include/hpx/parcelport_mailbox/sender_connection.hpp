@@ -22,6 +22,7 @@
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <atomic>
 #endif
 #include <cstddef>
 #include <cstdint>
@@ -50,11 +51,16 @@ namespace hpx::parcelset::policies::mailbox {
         using locality_type = typename Policy::locality_type;
 
     public:
-        sender_connection(sender_type* s, int dst, mailbox_type* mailboxes)
+        // there is the destination as the parcels name it: the parcelport's
+        // connection cache files the connection under it, so it is kept as
+        // it is (of a transport whose peers come and go, it names a run, not
+        // only a rank, see parcelport_base::run_locality).
+        sender_connection(
+            sender_type* s, parcelset::locality there, mailbox_type* mailboxes)
           : sender_(s)
-          , dst_(dst)
+          , dst_(there.get<locality_type>().rank())
           , mailboxes_(mailboxes)
-          , there_(parcelset::locality(locality_type(dst_)))
+          , there_(HPX_MOVE(there))
         {
         }
 
@@ -106,12 +112,12 @@ namespace hpx::parcelset::policies::mailbox {
         // admits in this call (each via the non-blocking page_batch of the
         // mailbox, gated by send_ready() for transports that allow only one
         // batch in flight per destination) and returns true when the connection
-        // is complete, false when one or more chunks remain but either no
-        // credit is left or the previous batch is still in flight, in which
-        // case the connection must be re-queued.  The sender holds this
-        // connection's destination reservation for the whole transfer, so
-        // poll_send() never interleaves with another concurrent connection to
-        // the same destination.
+        // is complete (the sender calls finish() then), false when one or more
+        // chunks remain but either no credit is left or the previous batch is
+        // still in flight, in which case the connection must be re-queued.
+        // The sender holds this connection's destination reservation for the
+        // whole transfer, so poll_send() never interleaves with another
+        // concurrent connection to the same destination.
         bool poll_send() noexcept;
 
         // The first part of poll_send(): returns true when all chunks are sent,
@@ -126,7 +132,38 @@ namespace hpx::parcelset::policies::mailbox {
             std::uint32_t chunk_idx, std::uint32_t checksum) const noexcept;
         std::size_t stage_chunk(
             std::uint32_t chunk_idx, unsigned char* buffer) noexcept;
+
+        // Calls the handlers. The reservation of the destination was given up
+        // before (see sender::background_work), so this must not use the
+        // mailboxes.
         void finish() noexcept;
+
+        // Whether the destination has got a part of the message, and waits for
+        // the rest.
+        constexpr bool partly_sent() const noexcept
+        {
+            return chunk_idx_ != 0 && chunk_idx_ < num_chunks_;
+        }
+
+        // The rest of the message isn't sent: finish() hands ec to the
+        // handlers.
+        void fail(error_code const& ec)
+        {
+            error_ = ec;
+
+            // The receiver can decode the archive before the zero-copy chunks
+            // have arrived. Once all of the archive was sent it may own the
+            // credits of the ids in there, they mustn't be returned here then
+            // (see parcel_buffer::note_written).
+            auto const& transferred =
+                this->buffer_.message_credits_transferred_;
+            if (transferred != nullptr && chunk_idx_ != 0 &&
+                static_cast<std::size_t>(chunk_idx_) * available_payload_ >=
+                    desc_.size() + this->buffer_.data_.size())
+            {
+                transferred->store(true, std::memory_order_release);
+            }
+        }
 
         friend struct sender<Policy>;
 
@@ -352,6 +389,25 @@ namespace hpx::parcelset::policies::mailbox {
 
         while (chunk_idx_ < num_chunks_)
         {
+            // A destination that is gone returns no credit anymore: the
+            // message fails, finish() hands the error to the handlers (as
+            // for a broken connection of another parcelport, which reports
+            // that its peer went away as locality_was_disconnected as well).
+            // Pages that were sent are found by nobody. The same for a
+            // connection of a run that has ended while a new run of the rank
+            // is reachable: a rank may be reset and a new run join on it
+            // while a connection of the old run waits (e.g. one promoted
+            // while the reset held the destination, see sender::hand_over),
+            // its pages must not reach the new run. Checked before each
+            // batch, as the rank may be reset between two of them.
+            if (!reaches_run(
+                    mailboxes.get_membership(), there_.get<locality_type>()))
+            {
+                fail(error_code(hpx::error::locality_was_disconnected,
+                    hpx::throwmode::lightweight));
+                return true;
+            }
+
             // Send as many pages as there is credit for in one batch: stage
             // them into consecutive tx slots and publish them together.
             // send_credits() is 0 if the window is full or the previous batch
@@ -413,13 +469,17 @@ namespace hpx::parcelset::policies::mailbox {
         // (reservation held) until the batch has completed locally (the
         // source pages are reusable; that the pages arrive is guaranteed by
         // the barrier in do_stop()).  Always true for transports that don't
-        // have to wait, and for what a locality sends to itself.
+        // have to wait, and for what a locality sends to itself.  Also after
+        // an error (e.g. the destination is gone): an earlier batch of the
+        // message may still be in flight, and the pair mustn't be reset
+        // before it has completed (see reset_gone_peers), which releasing
+        // the reservation would allow.  An error before any batch went out
+        // finds nothing in flight.
         if (!mailboxes_->send_ready(static_cast<std::size_t>(dst_)))
         {
             return false;    // final batch in flight: requeue and retry later
         }
 
-        finish();
         return true;
     }
 

@@ -28,6 +28,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <exception>
 #include <iterator>
 #include <limits>
@@ -82,6 +83,14 @@ namespace hpx::parallel::execution::detail {
         {
             chunk_size = get_chunk_size(size, num_threads);
             return (size + chunk_size - 1) / chunk_size;
+        }
+
+        // The most workers that can run jobs at the same time: all jobs are
+        // independent.
+        static constexpr std::uint32_t max_workers(
+            std::uint32_t const num_jobs) noexcept
+        {
+            return num_jobs;
         }
 
         // The graph, for the worker threads that run the operation.
@@ -416,6 +425,16 @@ namespace hpx::parallel::execution::detail {
         {
         }
 
+        // The most workers that can run jobs at the same time: the jobs of
+        // the widest level. A worker more would make a node of that many jobs
+        // smaller than the number of workers, which puts it on one worker
+        // (see dependent_jobs_layout).
+        std::uint32_t max_workers(std::uint32_t const num_jobs) const
+        {
+            return (std::min) (num_jobs,
+                dependent_jobs_layout<Graph>::width(graph));
+        }
+
         // each job is one element
         static constexpr chunked_jobs const* chunks() noexcept
         {
@@ -439,7 +458,10 @@ namespace hpx::parallel::execution::detail {
     ///////////////////////////////////////////////////////////////////////////
     // The task of one worker thread: it runs the jobs of one entry after the
     // other (see index_queue_jobs_state). When it finds no ready entry it
-    // returns, unless one of its own entries became ready meanwhile.
+    // returns, unless one of its own entries became ready meanwhile. It waits
+    // for a moment if nodes with a part on every worker are still to come:
+    // spawning a new task for each step of a sequence of short ones takes
+    // longer than the steps.
     template <typename SharedState>
     struct index_queue_jobs_task
       : index_queue_worker<index_queue_jobs_task<SharedState>, SharedState>
@@ -481,6 +503,7 @@ namespace hpx::parallel::execution::detail {
                     }
                     done += state.leave(p, self);
 
+                    std::uint32_t const wide_left = layout.wide_nodes_left();
                     if (auto const found = layout.find_entry(self,
                             this->allow_stealing ||
                                 state.steal_all.load(
@@ -488,6 +511,13 @@ namespace hpx::parallel::execution::detail {
                     {
                         SharedState::layout_type::enter(
                             p, *found, this->reverse_placement);
+                        continue;
+                    }
+
+                    if (wide_left != 0 &&
+                        layout.wait_for_wide_node(
+                            wide_left, std::chrono::microseconds(10)))
+                    {
                         continue;
                     }
 
@@ -596,11 +626,13 @@ namespace hpx::parallel::execution::detail {
                 worker_thread, reverse_placement_, allow_stealing_};
         }
 
-        // Only the workers that own entries of roots get a task at the start
-        // (the entries are in level order).
+        // The workers that own entries of roots get a task at the start (the
+        // entries are in level order). If they may steal, so do the others:
+        // a root with fewer jobs than workers is one entry, and only a worker
+        // that runs can take jobs from it besides its owner.
         bool has_work(std::uint32_t const worker_thread) const noexcept
         {
-            return layout.has_root_entry(worker_thread);
+            return allow_stealing || layout.has_root_entry(worker_thread);
         }
 
         // The given worker threads have no task. The jobs aren't run any more
@@ -760,8 +792,9 @@ namespace hpx::parallel::execution::detail {
             this->work_remaining.data_.store(
                 std::uint64_t(num_jobs) + 1, std::memory_order_relaxed);
 
-            // launch no more workers than there are jobs
-            this->limit_threads(num_jobs);
+            // launch no more workers than there are jobs that can run at the
+            // same time
+            this->limit_threads(jobs.max_workers(num_jobs));
             std::uint32_t const num_threads = this->num_threads;
 
             using placement = hpx::threads::thread_placement_hint;

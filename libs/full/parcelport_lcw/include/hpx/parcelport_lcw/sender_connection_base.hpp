@@ -38,6 +38,8 @@ namespace hpx::parcelset::policies::lcw {
             error_code const&, parcelset::locality const&,
             std::shared_ptr<sender_connection_base>)>;
 
+        friend struct sender_base;
+
     public:
         enum class return_status_t
         {
@@ -86,6 +88,9 @@ namespace hpx::parcelset::policies::lcw {
         int dst_rank;
         handler_type handler_;
         postprocess_handler_type postprocess_handler_;
+        // set if the message has a postprocess_handler_, which belongs to the
+        // sender while the message is being sent (see sender_base::abandon)
+        bool returns_to_parcelport_ = false;
         parcelport* pp_;
         parcelset::locality there_;
         parcelport::device_t* device_p;

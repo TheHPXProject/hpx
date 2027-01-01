@@ -30,12 +30,13 @@ jobs:
   # branch or tag, also for a deployment by hand.
   resolve:
     runs-on: ubuntu-latest
-    # Only documentation built for a push is deployed: a pull request whose
-    # head is a branch of this repository (a release branch, for instance)
-    # builds the same commit once more.
+    # Only documentation built for a push or by the daily build of master is
+    # deployed: a pull request whose head is a branch of this repository (a
+    # release branch, for instance) builds the same commit once more.
     if: >
       (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
+       (github.event.workflow_run.event == 'push' ||
+        github.event.workflow_run.event == 'schedule') &&
        github.event.workflow_run.head_repository.full_name == github.repository) ||
       github.event_name == 'workflow_dispatch'
     permissions:

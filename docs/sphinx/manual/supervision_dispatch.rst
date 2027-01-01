@@ -83,6 +83,17 @@ ordering in reverse - it publishes ``event::completed`` for the local
 locality, unregisters the symbol name, and releases the :hpx:class:`registry <hpx::supervision::registry>` component -
 and is always safe to call speculatively (e.g. during shutdown) even if :hpx:func:`init() <hpx::supervision::init>`
 was never called, since it is a no-op unless the runtime is currently active.
+:hpx:func:`finalize() <hpx::supervision::finalize>` records
+``event::completed`` before it goes on, and waits for the observers of the
+locality to get it at most one heartbeat interval (a fourth of the
+failure-detection timeout): an observer that doesn't answer (its
+locality may have died without its connection reporting an error) doesn't hold
+up the leave, the delivery goes on in the background until the runtime shuts
+down. The observers on one
+locality are notified one after the other, so such an observer still delays
+the others on its locality, in the background. The peers supervising the locality latch ``completed`` in
+its shadow, stop probing it, and pass it on to the observers of the shadow
+(see "Ongoing synchronization" below).
 
 Applications should treat :hpx:func:`init() <hpx::supervision::init>`/:hpx:func:`finalize() <hpx::supervision::finalize>` as a matched pair around
 the portion of the program that performs supervised, fenced dispatch, and
@@ -247,6 +258,9 @@ lifecycle, at a newer epoch:
     // once the application is done with the locality
     registry.leave(new_locality, joined).get();
 
+Several registries on one locality share the state it mirrors for a peer. That
+state is removed only when the last of them has left the peer.
+
 ``auto_join`` is off by default: it makes a locality supervise, and so
 possibly fence, localities it did not supervise before, which existing
 applications may not expect. The announcements are always sent; a locality
@@ -406,13 +420,19 @@ epoch and mirrored into peer shadows:
 
     unknown -> started -> running -> suspending -> completed
                         \-> failed
-                        \-> losing_locality
+                        \-> losing_locality -> running
+                                            \-> completed
+                                            \-> failed
 
 ``completed`` and ``failed`` are terminal: once published for a target/epoch,
 later terminal publications for that same target/epoch are rejected as
 already-terminal, and publications carrying a lower epoch are rejected as
 stale. ``losing_locality`` is a non-terminal warning that the hosting locality
-may become unavailable.
+may become unavailable. Failure detection publishes it into the shadow of a
+peer that has missed two heartbeat intervals, or that a parcelport has lost, as
+a suspicion (see "Suspicion before the fence" below): the peer's next heartbeat
+clears it again (``running``), a suspected peer may still leave normally
+(``completed``), and one that stays silent is fenced (``failed``).
 
 How they interact
 -----------------
@@ -470,6 +490,53 @@ before and after an :hpx:func:`await_terminal() <hpx::supervision::await_termina
   This doesn't cover ``hpx::async_continue``, nor calls to an object
   that supports migration if the caller didn't know the object's current
   locality when it made the call: these may still wait forever.
+
+Suspicion before the fence
+--------------------------
+
+Fencing a peer takes about two poll timeouts of silence, so that a slow
+peer is not fenced by mistake. Observers that would rather know earlier that
+something is wrong with a peer get a suspicion first: once nothing has been
+mirrored into a peer's shadow for two heartbeat intervals (one missed interval
+is not enough, a heartbeat often arrives a little late), failure detection
+publishes ``event::losing_locality`` into the shadow. Only a peer whose
+shadow is ``running`` (or ``suspending``) is suspected: its heartbeat
+publishes ``running``, which clears the suspicion. The observers of the
+shadow (see "Ongoing synchronization" below) are told in the background, in
+order with the other changes of the shadow, and get the way out of the
+suspicion as well:
+
+- the peer's next heartbeat in the same epoch clears it
+  (``losing_locality -> running``);
+- a suspected peer may still leave normally
+  (``losing_locality -> completed``);
+- a peer that stays silent is fenced as before (``losing_locality ->
+  failed``), the suspicion doesn't change when: failure detection doesn't
+  take the suspicion it published itself for a sign of life.
+
+A peer that is still initializing (its shadow is ``started``) is not
+suspected: it pulses ``started``, which can't follow ``losing_locality``. If
+it stops pulsing, it is fenced without a suspicion first.
+
+A parcelport that notices by itself that it has lost a peer (e.g. by a heartbeat
+of its transport) tells failure detection. The peer is then suspected at once,
+and fenced after about one poll timeout of silence from then on instead of two:
+the parcelport has found it unresponsive as well. A peer that is still alive
+clears the suspicion with its next heartbeat, and isn't fenced.
+
+A known limit: failure detection decides on the suspicion with the shadow as
+it reads it right before the publication, but the supervision manager has no
+conditional publication, so a heartbeat that is mirrored between that read
+and the publication of the suspicion is overwritten by it. The
+observers then see the peer suspected although it just sent a heartbeat,
+until its next heartbeat clears the suspicion again (one heartbeat interval
+later). Failure detection itself is not misled: it counts the heartbeat as a
+sign of life all the same.
+
+A suspected peer is still admitted (:hpx:func:`check_admission()
+<hpx::supervision::check_admission>` refuses terminal states only): it may
+only be late. It is up to the observers whether they stop handing it new work
+early.
 
 Operational properties
 ----------------------
@@ -529,6 +596,9 @@ runtime tells the other localities that it is gone, and their shutdown
 (``hpx::finalize()``, ``hpx::disconnect()``) would only wait for it. Without
 help, a locality whose locality 0 died just hangs, or has to call
 locality 0 every so often and end itself if no answer comes.
+
+(This is about a locality that runs. One that is still starting is ended by
+``hpx.startup_timeout`` instead, see :ref:`the settings of HPX <ini_hpx>`.)
 
 Supervision notices it instead, with the heartbeats and time limits it has
 anyway. A locality other than locality 0 that has joined locality 0 (with
@@ -696,6 +766,46 @@ the joining registry to mirror that event onto the local shadow, at the same
 epoch it actually occurred in. No round trip is initiated by the joining
 side to "check in" on a peer; synchronization is entirely push-driven by
 whichever locality actually observes the peer's own state changing.
+
+Every change mirrored into the shadow is passed on to the observers
+registered for it, on the joining locality, e.g. a hub that watches all peers
+of a locality through their shadows: they learn about a peer's events (its
+``completed`` when it leaves, its suspicion and its fence, see above) just as
+the peer's own observers do. The callback records each change in the shadow
+and lets the observers be notified in the background (the asynchronous
+:hpx:func:`publish_event() <hpx::supervision::publish_event>`), in the order
+the changes were recorded, so an observer that doesn't answer holds up
+neither the mirroring of the peer's later events nor the removal of the peer.
+A repeated event (a heartbeat) is passed on as a heartbeat; an observer that
+is still busy skips it. A heartbeat that changes the shadow (the ``running``
+that clears a suspicion) isn't skipped, it is passed on in order with the
+other changes. The fence is not part of that ordered stream: it
+overtakes the events still being delivered, so it may reach an observer before
+a suspicion (or the heartbeat that cleared it) of the same epoch that was
+recorded earlier.
+Such an event is dropped for an observer once that observer got the terminal
+event of the epoch, unless its callback was already entered (or admitted)
+before: such a callback may still run after the fence's, as the fence doesn't
+wait for callbacks that may block. The fence stays final, the shadow is
+``failed``. The shadow of a registry that joined its
+own locality is the locality's own state: its observers were told already,
+nothing is passed on then.
+
+The peer's own events don't all reach the registry in the order the peer
+published them either: those it publishes with the asynchronous
+:hpx:func:`publish_event() <hpx::supervision::publish_event>` are delivered
+in the background, those it publishes synchronously are not ordered against
+them. A terminal event that arrives while the shadow still lacks the
+``running`` the peer published before it (the shadow is still ``started``,
+which can't go to ``completed`` directly) is preceded by that ``running`` in
+the shadow, which the callback fills in: the peer evidently ran. The
+``running`` that arrives later is refused, the shadow is terminal by then.
+The same is done for a ``suspending`` that arrives while the shadow is
+``started`` or ``losing_locality``, neither of which can go to ``suspending``
+directly. A ``running`` that arrives after that ``suspending`` is applied, as
+the peer may resume, so the shadow is ``running`` then. A
+terminal event evicts the peer only once the shadow holds a terminal state of
+that epoch, which is the tombstone the eviction leaves behind.
 
 If the mirrored event is terminal (``completed`` or ``failed``), the
 callback additionally schedules - via :hpx:func:`hpx::post() <hpx::post>`, deferred rather than

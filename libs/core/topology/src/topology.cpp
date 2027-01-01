@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2023 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2008-2009 Chirag Dekate, Anshul Tandon
 //  Copyright (c) 2012-2013 Thomas Heller
 //
@@ -1575,8 +1575,11 @@ namespace hpx::threads {
         return true;
     }
 
-    static hpx_hwloc_bitmap_wrapper& bitmap_storage()
+    // Not inlined, and with a fence: a task that was suspended can
+    // continue on another worker, and has to use that one's (see #6540)
+    HPX_NOINLINE static hpx_hwloc_bitmap_wrapper& bitmap_storage()
     {
+        HPX_COMPILER_FENCE;
         static thread_local hpx_hwloc_bitmap_wrapper bitmap_storage_(nullptr);
 
         return bitmap_storage_;

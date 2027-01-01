@@ -282,6 +282,13 @@ unless ``hpx.parcel.gasnet.uniform_check`` is ``0``. Invalid values of ``mtu`` a
    parcelport's background work (``1``: every pass). The default value is
    ``1``.
 
+.. option:: --hpx:ini=hpx.parcel.gasnet.flush_timeout=<milliseconds>
+
+   How long shutdown waits for parcels that aren't sent yet when no send
+   completes any more, e.g. as a peer has stopped responding. These parcels fail
+   after the timeout. ``0`` waits without a limit. The default value is
+   ``30000``, values above ``600000`` are limited to that.
+
 .. option:: --hpx:ini=hpx.parcel.gasnet.stop_timeout=<seconds>
 
    How long shutdown waits for the last pages in flight when no transfer makes

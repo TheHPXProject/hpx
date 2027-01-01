@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2017 Shoshana Jakobovits
 //  Copyright (c) 2010-2011 Phillip LeBlanc, Dylan Stark
 //  Copyright (c)      2011 Bryce Lelbach
@@ -102,13 +102,14 @@ namespace hpx::detail {
             {
                 LERR_(debug).format(
                     "suspending thread while at least one lock is being held "
-                    "(stack backtrace was disabled at compile time)");
+                    "(stack backtrace was disabled at compile time){}",
+                    hpx::util::held_locks_backtrace());
             }
             else
             {
                 LERR_(debug).format("suspending thread while at least one lock "
-                                    "is being held, stack backtrace: {}",
-                    back_trace);
+                                    "is being held, stack backtrace: {}{}",
+                    back_trace, hpx::util::held_locks_backtrace());
             }
         }
         else
@@ -119,15 +120,16 @@ namespace hpx::detail {
                     "verify_no_locks",
                     "suspending thread while at least one lock is "
                     "being held (stack backtrace was disabled at "
-                    "compile time)");
+                    "compile time){}",
+                    hpx::util::held_locks_backtrace());
             }
             else
             {
                 HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                     "verify_no_locks",
                     "suspending thread while at least one lock is "
-                    "being held, stack backtrace: {}",
-                    back_trace);
+                    "being held, stack backtrace: {}{}",
+                    back_trace, hpx::util::held_locks_backtrace());
             }
         }
     }

@@ -24,6 +24,7 @@
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/modules/util.hpp>
 
@@ -32,6 +33,7 @@
 #include <hpx/modules/async_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/naming.hpp>
+#include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 
 #include <hpx/agas/addressing_service.hpp>
@@ -1232,7 +1234,25 @@ namespace hpx::agas {
     {
         try
         {
-            auto rep = primary_ns_.resolve_gid(id);
+            // Don't wait if the object is being migrated. The caller may be an
+            // action that sends a parcel to it, and that keeps its own object
+            // from being migrated while it runs: two such objects sending to
+            // each other would wait forever. The parcel is routed instead,
+            // which waits on a thread of its own.
+            auto resolved = primary_ns_.try_resolve_gid(id);
+            if (!resolved)
+            {
+                if (hpx::is_networking_enabled())
+                {
+                    if (&ec != &throws)
+                        ec = make_success_code();
+                    return false;
+                }
+
+                // no parcel can be routed without networking, so wait
+                resolved = primary_ns_.resolve_gid(id);
+            }
+            primary_namespace::resolved_type const& rep = *resolved;
 
             using hpx::get;
 
@@ -1592,20 +1612,17 @@ namespace hpx::agas {
     {
         if (HPX_UNLIKELY(nullptr == threads::get_self_ptr()))
         {
-            // reschedule this call as an HPX thread
-            void (addressing_service::*route_ptr)(parcelset::parcel,
-                hpx::function<void(
-                    std::error_code const&, parcelset::parcel const&)>&&,
-                threads::thread_priority) = &addressing_service::route;
-
-            threads::thread_init_data data(
-                threads::make_thread_function_nullary(
-                    route_ptr, this, HPX_MOVE(p), HPX_MOVE(f), local_priority),
-                "addressing_service::route", threads::thread_priority::normal,
-                threads::thread_schedule_hint(),
-                threads::thread_stacksize::default_,
-                threads::thread_schedule_state::pending, true);
-            threads::register_thread(data);
+            // Reschedule this call as an HPX thread. If that fails, f gets the
+            // error: the caller can't do that anymore, it gave f away.
+            parcelset::reschedule_send(
+                "addressing_service::route", HPX_MOVE(p), HPX_MOVE(f),
+                [this, local_priority](
+                    parcelset::parcel&& p, parcelset::write_handler_type&& f) {
+                    // a copy: if routing throws, f gets the error and p
+                    route(parcelset::parcel(p), HPX_MOVE(f), local_priority);
+                },
+                threads::thread_priority::normal,
+                threads::thread_stacksize::default_);
             return;
         }
 
@@ -3020,7 +3037,13 @@ namespace hpx::agas {
 
         naming::gid_type const gid(naming::detail::get_stripped_gid(gid_));
 
+        // As in mark_as_migrated, the AGAS lock is acquired before the lock
+        // of the object (by the function, see migration_support). Taking the
+        // object's lock may yield the thread while another one holds it
+        // (hpx::spinlock backs off this way), which builds verifying locks
+        // would take for a suspension with the AGAS lock held.
         std::unique_lock<mutex_type> lock(migrated_objects_mtx_);
+        [[maybe_unused]] util::ignore_while_checking const ignore(&lock);
 
         // Keep the current LVA so that parcels resolved before an earlier
         // migration can be rejected after the component returns.

@@ -954,9 +954,17 @@ namespace hpx::agas {
         ///                   address has been resolved successfully (there
         ///                   exists an association to a local address) and the
         ///                   associated local address has been returned. The
-        ///                   function returns \a false if no association exists
-        ///                   for the given global address. Any error results
+        ///                   function returns \a false if no address is
+        ///                   available right now: no association exists for
+        ///                   the given global address, or the object it refers
+        ///                   to is being migrated. Any error results
         ///                   in an exception thrown from this function.
+        ///
+        /// \note             This function doesn't wait for a migration to end
+        ///                   (unless networking is disabled), use
+        ///                   \a resolve_async for that. A parcel is routed if
+        ///                   its destination can't be resolved here, see
+        ///                   \a route.
         ///
         /// \note             As long as \a ec is not pre-initialized to
         ///                   \a hpx#throws this function doesn't
@@ -1102,7 +1110,8 @@ namespace hpx::agas {
         ///
         /// \note             The route operation is asynchronous, thus it returns
         ///                   before the parcel has been delivered to its
-        ///                   destination.
+        ///                   destination. Once it has taken the handler, a
+        ///                   failure goes to the handler, it isn't thrown.
         void route(parcelset::parcel p,
             hpx::function<void(
                 std::error_code const&, parcelset::parcel const&)>&&,
@@ -1392,7 +1401,8 @@ namespace hpx::agas {
         /// Record the current LVA of an object which is resident again.
         ///
         /// \p f, if not empty, is called while the migration state is
-        /// locked: it must not suspend.
+        /// locked: it must not suspend, other than by yielding while it
+        /// waits for a lock of the object (as in mark_as_migrated).
         void unmark_as_migrated(naming::gid_type const& gid_,
             naming::address_type lva, hpx::move_only_function<void()>&& f);
 

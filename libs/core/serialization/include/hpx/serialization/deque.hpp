@@ -52,5 +52,10 @@ namespace hpx::traits {
     struct needs_preprocessing<std::deque<T, Allocator>>
       : std::bool_constant<detail::elements_need_preprocessing_v<T>>
     {
+        static constexpr bool call(std::deque<T, Allocator> const& c) noexcept
+        {
+            return detail::elements_need_preprocessing_for<T>(
+                c.begin(), c.end());
+        }
     };
 }    // namespace hpx::traits

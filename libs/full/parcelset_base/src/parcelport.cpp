@@ -106,6 +106,8 @@ namespace hpx::parcelset {
                 key + ".other_nodes.conduit_host_chunks", host_chunks) != 0;
     }
 
+    void parcelport::locality_fenced(locality const& /* loc */) {}
+
     int parcelport::priority() const noexcept
     {
         return priority_;
@@ -460,11 +462,13 @@ namespace hpx::parcelset {
         if (ec)
         {
             // all errors during early parcel handling are fatal
-            std::exception_ptr const exception =
-                HPX_GET_EXCEPTION(ec, "early_pending_parcel_handler",
-                    "error while handling early parcel: " + ec.message() + "(" +
-                        std::to_string(ec.value()) + ")" +
-                        parcelset::dump_parcel(p));
+            // The parcel dump goes into the auxinfo of the exception (as
+            // in parcelset::make_send_error), not into its message: the
+            // message is the ordinary what() text of the reported error.
+            std::exception_ptr const exception = hpx::detail::get_exception(
+                hpx::exception(ec, "error while handling early parcel"),
+                "early_pending_parcel_handler", __FILE__, __LINE__,
+                parcelset::dump_parcel(p));
 
             hpx::report_error(exception);
             return;

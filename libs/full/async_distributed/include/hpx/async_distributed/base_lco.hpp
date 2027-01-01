@@ -133,10 +133,12 @@ namespace hpx::lcos {
 namespace hpx::traits::detail {
 
     // LCOs know the GPU only (for instance a promise the one results are
-    // received on, see hpx::detail::result_device), not a target
+    // received on, see hpx::detail::result_device), not a target. The actions
+    // of base_lco itself don't carry device data.
     template <typename Component>
     struct component_device<Component,
-        std::enable_if_t<std::is_base_of_v<hpx::lcos::base_lco, Component>>>
+        std::enable_if_t<std::is_base_of_v<hpx::lcos::base_lco, Component> &&
+            !std::is_same_v<hpx::lcos::base_lco, Component>>>
     {
         static constexpr bool has_device = true;
 
@@ -150,6 +152,9 @@ namespace hpx::traits::detail {
 }    // namespace hpx::traits::detail
 
 ///////////////////////////////////////////////////////////////////////////////
+// The actions of base_lco are applied to all LCOs. Most of them are managed
+// components, but some are not (for instance hpx::distributed::channel): the
+// type of the component tells which one the address refers to.
 template <>
 struct hpx::get_lva<hpx::lcos::base_lco>
 {
@@ -158,6 +163,18 @@ struct hpx::get_lva<hpx::lcos::base_lco>
     {
         using wrapping_type = hpx::lcos::base_lco::wrapping_type;
         return static_cast<wrapping_type*>(lva)->get();
+    }
+
+    constexpr static hpx::lcos::base_lco* call(hpx::naming::address_type lva,
+        hpx::naming::component_type comptype) noexcept
+    {
+        if (hpx::components::get_base_type(comptype) ==
+            to_int(hpx::components::component_enum_type::
+                    base_lco_with_value_unmanaged))
+        {
+            return static_cast<hpx::lcos::base_lco*>(lva);
+        }
+        return call(lva);
     }
 };
 
@@ -170,6 +187,13 @@ struct hpx::get_lva<hpx::lcos::base_lco const>
         using wrapping_type =
             std::add_const_t<hpx::lcos::base_lco::wrapping_type>;
         return static_cast<wrapping_type*>(lva)->get();
+    }
+
+    constexpr static hpx::lcos::base_lco const* call(
+        hpx::naming::address_type lva,
+        hpx::naming::component_type comptype) noexcept
+    {
+        return get_lva<hpx::lcos::base_lco>::call(lva, comptype);
     }
 };
 

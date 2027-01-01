@@ -1,4 +1,4 @@
-//  Copyright (c) 2016-2024 Hartmut Kaiser
+//  Copyright (c) 2016-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -97,6 +97,10 @@ namespace hpx::plugins::parcel {
         mutable mutex_type mtx_;
         map_type map_;
     };
+
+    // Install the performance counter types of the message handler, this is
+    // called once for each runtime.
+    void install_coalescing_counter_types();
 }    // namespace hpx::plugins::parcel
 
 #endif

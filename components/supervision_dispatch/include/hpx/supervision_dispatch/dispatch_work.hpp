@@ -23,6 +23,7 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
@@ -37,8 +38,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <tuple>
 #include <type_traits>
+#include <utility>
 
 #include <hpx/config/warnings_prefix.hpp>
 
@@ -51,6 +52,180 @@ namespace hpx::supervision {
     // invoke_fenced_action() sends a call after a component that migrated
     template <typename Action, typename IdType, typename Epoch, typename... Ts>
     struct fenced_action;
+
+    namespace detail {
+
+        // Throws target_fenced if this locality, the target's, doesn't admit
+        // calls for epoch anymore: it latched a terminal event for it, or
+        // moved on to a newer one. This check is authoritative: it runs on
+        // the locality that owns the target's supervision_manager state.
+        template <typename Epoch>
+        void throw_if_fenced(Epoch const epoch)
+        {
+            if (hpx::supervision::check_admission(hpx::find_here(), epoch) ==
+                dispatch_outcome::rejected_fenced)
+            {
+                // Target latched a terminal event for this epoch, or moved
+                // on to a newer one, without the client's own
+                // (non-authoritative) check_admission() having seen it.
+                // Surface this as an exceptional future so callers can
+                // distinguish "fenced" dispatch failures from other errors.
+                HPX_THROW_EXCEPTION_MODE(hpx::error::target_fenced,
+                    hpx::throwmode::lightweight,
+                    "hpx::supervision::invoke_fenced_action",
+                    "target has latched a terminal event for this epoch or "
+                    "has moved on to a newer epoch; dispatch was fenced and "
+                    "the wrapped action was not invoked");
+            }
+        }
+
+        // Where a component that can migrate lives, and a pin that keeps it
+        // there if that is this locality: it must stay here from the
+        // admission check until the wrapped action has run, otherwise the
+        // action would follow it to a locality that never checked the epoch.
+        // The thread running invoke_fenced_action() doesn't pin it:
+        // hpx::colocated sent the call to the locality, not to the
+        // component. The pin is empty if the component left this locality
+        // after hpx::colocated resolved it here, or is leaving.
+        template <typename Component, typename IdType>
+        std::pair<naming::address, components::pinned_ptr> pin_if_here(
+            IdType const& target)
+        {
+            // Find out whether the component lives here. resolve() takes the
+            // address from the cache if it is there and the object isn't
+            // known to have migrated; otherwise it asks the locality managing
+            // its id, which also waits for a migration in progress. (A
+            // locality the component migrated to may not have its address
+            // cached. Sending the call after the component without knowing
+            // it isn't here could send it back here.)
+            naming::address addr = agas::resolve(hpx::launch::sync, target);
+            if (naming::get_locality_id_from_gid(addr.locality_) !=
+                agas::get_locality_id())
+            {
+                return {HPX_MOVE(addr), components::pinned_ptr()};
+            }
+
+            // AGAS checks under its lock that the component still lives at
+            // this address and isn't being migrated, and only then pins it.
+            // A pin fails without the component being reported as migrated
+            // if its migration has started already: it is leaving, so it
+            // counts as gone.
+            auto const lva = addr.address_;
+            auto [migrated, pinned] =
+                agas::was_object_migrated(target.get_gid(), lva, [lva] {
+                    return components::pinned_ptr::create<Component>(lva);
+                });
+            if (migrated)
+            {
+                pinned = components::pinned_ptr();
+            }
+            return {HPX_MOVE(addr), HPX_MOVE(pinned)};
+        }
+
+        // Runs call() through the decorations of Action's component type,
+        // the way the component's actions are run (see
+        // basic_action::construct_thread_function()), e.g. under the lock of
+        // locking_hook. (migration_support's pins the component once more.)
+        // Decorations apply to a thread function: call is wrapped in one,
+        // and its result handed out.
+        template <typename Action, typename F>
+        typename Action::local_result_type run_decorated(
+            naming::address_type const lva, F& call)
+        {
+            using result_type = typename Action::local_result_type;
+            using decorate = traits::action_decorate_function<Action>;
+
+            // (nothing to hold for a void result)
+            std::optional<std::conditional_t<std::is_void_v<result_type>,
+                hpx::util::unused_type, result_type>>
+                result;
+            decorate::call(lva, [&](threads::thread_restart_state) {
+                if constexpr (std::is_void_v<result_type>)
+                {
+                    call();
+                }
+                else
+                {
+                    result.emplace(call());
+                }
+                return threads::thread_result_type{
+                    threads::thread_schedule_state::terminated,
+                    threads::invalid_thread_id};
+            })(threads::thread_restart_state::signaled);
+
+            if constexpr (!std::is_void_v<result_type>)
+            {
+                return HPX_MOVE(*result);
+            }
+        }
+
+        // Calls the pinned component at addr directly, as hpx::sync does for
+        // a local component. hpx::sync would look the component up again: if
+        // its migration was requested after it was pinned, AGAS already
+        // reports it as migrated, so hpx::sync would send the call after it
+        // and wait for the migration, which waits for this pin to be
+        // released: a deadlock.
+        //
+        // The call owns the pin and the arguments. It may run on another
+        // thread (see below), and the wait for it can end before it is done:
+        // the runtime aborts suspended threads when it stops, or the waiting
+        // thread is interrupted. The component stays pinned and the
+        // arguments alive until the call has returned then.
+        template <typename Action, typename Epoch, typename... Ts>
+        typename Action::local_result_type invoke_pinned(Epoch const epoch,
+            naming::address addr, components::pinned_ptr pinned, Ts... ts)
+        {
+            using result_type = typename Action::local_result_type;
+            using remote_result_type = typename Action::remote_result_type;
+
+            auto call = [epoch, addr, pinned = HPX_MOVE(pinned),
+                            args = hpx::make_tuple(
+                                HPX_MOVE(ts)...)]() mutable -> result_type {
+                // Check admission again right before the call: it may run on
+                // another thread, or wait for a lock of the component (see
+                // run_decorated()), after the caller's check, and the target
+                // may have latched a terminal event meanwhile.
+                throw_if_fenced(epoch);
+
+                return hpx::invoke_fused(
+                    [&addr](auto&&... vs) -> result_type {
+                        if constexpr (std::is_void_v<result_type>)
+                        {
+                            Action::execute_function(addr.address_, addr.type_,
+                                HPX_FORWARD(decltype(vs), vs)...);
+                        }
+                        else
+                        {
+                            return traits::get_remote_result<result_type,
+                                remote_result_type>::call(Action::
+                                    execute_function(addr.address_, addr.type_,
+                                        HPX_FORWARD(decltype(vs), vs)...));
+                        }
+                    },
+                    HPX_MOVE(args));
+            };
+
+            // The action may ask for a larger stack than this thread has
+            // (hpx::sync checks the same, see can_invoke_locally()): run it
+            // on a thread with that stack then, and wait for it. Running the
+            // decorated call on this thread is fine: it runs fenced_action, a
+            // plain action without decorations of its own.
+            constexpr threads::thread_stacksize stacksize =
+                traits::action_stacksize_v<Action>;
+            std::ptrdiff_t const requested = threads::get_stack_size(stacksize);
+            if (this_thread::get_stack_size() >= requested &&
+                this_thread::has_sufficient_stack_space(requested))
+            {
+                return run_decorated<Action>(addr.address_, call);
+            }
+            return hpx::async(hpx::launch::async_policy(
+                                  traits::action_priority_v<Action>, stacksize),
+                [lva = addr.address_, call = HPX_MOVE(call)]() mutable {
+                    return run_decorated<Action>(lva, call);
+                })
+                .get();
+        }
+    }    // namespace detail
 
     /// \brief Remote dispatch point that performs the authoritative admission
     ///        re-check and invokes the wrapped action.
@@ -101,35 +276,6 @@ namespace hpx::supervision {
     /// \throws hpx::exception with hpx::error::target_fenced if the target has
     ///         latched a terminal event for \p epoch, or has moved on to a
     ///         newer epoch, in which case the wrapped action is not invoked.
-    namespace detail {
-
-        // Throws target_fenced if this locality, the target's, doesn't admit
-        // calls for epoch anymore: it latched a terminal event for it, or
-        // moved on to a newer one. This check is authoritative: it runs on
-        // the locality that owns the target's supervision_manager state.
-        template <typename Epoch>
-        void throw_if_fenced(Epoch const epoch)
-        {
-            dispatch_outcome const outcome =
-                hpx::supervision::check_admission(hpx::find_here(), epoch);
-
-            if (outcome == dispatch_outcome::rejected_fenced)
-            {
-                // Target latched a terminal event for this epoch, or moved
-                // on to a newer one, without the client's own
-                // (non-authoritative) check_admission() having seen it.
-                // Surface this as an exceptional future so callers can
-                // distinguish "fenced" dispatch failures from other errors.
-                HPX_THROW_EXCEPTION_MODE(hpx::error::target_fenced,
-                    hpx::throwmode::lightweight,
-                    "hpx::supervision::invoke_fenced_action",
-                    "target has latched a terminal event for this epoch or "
-                    "has moved on to a newer epoch; dispatch was fenced and "
-                    "the wrapped action was not invoked");
-            }
-        }
-    }    // namespace detail
-
     template <typename Action, typename IdType, typename Epoch, typename... Ts>
     hpx::traits::extract_action_t<Action>::local_result_type
     invoke_fenced_action(Action act, IdType target, Epoch const epoch, Ts... ts)
@@ -138,182 +284,41 @@ namespace hpx::supervision {
         // derives from an action made from this function's type, and this
         // body names fenced_action, so the type must be known without
         // instantiating the body.
-
-        // A component that can migrate must stay on this locality from the
-        // check below until the wrapped action has run, otherwise the action
-        // would follow it to a locality that never checked the epoch. The
-        // thread running this function doesn't pin it: hpx::colocated sent
-        // this action to the locality, not to the component. So pin it here;
-        // migration waits until the pin is released at the end of this
-        // function.
         using action_type = hpx::traits::extract_action_t<Action>;
-        using result_type = typename action_type::local_result_type;
         using component_type = typename action_type::component_type;
 
-        [[maybe_unused]] components::pinned_ptr pinned;
-        [[maybe_unused]] naming::address addr;
+        // A component that can migrate is pinned here until the wrapped
+        // action has run, see detail::pin_if_here().
         if constexpr (traits::component_supports_migration<
                           component_type>::call())
         {
             if (naming::detail::is_migratable(target.get_gid()))
             {
-                // Find out whether the component lives here. resolve() takes
-                // the address from the cache if it is there and the object
-                // isn't known to have migrated; otherwise it asks the
-                // locality managing its id, which also waits for a migration
-                // in progress. (A locality the component migrated to may not
-                // have its address cached. Sending the call after the
-                // component without knowing it isn't here could send it back
-                // here.)
-                addr = agas::resolve(hpx::launch::sync, target);
-
-                // AGAS checks under its lock that the component still lives
-                // at this address and isn't being migrated, and only then
-                // pins it.
-                bool migrated = true;
-                if (naming::get_locality_id_from_gid(addr.locality_) ==
-                    agas::get_locality_id())
+                auto [addr, pinned] =
+                    detail::pin_if_here<component_type>(target);
+                if (!pinned)
                 {
-                    auto const lva = addr.address_;
-                    std::tie(migrated, pinned) =
-                        agas::was_object_migrated(target.get_gid(), lva, [lva] {
-                            return components::pinned_ptr::create<
-                                component_type>(lva);
-                        });
-                }
-
-                // A pin fails without the component being reported as
-                // migrated if its migration has started already: it is
-                // leaving, so treat it as gone.
-                if (migrated || !pinned)
-                {
-                    // The component left this locality after hpx::colocated
-                    // resolved it here, or is leaving: send the fenced call
-                    // after it, so the locality it lives on now makes the
-                    // check.
+                    // The component isn't here (anymore): send the fenced
+                    // call after it, so the locality it lives on now makes
+                    // the check.
                     return hpx::async(
                         fenced_action<Action, IdType, Epoch, Ts...>(),
                         hpx::colocated(target), act, target, epoch,
                         HPX_MOVE(ts)...)
                         .get();
                 }
+
+                detail::throw_if_fenced(epoch);
+                return detail::invoke_pinned<action_type>(
+                    epoch, HPX_MOVE(addr), HPX_MOVE(pinned), HPX_MOVE(ts)...);
             }
         }
 
         // Authoritative re-check: runs on the same locality/thread that owns
         // the target's supervision_manager state, so there is no suspension
         // point between this check and the actual invocation below -- this is
-        // what closes the client-side/dispatch race. (A call to a pinned
-        // component checks again right before it runs, see below.)
+        // what closes the client-side/dispatch race.
         detail::throw_if_fenced(epoch);
-
-        if constexpr (traits::component_supports_migration<
-                          component_type>::call())
-        {
-            if (pinned)
-            {
-                // Call the pinned instance here directly, as hpx::sync does
-                // for a local component. hpx::sync would look the component
-                // up again: if its migration was requested after it was
-                // pinned, AGAS already reports it as migrated, so hpx::sync
-                // would send the call after it and wait for the migration,
-                // which waits for this pin to be released: a deadlock.
-                //
-                // The call owns the pin and the arguments. It may run on
-                // another thread (see below), and the wait for it can end
-                // before it is done: the runtime aborts suspended threads
-                // when it stops, or the waiting thread is interrupted. The
-                // component stays pinned and the arguments alive until the
-                // call has returned then.
-                auto call_pinned = [epoch, addr, pinned = HPX_MOVE(pinned),
-                                       args = hpx::make_tuple(HPX_MOVE(
-                                           ts)...)]() mutable -> result_type {
-                    // Check admission again right before the call: it may
-                    // run on another thread, or wait for a lock of the
-                    // component (see run_decorated below), after the check
-                    // above, and the target may have latched a terminal
-                    // event meanwhile.
-                    detail::throw_if_fenced(epoch);
-
-                    return hpx::invoke_fused(
-                        [&addr](auto&&... vs) -> result_type {
-                            using remote_result_type =
-                                typename action_type::remote_result_type;
-                            if constexpr (std::is_void_v<result_type>)
-                            {
-                                action_type::execute_function(addr.address_,
-                                    addr.type_,
-                                    HPX_FORWARD(decltype(vs), vs)...);
-                            }
-                            else
-                            {
-                                return traits::get_remote_result<result_type,
-                                    remote_result_type>::
-                                    call(action_type::execute_function(
-                                        addr.address_, addr.type_,
-                                        HPX_FORWARD(decltype(vs), vs)...));
-                            }
-                        },
-                        HPX_MOVE(args));
-                };
-
-                // Run the call the way the component's actions are run (see
-                // basic_action::construct_thread_function()): through the
-                // decorations of its component type, e.g. the lock of
-                // locking_hook. (migration_support's pins the component once
-                // more.) Decorations apply to a thread function: the call is
-                // wrapped in one, and its result handed out.
-                auto run_decorated =
-                    [lva = addr.address_,
-                        call = HPX_MOVE(call_pinned)]() mutable -> result_type {
-                    using decorate =
-                        traits::action_decorate_function<action_type>;
-                    if constexpr (std::is_void_v<result_type>)
-                    {
-                        decorate::call(
-                            lva, [&call](threads::thread_restart_state) {
-                                call();
-                                return threads::thread_result_type{
-                                    threads::thread_schedule_state::terminated,
-                                    threads::invalid_thread_id};
-                            })(threads::thread_restart_state::signaled);
-                    }
-                    else
-                    {
-                        std::optional<result_type> result;
-                        decorate::call(lva,
-                            [&call, &result](threads::thread_restart_state) {
-                                result.emplace(call());
-                                return threads::thread_result_type{
-                                    threads::thread_schedule_state::terminated,
-                                    threads::invalid_thread_id};
-                            })(threads::thread_restart_state::signaled);
-                        return HPX_MOVE(*result);
-                    }
-                };
-
-                // The action may ask for a larger stack than this thread has
-                // (hpx::sync checks the same, see can_invoke_locally()): run
-                // it on a thread with that stack then, and wait for it.
-                // Running the decorated call on this thread is fine: it runs
-                // fenced_action, a plain action without decorations of its
-                // own.
-                constexpr threads::thread_stacksize stacksize =
-                    traits::action_stacksize_v<action_type>;
-                std::ptrdiff_t const requested =
-                    threads::get_stack_size(stacksize);
-                if (this_thread::get_stack_size() >= requested &&
-                    this_thread::has_sufficient_stack_space(requested))
-                {
-                    return run_decorated();
-                }
-                return hpx::async(
-                    hpx::launch::async_policy(
-                        traits::action_priority_v<action_type>, stacksize),
-                    HPX_MOVE(run_decorated))
-                    .get();
-            }
-        }
 
         // Admitted: forward straight into the wrapped Action. Note only
         // `target` (not `epoch`) is passed on -- epoch is fencing metadata

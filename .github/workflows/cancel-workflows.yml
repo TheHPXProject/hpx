@@ -8,14 +8,16 @@ name: Cancel Workflows
 
 on:
   pull_request_target:
-    types: [labeled]
+    types: [labeled, closed]
   issue_comment:
     types: [created]
 
 jobs:
   cancel-all:
-    # Trigger if label 'cancel-ci' is added OR if a comment contains '/cancel-ci'
+    # Trigger if the PR is merged or closed (GitHub lets its runs go on), if
+    # label 'cancel-ci' is added, OR if a comment contains '/cancel-ci'
     if: |
+      (github.event_name == 'pull_request_target' && github.event.action == 'closed') ||
       (github.event_name == 'pull_request_target' && github.event.label.name == 'cancel-ci') ||
       (github.event_name == 'issue_comment' && github.event.issue.pull_request && contains(github.event.comment.body, '/cancel-ci'))
     runs-on: ubuntu-latest
@@ -42,7 +44,8 @@ jobs:
             fi
             echo "pr_number=${{ github.event.issue.number }}" >> "$GITHUB_OUTPUT"
           else
-            # Labels addition is already restricted by GitHub to those with write access
+            # Adding labels is already restricted by GitHub to those with write
+            # access, closing a PR to those and its author
             echo "pr_number=${{ github.event.pull_request.number }}" >> "$GITHUB_OUTPUT"
           fi
 
@@ -51,17 +54,29 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ steps.context.outputs.pr_number }}
-          CURRENT_RUN_ID: ${{ github.run_id }}
+          EVENT_ACTION: ${{ github.event.action }}
         run: |
           set -euo pipefail
           echo "Cancelling runs for PR #$PR_NUMBER..."
 
           # The runs API leaves pull_requests[] empty for PRs from forks, so
-          # select the runs by the head commit of the PR instead.
+          # select the runs by the head commit and the branch of the PR instead.
+          # Runs started by other events (a push, for instance) test the branch,
+          # not the PR.
           HEAD_SHA=$(gh pr view "$PR_NUMBER" --json headRefOid --jq .headRefOid)
+          HEAD_BRANCH=$(gh pr view "$PR_NUMBER" --json headRefName --jq .headRefName)
+          export HEAD_BRANCH
           RUN_IDS=$(gh api --paginate \
-            "/repos/$GH_REPO/actions/runs?head_sha=$HEAD_SHA&per_page=100" \
-            --jq '.workflow_runs[] | select(.status != "completed" and .id != (env.CURRENT_RUN_ID | tonumber)) | .id')
+            "/repos/$GH_REPO/actions/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" \
+            --jq '.workflow_runs[] | select(.status != "completed" and .head_branch == env.HEAD_BRANCH) | .id')
+
+          # This job may have waited for a runner for hours. If the PR was
+          # reopened since, the runs are those of the open PR.
+          if [ "$EVENT_ACTION" == "closed" ] &&
+              [ "$(gh pr view "$PR_NUMBER" --json state --jq .state)" == "OPEN" ]; then
+            echo "PR #$PR_NUMBER was reopened, nothing to cancel."
+            exit 0
+          fi
 
           if [ -z "$RUN_IDS" ]; then
             echo "No active runs found to cancel."
@@ -75,7 +90,7 @@ jobs:
           fi
 
           # Remove label if triggered by label
-          if [ "${{ github.event_name }}" == "pull_request_target" ]; then
+          if [ "$EVENT_ACTION" == "labeled" ]; then
             echo "Removing 'cancel-ci' label..."
             gh pr edit "$PR_NUMBER" --remove-label "cancel-ci" || echo "Failed to remove label"
           fi

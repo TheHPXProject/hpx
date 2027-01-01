@@ -26,11 +26,13 @@
 #include <hpx/parallel/util/zip_iterator.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx { namespace parallel { namespace detail {
 
@@ -87,7 +89,8 @@ namespace hpx { namespace parallel { namespace detail {
     // so an iteration touches the bytes of one element only (its footprint,
     // see memory_task_size). Otherwise it is the size of the predicate
     // called with an element.
-    template <bool InPlace, typename InIter, typename F, typename Proj>
+    template <typename ExPolicy, bool InPlace, typename InIter, typename F,
+        typename Proj>
     [[nodiscard]] hpx::threads::task_size_and_time datapar_replace_task_size(
         F const& f, InIter const& first) noexcept
     {
@@ -102,8 +105,9 @@ namespace hpx { namespace parallel { namespace detail {
         }
         else
         {
-            return task_size_of_iteration<task_size_argument_t<InIter, Proj>>(
-                f, first);
+            return task_size_of_iteration<ExPolicy,
+                task_size_argument_t<InIter, Proj>>(
+                iteration_factors::memory_bound, f, first);
         }
     }
 
@@ -121,6 +125,34 @@ namespace hpx { namespace parallel { namespace detail {
                         var_type(new_value));
                 });
         }
+    };
+
+    // The predicate the kernels call in place of f with the policies other than
+    // the vectorpack ones: for a comparison bound to a value the one for packs
+    // (see datapar_bound_comparison), a predicate marked with hpx::simd_safe as
+    // it is.
+    template <typename T, typename F>
+    constexpr decltype(auto) datapar_replace_pack_predicate(F&& f)
+    {
+        if constexpr (datapar_bound_comparison_v<F, T>)
+        {
+            return datapar_bound_comparison<std::decay_t<F>, T>::pack_predicate(
+                HPX_FORWARD(F, f));
+        }
+        else
+        {
+            return HPX_FORWARD(F, f);
+        }
+    }
+
+    // Whether Pred, called with a pack of type Pack, gives the mask of that
+    // pack, which the kernels need. (It may give one for elements of another
+    // type.)
+    template <typename Pred, typename Pack>
+    concept datapar_replace_predicate = requires(Pred& pred, Pack const& pack) {
+        requires std::is_same_v<
+            std::remove_cvref_t<decltype(HPX_INVOKE(pred, pack))>,
+            traits::vector_pack_mask_type_t<Pack>>;
     };
 
     // Whether replace_if called with ExPolicy, one of the policies other
@@ -141,7 +173,9 @@ namespace hpx { namespace parallel { namespace detail {
     //  - a comparison bound to a value (datapar_bound_comparison_v, for
     //    instance hpx::bind_front(std::less<>(), value) with a value of the
     //    element type or hpx::bind_back(std::equal_to<T>(), value) with the
-    //    element type T) whose predicate for packs accepts them.
+    //    element type T) whose predicate for packs accepts them, or
+    //  - a predicate marked with hpx::simd_safe that gives the mask of a pack,
+    //    which is called as it is passed.
     // Other predicates keep the element-wise loop: what they do with packs
     // can't be known. The kernel stores whole packs, the elements that don't
     // change with their own value, as it does for the vectorpack policies.
@@ -196,6 +230,17 @@ namespace hpx { namespace parallel { namespace detail {
                             util::detail::iterator_datapar_compatible_v<InIter,
                                 traits::policy_datapar_backend_t<ExPolicy>>;
                     }
+                    else if constexpr (hpx::traits::is_simd_safe_v<
+                                           std::unwrap_ref_decay_t<F>,
+                                           value_type>)
+                    {
+                        // (called with the elements after the last pack, too,
+                        // where the kernels need a bool)
+                        return datapar_replace_predicate<
+                                   std::remove_reference_t<F>, pack_type> &&
+                            hpx::is_invocable_r_v<bool,
+                                std::remove_reference_t<F>&, value_type&>;
+                    }
                 }
             }
         }
@@ -245,11 +290,9 @@ namespace hpx { namespace parallel { namespace detail {
             }
             else
             {
-                // a comparison bound to a value (see
-                // datapar_bound_comparison)
                 return datapar_replace_if::call<kernel_policy>(first, end,
-                    datapar_bound_comparison<std::decay_t<F>,
-                        value_type>::pack_predicate(HPX_FORWARD(F, f)),
+                    datapar_replace_pack_predicate<value_type>(
+                        HPX_FORWARD(F, f)),
                     static_cast<value_type>(new_value),
                     hpx::traits::identity_projection_for(
                         HPX_FORWARD(Proj, proj)));
@@ -454,12 +497,10 @@ namespace hpx { namespace parallel { namespace detail {
             }
             else
             {
-                // a comparison bound to a value (see
-                // datapar_bound_comparison)
                 return datapar_replace_copy_if::call<kernel_policy>(first, last,
                     dest,
-                    datapar_bound_comparison<std::decay_t<F>,
-                        value_type>::pack_predicate(HPX_FORWARD(F, f)),
+                    datapar_replace_pack_predicate<value_type>(
+                        HPX_FORWARD(F, f)),
                     static_cast<value_type>(new_value),
                     hpx::traits::identity_projection_for(
                         HPX_FORWARD(Proj, proj)));
@@ -552,7 +593,7 @@ namespace hpx { namespace parallel { namespace detail {
             Proj>();
 
     // The size of an element in the parts that run the datapar kernels (see
-    // datapar_replace_task_size).
+    // datapar_replace_task_size), unless the cost of the loop gives its time.
     template <typename ExPolicy, typename Iter, typename Iteration>
     struct replace_if_task_size<ExPolicy, Iter, Iteration,
         std::enable_if_t<
@@ -562,9 +603,11 @@ namespace hpx { namespace parallel { namespace detail {
         [[nodiscard]] static hpx::threads::task_size_and_time call(
             Iteration const& f, InIter const& first) noexcept
         {
-            return datapar_replace_task_size<Iteration::in_place, InIter,
-                typename Iteration::predicate_type,
-                typename Iteration::projection_type>(f.f_, first);
+            return task_size_with_cost(
+                replace_if_cost_v<ExPolicy, InIter, Iteration>,
+                datapar_replace_task_size<ExPolicy, Iteration::in_place, InIter,
+                    typename Iteration::predicate_type,
+                    typename Iteration::projection_type>(f.f_, first));
         }
     };
 }}}    // namespace hpx::parallel::detail

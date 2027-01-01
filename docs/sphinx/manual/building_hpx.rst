@@ -182,10 +182,11 @@ used CMake options.
    Emit lock events for ``hpx::mutex``, ``hpx::spinlock`` and ``hpx::util::spinlock``, so that the
    profiler can show when a lock is taken and released. Defaults to ``OFF``. With this ``ON`` on
    Tracy builds, every lock is registered with Tracy when it is created, even when no profiler is
-   connected. Every future holds a lock, so this slows down programs with many small tasks, and
-   the memory used grows with the number of locks created. On ITTNotify builds, lock events are
-   only sent when ITTNotify is enabled at runtime. With this ``OFF``, locks have no tracing code at
-   all. Applies to Tracy and ITTNotify builds; the other backends do not record locks.
+   connected (but not while ``hpx.tracing.enabled`` is ``0``). Every future holds a lock, so this
+   slows down programs with many small tasks, and the memory used grows with the number of locks
+   created. On ITTNotify builds, lock events are only sent when ITTNotify is enabled at runtime.
+   With this ``OFF``, locks have no tracing code at all. Applies to Tracy and ITTNotify builds;
+   the other backends do not record locks.
 
 .. option:: HPX_WITH_TRACING_MESSAGE_CALLSTACKS
 

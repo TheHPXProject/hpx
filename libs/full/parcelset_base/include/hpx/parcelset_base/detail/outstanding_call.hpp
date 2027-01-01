@@ -1,4 +1,5 @@
 //  Copyright (c) 2026 The STE||AR-Group
+//  Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -15,6 +16,7 @@
 
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <exception>
 #endif
 
@@ -41,8 +43,10 @@ namespace hpx::parcelset::detail {
         outstanding_call& operator=(outstanding_call const&) = delete;
         outstanding_call& operator=(outstanding_call&&) = delete;
 
-        // Has to be called before the parcel is sent.
-        void track(std::uint32_t locality_id);
+        // Has to be called before the parcel is sent. Returns false if the
+        // locality is about to leave (see finish_calls_to_leaving_locality):
+        // the call is completed with an error then, and must not be sent.
+        bool track(std::uint32_t locality_id);
 
         // As track, for a call to an object that can be migrated: the
         // locality the call is executed on is the one the object lives on,
@@ -69,6 +73,8 @@ namespace hpx::parcelset::detail {
     private:
         friend HPX_EXPORT void abandon_outstanding_calls(std::uint32_t);
         friend HPX_EXPORT void abandon_all_outstanding_calls();
+        friend HPX_EXPORT bool finish_calls_to_leaving_locality(
+            std::uint32_t, std::chrono::steady_clock::duration);
 
         // Completes the tracked calls pred selects, see
         // abandon_outstanding_calls()
@@ -83,8 +89,9 @@ namespace hpx::parcelset::detail {
 
         // Links the call into its list. Abandons it right away if this
         // locality has left the others already (see
-        // abandon_all_outstanding_calls()).
-        void link();
+        // abandon_all_outstanding_calls()), or if the locality it goes to is
+        // leaving (see finish_calls_to_leaving_locality()).
+        bool link();
 
         // Unlink the call if it was not claimed yet and mark it as abandoned,
         // returns whether it was not claimed.
@@ -137,6 +144,31 @@ namespace hpx::parcelset::detail {
     // now on, for a runtime that is started again in the same process.
     HPX_CXX_EXPORT HPX_EXPORT void resume_outstanding_calls() noexcept;
 
+    // The given locality is about to leave by itself (hpx::disconnect), it
+    // still executes the calls it receives and answers them. Let it go only
+    // once no call to it is on its way anymore, as it would drop one that
+    // arrives after its threads have stopped, and nothing would complete that
+    // call: calls tracked from now on are completed with
+    // hpx::error::locality_was_disconnected right away, and this waits for the
+    // replies to the ones made before, but not longer than the given time.
+    // Returns whether all of them have arrived.
+    //
+    // Some calls may still wait forever if they reach the locality too late:
+    //  - calls to objects that can migrate (see
+    //    outstanding_call::track_object): the locality that answers them isn't
+    //    known here,
+    //  - calls that aren't tracked at all, e.g. hpx::async_continue,
+    //  - calls still open after the given time, e.g. because the action
+    //    returned a future that nobody makes ready anymore.
+    HPX_CXX_EXPORT HPX_EXPORT bool finish_calls_to_leaving_locality(
+        std::uint32_t locality_id, std::chrono::steady_clock::duration timeout);
+
+    // The given locality has left, and is recorded as disconnected: calls to it
+    // fail when their parcels are sent. Forgets what
+    // finish_calls_to_leaving_locality() has remembered.
+    HPX_CXX_EXPORT HPX_EXPORT void leaving_locality_gone(
+        std::uint32_t locality_id);
+
     // Set the function used to look up the locality an object lives on (see
     // outstanding_call::track_object). It returns naming::invalid_locality_id
     // if the object can't be found. AGAS sets it.
@@ -173,6 +205,22 @@ namespace hpx::parcelset::detail {
     // AGAS ends the migrations started by the lost locality with it, for
     // instance, which nobody would end anymore otherwise.
     HPX_CXX_EXPORT HPX_EXPORT void add_locality_lost_handler(
+        void (*handler)(std::uint32_t locality_id));
+
+    // Tell that a parcelport has lost its connection to the given locality:
+    // its transport found it unresponsive (e.g. by a heartbeat of its own),
+    // or the locality left. Only a hint that the locality may have died:
+    // nothing is recorded, and no call is abandoned. It may still run and be
+    // reached through another parcelport. Invokes the handlers added by
+    // add_locality_suspected_handler on the calling thread, which may be one
+    // that progresses a transport.
+    HPX_CXX_EXPORT HPX_EXPORT void locality_suspected(
+        std::uint32_t locality_id);
+
+    // Add a function to be invoked by locality_suspected. Failure detection
+    // probes the locality at once (see supervision_dispatch). It must not
+    // block: it may be invoked on a thread that progresses a transport.
+    HPX_CXX_EXPORT HPX_EXPORT void add_locality_suspected_handler(
         void (*handler)(std::uint32_t locality_id));
 
     // Returns whether locality_lost was called for the given locality, and

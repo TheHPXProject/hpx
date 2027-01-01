@@ -52,16 +52,19 @@
 
 #pragma once
 
-#include <algorithm>
-#include <array>
+#include <hpx/config.hpp>
+
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <array>
+#include <bit>
 #include <limits>
 #include <type_traits>
 #include <vector>
-
-#include <hpx/config.hpp>
+#endif
 
 namespace hpx::parallel::detail::rfa {
 
@@ -122,9 +125,6 @@ namespace hpx::parallel::detail::rfa {
         return *std::max_element(v.begin(), v.end());
     }
 
-// disable zero checks
-#define DISABLE_ZERO
-
 // disable nan / infinity checks
 #define DISABLE_NANINF
 
@@ -178,31 +178,39 @@ namespace hpx::parallel::detail::rfa {
             return bins[d];
         }
 
-        void initialize_bins()
+        ///Each bin is BIN_WIDTH binary orders of magnitude smaller than the one
+        ///before it; the first one is adjusted to remain finite. They are all
+        ///products of 0.75 and a power of two, which are exact.
+        static constexpr RFA_bins make() noexcept
         {
-            if constexpr (std::is_same_v<ftype, float>)
-            {
-                bins[0] = static_cast<ftype>(std::ldexp(0.75, MAX_EXP));
-            }
-            else
-            {
-                bins[0] = 2.0 * std::ldexp(0.75, MAX_EXP - 1);
-            }
+            auto const scale = [](ftype value, int exponent) {
+                for (/**/; exponent > 0; --exponent)
+                    value *= static_cast<ftype>(2);
+                for (/**/; exponent < 0; ++exponent)
+                    value /= static_cast<ftype>(2);
+                return value;
+            };
 
-            for (int index = 1; index <= MAXINDEX; index++)
+            RFA_bins result;
+            // (0.75 * 2 ^ MAX_EXP is finite, 2 ^ MAX_EXP isn't)
+            result.bins[0] = scale(static_cast<ftype>(1.5), MAX_EXP - 1);
+            result.bins[1] =
+                scale(result.bins[0], MANT_DIG + 1 - 2 * BIN_WIDTH);
+            for (int index = 2; index <= MAXINDEX; ++index)
             {
-                bins[index] = static_cast<ftype>(std::ldexp(0.75,
-                    MAX_EXP + MANT_DIG - BIN_WIDTH + 1 - index * BIN_WIDTH));
+                result.bins[index] = scale(result.bins[index - 1], -BIN_WIDTH);
             }
-            for (int index = MAXINDEX + 1; index < MAXINDEX + MAXFOLD; index++)
+            for (int index = MAXINDEX + 1; index < MAXINDEX + MAXFOLD; ++index)
             {
-                bins[index] = bins[index - 1];
+                result.bins[index] = result.bins[index - 1];
             }
+            return result;
         }
     };
 
-    HPX_CXX_CORE_EXPORT alignas(
-        double) inline char hpx_rfa_bin_host_buffer[sizeof(RFA_bins<double>)];
+    ///The bins of the type, the same for all sums
+    HPX_CXX_CORE_EXPORT template <class ftype>
+    inline constexpr RFA_bins<ftype> rfa_bins = RFA_bins<ftype>::make();
 
     ///Class to hold a reproducible summation of the numbers passed to it
     ///
@@ -251,29 +259,23 @@ namespace hpx::parallel::detail::rfa {
         ///Return a binned floating-point reference bin
         inline ftype const* binned_bins(int const x) const
         {
-            void* const bins = hpx_rfa_bin_host_buffer;
-            return &(*static_cast<RFA_bins<ftype>*>(bins))[x];
+            return &rfa_bins<ftype>.bins[x];
         }
 
-        ///Get the bit representation of a float
-        static inline uint32_t& get_bits(float& x)
+        ///The unsigned integer with the size of the floating-point type
+        using bits_type = std::conditional_t<std::is_same_v<ftype, double>,
+            std::uint64_t, std::uint32_t>;
+
+        ///Get the bit representation of a value
+        static constexpr bits_type get_bits(ftype const x) noexcept
         {
-            return *reinterpret_cast<uint32_t*>(&x);
+            return std::bit_cast<bits_type>(x);
         }
-        ///Get the bit representation of a double
-        static inline uint64_t& get_bits(double& x)
+
+        ///Get the value with its lowest bit set
+        static constexpr ftype set_lowest_bit(ftype const x) noexcept
         {
-            return *reinterpret_cast<uint64_t*>(&x);
-        }
-        ///Get the bit representation of a const float
-        static inline uint32_t get_bits(float const& x)
-        {
-            return *reinterpret_cast<uint32_t const*>(&x);
-        }
-        ///Get the bit representation of a const double
-        static inline uint64_t get_bits(double const& x)
-        {
-            return *reinterpret_cast<uint64_t const*>(&x);
+            return std::bit_cast<ftype>(get_bits(x) | bits_type(1));
         }
 
         ///Return primary vector value const ref
@@ -362,7 +364,7 @@ namespace hpx::parallel::detail::rfa {
 #else
         static inline constexpr bool ISZERO(ftype const x)
         {
-            return x == 0.0;
+            return x == static_cast<ftype>(0.0);
         }
 #endif
 
@@ -402,7 +404,7 @@ namespace hpx::parallel::detail::rfa {
                 else
                 {
                     std::frexp(x, &exp);
-                    return (std::max) ((MAX_EXP - exp) / BIN_WIDTH, MAXINDEX);
+                    return (std::min) ((MAX_EXP - exp) / BIN_WIDTH, MAXINDEX);
                 }
             }
             return ((MAX_EXP + EXP_BIAS) - exp) / BIN_WIDTH;
@@ -498,10 +500,8 @@ namespace hpx::parallel::detail::rfa {
             if (binned_index0())
             {
                 M = primary(0);
-                ftype qd = x * static_cast<ftype>(COMPRESSION);
-                auto& ql = get_bits(qd);
-                ql |= 1;
-                qd += M;
+                ftype qd =
+                    set_lowest_bit(x * static_cast<ftype>(COMPRESSION)) + M;
                 primary(0) = qd;
                 M -= qd;
                 auto temp_m = (double) (((double) EXPANSION) * 0.5);
@@ -514,37 +514,27 @@ namespace hpx::parallel::detail::rfa {
                 for (int i = 1; i < FOLD - 1; i++)
                 {
                     M = primary(i * incpriY);
-                    qd = x;
-                    ql |= 1;
-                    qd += M;
+                    ftype const qd = set_lowest_bit(x) + M;
                     primary(i * incpriY) = qd;
                     M -= qd;
                     x += M;
                 }
-                qd = x;
-                ql |= 1;
-                primary((FOLD - 1) * incpriY) += qd;
+                primary((FOLD - 1) * incpriY) += set_lowest_bit(x);
             }
             else
             {
-                ftype qd = x;
-                auto& ql = get_bits(qd);
 #if !defined(HPX_CLANG_VERSION)
                 HPX_UNROLL
 #endif
                 for (int i = 0; i < FOLD - 1; i++)
                 {
                     M = primary(i * incpriY);
-                    qd = x;
-                    ql |= 1;
-                    qd += M;
+                    ftype const qd = set_lowest_bit(x) + M;
                     primary(i * incpriY) = qd;
                     M -= qd;
                     x += M;
                 }
-                qd = x;
-                ql |= 1;
-                primary((FOLD - 1) * incpriY) += qd;
+                primary((FOLD - 1) * incpriY) += set_lowest_bit(x);
             }
         }
 
@@ -562,15 +552,13 @@ namespace hpx::parallel::detail::rfa {
 
             for (int i = 0; i < FOLD; i++)
             {
-                auto tmp_renormd = primary(i * incpriX);
-                auto& tmp_renorml = get_bits(tmp_renormd);
+                bits_type bits = get_bits(primary(i * incpriX));
 
-                carry(i * inccarX) +=
-                    (int) ((tmp_renorml >> (MANT_DIG - 3)) & 3) - 2;
+                carry(i * inccarX) += (int) ((bits >> (MANT_DIG - 3)) & 3) - 2;
 
-                tmp_renorml &= ~(1ull << (MANT_DIG - 3));
-                tmp_renorml |= 1ull << (MANT_DIG - 2);
-                primary(i * incpriX) = tmp_renormd;
+                bits &= ~(bits_type(1) << (MANT_DIG - 3));
+                bits |= bits_type(1) << (MANT_DIG - 2);
+                primary(i * incpriX) = std::bit_cast<ftype>(bits);
             }
         }
 
@@ -831,6 +819,51 @@ namespace hpx::parallel::detail::rfa {
             data = {{0}};
         }
 
+        ///Whether elements up to the given absolute value can be added without
+        ///preparing for them (see prepare_for)
+        bool is_prepared_for(ftype const max_abs_val) const
+        {
+            return binned_dindex(max_abs_val) >= binned_index();
+        }
+
+        ///Prepare for adding elements up to the given absolute value
+        void prepare_for(ftype const max_abs_val)
+        {
+            binned_dmdupdate(max_abs_val, 1, 1);
+        }
+
+        ///Whether the elements have to be scaled before they are added to the
+        ///first part: only for values close to the largest one
+        bool scales_elements() const
+        {
+            return binned_index0();
+        }
+
+        ///The parts of a sum of no elements that can be added to this one with
+        ///add_parts. An element x is added to them by
+        ///
+        ///    for all parts but the last one:
+        ///        sum = part + set_lowest_bit(x); x += part - sum; part = sum;
+        ///    last part += set_lowest_bit(x);
+        ///
+        ///at most endurance() times, and only if this accumulator is prepared
+        ///for the elements and doesn't scale them.
+        std::array<ftype, FOLD> empty_parts() const
+        {
+            std::array<ftype, FOLD> parts;
+            std::copy_n(binned_bins(binned_index()), FOLD, parts.begin());
+            return parts;
+        }
+
+        ///Add the sum held by parts (see empty_parts)
+        void add_parts(std::array<ftype, FOLD> const& parts)
+        {
+            reproducible_floating_accumulator sum;
+            std::copy(parts.begin(), parts.end(), sum.data.begin());
+            sum.binned_dmrenorm(1, 1);
+            binned_dbdbadd(sum);
+        }
+
         ///Return the fold of the binned fp
         constexpr int fold() const
         {
@@ -838,7 +871,7 @@ namespace hpx::parallel::detail::rfa {
         }
 
         ///Return the endurance of the binned fp
-        constexpr size_t endurance() const
+        static constexpr size_t endurance()
         {
             return ENDURANCE;
         }
@@ -968,6 +1001,132 @@ namespace hpx::parallel::detail::rfa {
         void add(ftype const x)
         {
             binned_dmdadd(x, 1, 1);
+        }
+
+        ///Add the elements from first on, until at_end(first), and normalize
+        ///the binned fp.
+        ///
+        ///The value a binned fp is converted to depends on how its bits are
+        ///split between its parts. Normalized, the same elements give the same
+        ///value in any order, and split into any binned fps that are added up.
+        ///
+        ///So the elements are added to several binned fps (lanes) in turn:
+        ///an addition doesn't wait for the one before it, and compilers can
+        ///use vector instructions. The lanes have the index of this binned
+        ///fp and are added to it before that changes.
+        ///
+        ///In a function of its own, which must not be inlined: the time the
+        ///loop takes would depend on the code around it.
+        template <typename Iter, typename AtEnd>
+        HPX_NOINLINE void add_until(Iter first, AtEnd at_end)
+        {
+            constexpr std::size_t lanes = 32 / sizeof(ftype);
+            // (the lanes gain nothing for fewer: they have to be added up)
+            constexpr std::size_t few_elements = 64;
+
+            ftype max_abs_val = static_cast<ftype>(0.0);
+            auto const add_one = [&](ftype const x) {
+                if (ftype const abs_val = std::abs(x); max_abs_val < abs_val)
+                {
+                    max_abs_val = abs_val;
+                    binned_dmdupdate(abs_val, 1, 1);
+                }
+                binned_dmddeposit(x, 1);
+            };
+
+            for (std::size_t i = 0; i != few_elements; ++i, ++first)
+            {
+                if (at_end(first))
+                {
+                    binned_dmrenorm(1, 1);
+                    return;
+                }
+                add_one(static_cast<ftype>(*first));
+            }
+            binned_dmrenorm(1, 1);
+
+            using block = std::array<ftype, lanes>;
+            std::array<block, FOLD> parts;
+            std::size_t added = 0;    // to each lane
+
+            auto const clear_lanes = [&] {
+                auto const empty = empty_parts();
+                for (int i = 0; i != FOLD; ++i)
+                    parts[i].fill(empty[i]);
+                added = 0;
+            };
+            auto const add_lanes = [&] {
+                if (added == 0)
+                    return;
+                for (std::size_t lane = 0; lane != lanes; ++lane)
+                {
+                    std::array<ftype, FOLD> sum;
+                    for (int i = 0; i != FOLD; ++i)
+                        sum[i] = parts[i][lane];
+                    add_parts(sum);
+                }
+            };
+
+            clear_lanes();
+            while (true)
+            {
+                block x;
+                for (std::size_t lane = 0; lane != lanes; ++lane, ++first)
+                {
+                    if (at_end(first))
+                    {
+                        add_lanes();
+                        std::for_each(x.begin(), x.begin() + lane, add_one);
+                        binned_dmrenorm(1, 1);
+                        return;
+                    }
+                    x[lane] = static_cast<ftype>(*first);
+                }
+
+                ftype block_max = max_abs_val;
+                for (ftype const value : x)
+                {
+                    ftype const abs_val = std::abs(value);
+                    block_max = block_max < abs_val ? abs_val : block_max;
+                }
+                if (max_abs_val < block_max)
+                {
+                    max_abs_val = block_max;
+                    if (!is_prepared_for(block_max))
+                    {
+                        add_lanes();
+                        binned_dmdupdate(block_max, 1, 1);
+                        clear_lanes();
+                    }
+                }
+
+                if (binned_index0())
+                {
+                    // the first bin needs scaled elements
+                    std::for_each(x.begin(), x.end(), add_one);
+                    binned_dmrenorm(1, 1);
+                    continue;
+                }
+
+                for (int i = 0; i != FOLD - 1; ++i)
+                {
+                    for (std::size_t lane = 0; lane != lanes; ++lane)
+                    {
+                        ftype const old = parts[i][lane];
+                        ftype const sum = set_lowest_bit(x[lane]) + old;
+                        parts[i][lane] = sum;
+                        x[lane] += old - sum;
+                    }
+                }
+                for (std::size_t lane = 0; lane != lanes; ++lane)
+                    parts[FOLD - 1][lane] += set_lowest_bit(x[lane]);
+
+                if (++added == ENDURANCE)
+                {
+                    add_lanes();
+                    clear_lanes();
+                }
+            }
         }
 
         ///Add arithmetics in the range [first, last) to the binned fp

@@ -12,6 +12,10 @@
 #include <hpx/parcelset_base/parcelset_base_fwd.hpp>
 #include <hpx/parcelset_base/policies/message_handler.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <memory>
+#endif
+
 namespace hpx::traits {
 
     ///////////////////////////////////////////////////////////////////////////
@@ -19,8 +23,8 @@ namespace hpx::traits {
     HPX_CXX_EXPORT template <typename Action, typename Enable = void>
     struct action_message_handler
     {
-        // return a new instance of a serialization filter
-        static constexpr parcelset::policies::message_handler* call(
+        // return the message handler to use for the given destination
+        static std::shared_ptr<parcelset::policies::message_handler> call(
             parcelset::locality const&) noexcept
         {
             return nullptr;    // by default actions don't have a message_handler

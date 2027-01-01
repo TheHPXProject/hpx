@@ -10,7 +10,6 @@ on:
   pull_request:
   push:
     branches:
-      - master
       - 'release**'
   workflow_dispatch:
 
@@ -25,6 +24,9 @@ jobs:
 
         steps:
             - uses: actions/checkout@v7
+
+            - name: Test Inspect JUnit converter
+              run: python3 tools/inspect/test_inspect_to_junit.py
 
             - name: Setup HPX workspace
               shell: bash

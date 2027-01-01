@@ -22,13 +22,15 @@
 #include <hpx/parallel/datapar/loop.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <array>
-#include <cstddef>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -419,6 +421,13 @@ namespace hpx::parallel::detail {
         return false;
     }
 
+    // unique moves the elements it keeps, its kernel would bypass an iter_move
+    // of the iterators (unique_copy copies them).
+    template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
+    inline constexpr bool datapar_unique_in_place_applies_v =
+        !hpx::traits::has_custom_iter_move_v<Iter> &&
+        datapar_unique_applies<ExPolicy, Iter, Pred, Proj>();
+
     ///////////////////////////////////////////////////////////////////////////
     // The vectorpack policies take the kernels where the iterator allows it,
     // the others where datapar_unique_applies accepts the call, with
@@ -426,7 +435,7 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
         typename Sent, typename Pred, typename Proj>
         requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
-            datapar_unique_applies<ExPolicy, InIter, Pred, Proj>())
+            datapar_unique_in_place_applies_v<ExPolicy, InIter, Pred, Proj>)
     constexpr InIter hpx_invoke(sequential_unique_t<ExPolicy>, InIter first,
         Sent last, Pred&& pred, Proj&& proj)
     {
@@ -439,7 +448,8 @@ namespace hpx::parallel::detail {
         else if constexpr (
             hpx::parallel::util::detail::iterator_datapar_compatible<InIter,
                 traits::policy_datapar_backend_t<ExPolicy>>::value &&
-            hpx::traits::is_contiguous_iterator_v<InIter>)
+            hpx::traits::is_contiguous_iterator_v<InIter> &&
+            !hpx::traits::has_custom_iter_move_v<InIter>)
         {
             return datapar_unique<ExPolicy>::call(
                 first, last, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
@@ -494,24 +504,27 @@ namespace hpx::parallel::detail {
         }
     }
 
-    // Where the parts take the kernel, an iteration has the kernel's factor
+    // Where the parts take the kernel, an iteration has the kernel's cost
     // (iteration_factors::unique_kernel) instead of that of the element-wise
-    // loop (iteration_factors::unique; see parts_iteration_factor); for
+    // loop (iteration_factors::unique; see parts_iteration_cost); for
     // unique and for the parts of unique_copy.
     template <typename ExPolicy, typename InIter, typename Pred, typename Proj>
-        requires(datapar_unique_applies<ExPolicy, InIter, Pred, Proj>())
-    struct parts_iteration_factor<sequential_unique_t<ExPolicy>, InIter, Pred,
+        requires(
+            datapar_unique_in_place_applies_v<ExPolicy, InIter, Pred, Proj>)
+    struct parts_iteration_cost<sequential_unique_t<ExPolicy>, InIter, Pred,
         Proj>
     {
-        using factor = iteration_factors::unique_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::unique_kernel;
     };
 
     template <typename ExPolicy, typename InIter, typename Pred, typename Proj>
         requires(datapar_unique_applies<ExPolicy, InIter, Pred, Proj>())
-    struct parts_iteration_factor<sequential_unique_copy_t<ExPolicy>, InIter,
+    struct parts_iteration_cost<sequential_unique_copy_t<ExPolicy>, InIter,
         Pred, Proj>
     {
-        using factor = iteration_factors::unique_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::unique_kernel;
     };
 
     // The parts of the parallel unique_copy (see sequential_unique_copy_t):

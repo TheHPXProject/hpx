@@ -16,13 +16,15 @@
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/util/loop.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::util {
 
@@ -309,7 +311,12 @@ namespace hpx::parallel::util {
                     iterator_datapar_compatible_v<InIter2,
                         typename Packs::backend>;
 
-                if constexpr (datapar_compatible && Packs::lanes != 1)
+                constexpr bool is_loadable =
+                    iterator_datapar_loadable_v<InIter1> &&
+                    iterator_datapar_loadable_v<InIter2>;
+
+                if constexpr (is_loadable && datapar_compatible &&
+                    Packs::lanes != 1)
                 {
                     using iterator_type = std::decay_t<InIter1>;
                     using value_type =
@@ -343,6 +350,19 @@ namespace hpx::parallel::util {
                             datapar_loop_step2_ind<InIter1, InIter2,
                                 Packs>::callv(f, it1, it2);
                         }
+                    }
+                }
+                else if constexpr (datapar_compatible && Packs::lanes != 1)
+                {
+                    constexpr std::size_t size =
+                        traits::vector_pack_size_v<traits::datapar_pack_t<Packs,
+                            typename std::iterator_traits<
+                                InIter1>::value_type>>;
+
+                    while (static_cast<std::size_t>(last1 - it1) >= size)
+                    {
+                        datapar_loop_step2_ind<InIter1, InIter2, Packs>::calls(
+                            f, it1, it2);
                     }
                 }
 
@@ -663,6 +683,53 @@ namespace hpx::parallel::util {
         inline constexpr bool is_datapar_find_false_v<datapar_find_false<F>> =
             true;
 
+        // The same, but the first false lane of a pack is looked up in the
+        // mask f gives for it, without calling f again with its elements: for
+        // an algorithm that goes on behind the element found and may not call
+        // f more often than there are elements. (Looking it up costs more
+        // than testing the first few elements, so the other searches don't.)
+        HPX_CXX_CORE_EXPORT template <typename F>
+        struct datapar_find_false_lane
+        {
+            F f;
+        };
+
+        template <typename F>
+        datapar_find_false_lane(F) -> datapar_find_false_lane<F>;
+
+        template <typename F>
+        inline constexpr bool
+            is_datapar_find_false_v<datapar_find_false_lane<F>> = true;
+
+        template <typename F>
+        inline constexpr bool is_datapar_find_false_lane_v = false;
+
+        template <typename F>
+        inline constexpr bool
+            is_datapar_find_false_lane_v<datapar_find_false_lane<F>> = true;
+
+        // Whether datapar_const_loop_find_n loads whole packs from Iter. Packs
+        // of one element go to the loop of single elements, which calls f once
+        // for each of them: the pack loop's find has the single elements look
+        // at its pack again.
+        HPX_CXX_CORE_EXPORT template <typename Iter, typename Packs>
+        constexpr bool const_loop_find_n_uses_packs() noexcept
+        {
+            // (nested, there are packs only where the elements are loadable)
+            if constexpr (iterator_datapar_loadable_v<Iter> &&
+                iterator_datapar_compatible_v<Iter, typename Packs::backend> &&
+                Packs::lanes != 1)
+            {
+                using value_type = std::iterator_traits<Iter>::value_type;
+                return traits::vector_pack_size_v<
+                           traits::datapar_pack_t<Packs, value_type>> != 1;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
         ///////////////////////////////////////////////////////////////////////
         // Calls f with the elements of [it, it + count) in order, as packs
         // where it can (single elements up to the alignment of a pack and
@@ -718,30 +785,49 @@ namespace hpx::parallel::util {
                 }
             }
 
+            // Whether found_in_pack tells which lane of a pack f finds (a
+            // bool for the whole pack doesn't).
+            template <typename F>
+            static constexpr bool finds_lane() noexcept
+            {
+                if constexpr (is_datapar_find_false_lane_v<
+                                  std::remove_cvref_t<F>>)
+                {
+                    return std::is_same_v<
+                        std::remove_cvref_t<decltype(HPX_INVOKE(
+                            std::declval<F&>().f, std::declval<V const&>()))>,
+                        traits::vector_pack_mask_type_t<V>>;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+
+            // Whether f finds a lane of the full pack p. Keeps the mask of
+            // the pack in lanes if finds_lane: looking the lane up where the
+            // loop ends makes it take two jumps for each pack.
+            template <typename F, typename Lanes>
+            HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr bool found_in_pack(
+                F& f, V const& p, [[maybe_unused]] Lanes& lanes)
+            {
+                if constexpr (finds_lane<F>())
+                {
+                    lanes = HPX_INVOKE(f.f, p);
+                    return !traits::all_of(lanes);
+                }
+                else
+                {
+                    return found(f, p);
+                }
+            }
+
             template <typename Iter, typename F>
             HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr std::size_t call(
                 Iter it, std::size_t const count, F&& f)
             {
-                constexpr bool is_loadable = iterator_datapar_loadable_v<Iter>;
-                constexpr bool datapar_compatible =
-                    iterator_datapar_compatible_v<Iter,
-                        typename Packs::backend>;
-
-                // packs of one element go to the loop of single elements,
-                // which calls f once for each of them: the pack loop's find
-                // has the single elements look at its pack again (V is a
-                // pack only where the elements are loadable)
-                constexpr bool use_packs = [] {
-                    if constexpr (is_loadable && datapar_compatible &&
-                        Packs::lanes != 1)
-                    {
-                        return traits::vector_pack_size_v<V> != 1;
-                    }
-                    else
-                    {
-                        return false;
-                    }
-                }();
+                constexpr bool use_packs =
+                    const_loop_find_n_uses_packs<Iter, Packs>();
 
                 std::size_t pos = 0;
                 if constexpr (use_packs)
@@ -764,6 +850,7 @@ namespace hpx::parallel::util {
                         }
                     }
 
+                    [[maybe_unused]] traits::vector_pack_mask_type_t<V> lanes{};
                     if constexpr (std::contiguous_iterator<Iter>)
                     {
                         // a pointer, and a pack with a find only leaves the
@@ -778,7 +865,7 @@ namespace hpx::parallel::util {
                         {
                             V const tmp(traits::vector_pack_load<V,
                                 value_type>::unaligned(p));
-                            if (found(f, tmp))
+                            if (found_in_pack(f, tmp, lanes))
                             {
                                 break;
                             }
@@ -796,7 +883,7 @@ namespace hpx::parallel::util {
                         {
                             V const tmp(traits::vector_pack_load<V,
                                 value_type>::unaligned(it));
-                            if (found(f, tmp))
+                            if (found_in_pack(f, tmp, lanes))
                             {
                                 break;
                             }
@@ -808,6 +895,13 @@ namespace hpx::parallel::util {
                     // (so f isn't called more often than there are elements)
                     if (count - pos >= size)
                     {
+                        if constexpr (finds_lane<std::remove_reference_t<F>>())
+                        {
+                            return pos +
+                                static_cast<std::size_t>(
+                                    traits::find_first_not_of(lanes));
+                        }
+
                         for (std::size_t i = 1; i != size; ++i, ++pos, ++it)
                         {
                             V1 const tmp(traits::vector_pack_load<V1,

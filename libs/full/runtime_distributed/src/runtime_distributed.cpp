@@ -46,8 +46,10 @@
 #include <hpx/runtime_distributed/runtime_support.hpp>
 #include <hpx/runtime_distributed/server/runtime_support.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -55,6 +57,7 @@
 #include <exception>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <list>
 #include <memory>
 #include <mutex>
@@ -95,6 +98,20 @@ namespace hpx {
         }
 #endif
 
+#if defined(HPX_HAVE_NETWORKING)
+        // the mode of the parcelports' background work for a worker that may
+        // poll the network now or not (hpx.polling_workers): without it, they
+        // only flush their buffers
+        constexpr parcelset::parcelport_background_mode with_poll(
+            parcelset::parcelport_background_mode const mode,
+            bool const may_poll) noexcept
+        {
+            return may_poll ?
+                mode :
+                mode | parcelset::parcelport_background_mode::no_poll;
+        }
+#endif
+
         // Sends the collected requests to give credits back. This runs as
         // background work on a scheduler thread: an exception leaving it ends
         // the scheduling loop of that thread. A locality with a single worker
@@ -119,6 +136,7 @@ namespace hpx {
     defined(HPX_HAVE_THREAD_IDLE_RATES)
         bool network_background_callback(
             [[maybe_unused]] runtime_distributed* rt, std::size_t num_thread,
+            [[maybe_unused]] bool const may_poll,
             threads::detail::single_writer_counter&
                 background_work_exec_time_send,
             threads::detail::single_writer_counter&
@@ -135,7 +153,9 @@ namespace hpx {
                     bg_send_duration);
 
                 if (rt->get_parcel_handler().do_background_work(num_thread,
-                        false, parcelset::parcelport_background_mode::send))
+                        false,
+                        with_poll(parcelset::parcelport_background_mode::send,
+                            may_poll)))
                 {
                     result = true;
                 }
@@ -148,7 +168,10 @@ namespace hpx {
                     bg_receive_duration);
 
                 if (rt->get_parcel_handler().do_background_work(num_thread,
-                        false, parcelset::parcelport_background_mode::receive))
+                        false,
+                        with_poll(
+                            parcelset::parcelport_background_mode::receive,
+                            may_poll)))
                 {
                     result = true;
                 }
@@ -163,13 +186,15 @@ namespace hpx {
         }
 #else
         bool network_background_callback(
-            [[maybe_unused]] runtime_distributed* rt, std::size_t num_thread)
+            [[maybe_unused]] runtime_distributed* rt, std::size_t num_thread,
+            [[maybe_unused]] bool const may_poll)
         {
             bool result = false;
 
 #if defined(HPX_HAVE_NETWORKING)
             if (rt->get_parcel_handler().do_background_work(num_thread, false,
-                    parcelset::parcelport_background_mode::all))
+                    with_poll(
+                        parcelset::parcelport_background_mode::all, may_poll)))
             {
                 result = true;
             }
@@ -195,10 +220,52 @@ namespace hpx {
         return nullptr;
     }
 
+    namespace detail {
+
+        // How long this locality may take to start (hpx.startup_timeout, in
+        // seconds), 0 if that isn't limited. Only a locality that connects to
+        // a running application is: locality 0 waits for all others, so one
+        // that is slow would end the whole application.
+        static std::chrono::milliseconds get_startup_limit(
+            util::runtime_configuration const& cfg)
+        {
+            // more than anyone would wait, and far from any overflow
+            constexpr double max_seconds = 1e9;
+
+            std::string const entry =
+                cfg.get_entry("hpx.startup_timeout", "-1.0");
+            if (cfg.mode_ != runtime_mode::connect || entry.empty())
+            {
+                return std::chrono::milliseconds(0);
+            }
+
+            // NaN: the text isn't a number. Without a limit, nobody would
+            // notice that before the locality hangs.
+            double const seconds = util::from_string<double>(
+                entry, std::numeric_limits<double>::quiet_NaN());
+            if (std::isnan(seconds))
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "runtime_distributed::runtime_distributed",
+                    "hpx.startup_timeout has to be a number of seconds, not "
+                    "{}",
+                    entry);
+            }
+            if (seconds <= 0.0)
+            {
+                return std::chrono::milliseconds(0);
+            }
+            return std::chrono::ceil<std::chrono::milliseconds>(
+                std::chrono::duration<double>(
+                    (std::min) (seconds, max_seconds)));
+        }
+    }    // namespace detail
+
     ///////////////////////////////////////////////////////////////////////////
     runtime_distributed::runtime_distributed(util::runtime_configuration& rtcfg,
         int (*pre_main)(runtime_mode), void (*post_main)())
-      : runtime(rtcfg)
+      : detail::startup_limit_base(detail::get_startup_limit(rtcfg))
+      , runtime(rtcfg)
       , mode_(rtcfg_.mode_)
 #if defined(HPX_HAVE_NETWORKING)
       , parcel_handler_(rtcfg_)
@@ -356,7 +423,9 @@ namespace hpx {
                 runtime_distributed::assign_cores();
             std::uint32_t const first_used_core =
                 runtime_distributed::assign_cores(
-                    pp ? pp->get_locality_name() : "<console>", cores_needed);
+                    pp ? pp->get_locality_name() : "<console>",
+                    static_cast<std::uint32_t>(agas::booststrap_prefix),
+                    cores_needed);
 
             rtcfg_.set_first_used_core(first_used_core);
             HPX_ASSERT(pp ? pp->here() == pp->agas_locality(rtcfg_) : true);
@@ -559,6 +628,10 @@ namespace hpx {
             {
                 lbt_ << "runtime_distributed::run_helper: bootstrap "
                         "aborted, bailing out";
+                if (post_main_ != nullptr)
+                {
+                    post_main_();
+                }
                 return threads::thread_result_type(
                     threads::thread_schedule_state::terminated,
                     threads::invalid_thread_id);
@@ -573,6 +646,8 @@ namespace hpx {
                     rethrowing_stored_exception = true;
                     std::rethrow_exception(exception_);
                 }
+                // either this locality runs, or the limit ends the process
+                startup_limit_.started();
                 set_state(hpx::state::running);
             }
 
@@ -967,7 +1042,34 @@ namespace hpx {
         //   tell main locality to start application exit, duplicated requests
         // will be ignored
         hpx::post<components::server::runtime_support::shutdown_all_action>(
-            hpx::find_root_locality(), shutdown_timeout);
+            hpx::find_root_locality(), shutdown_timeout, false);
+#else
+        HPX_ASSERT(false);
+        HPX_UNUSED(shutdown_timeout);
+#endif
+        return 0;
+    }
+
+    int runtime_distributed::finalize_after_error(double shutdown_timeout)
+    {
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+        // -1.0 stands for the configured shutdown timeout, as for
+        // hpx::finalize(), which resolves it before it calls finalize(): it
+        // limits how long the localities wait for their aborted threads to
+        // end (no limit by default, hpx.shutdown_timeout is -1.0 then too).
+        if (shutdown_timeout == -1.0)
+        {
+            shutdown_timeout = util::get_entry_as<double>(
+                get_config(), "hpx.shutdown_timeout", -1.0);
+        }
+
+        // As finalize(), but the root locality doesn't wait for the
+        // application to become idle, and all localities abort their
+        // suspended threads before they stop: some of them may wait for this
+        // locality's failed hpx_main, which never comes (#8967). Requests
+        // after the first one (of whatever kind) are ignored by the root.
+        hpx::post<components::server::runtime_support::shutdown_all_action>(
+            hpx::find_root_locality(), shutdown_timeout, true);
 #else
         HPX_ASSERT(false);
         HPX_UNUSED(shutdown_timeout);
@@ -1470,6 +1572,17 @@ namespace hpx {
                 "returns the median value of its base counter over "
                 "an arbitrary time line; pass required base counter as the "
                 "instance name: /statistics{<base_counter_name>}/median",
+                performance_counters::HPX_PERFORMANCE_COUNTER_V1,
+                &performance_counters::detail::statistics_counter_creator,
+                &performance_counters::default_counter_discoverer, ""},
+
+            // percentile counter
+            {"/statistics/percentile",
+                performance_counters::counter_type::aggregating,
+                "returns a percentile of the values of its base counter over "
+                "an arbitrary time line, for instance the 99th, which one "
+                "percent of them exceed; pass required base counter as the "
+                "instance name: /statistics{<base_counter_name>}/percentile",
                 performance_counters::HPX_PERFORMANCE_COUNTER_V1,
                 &performance_counters::detail::statistics_counter_creator,
                 &performance_counters::default_counter_discoverer, ""},
@@ -2076,22 +2189,18 @@ namespace hpx {
     }
 
     std::uint32_t runtime_distributed::assign_cores(
-        std::string const& locality_basename, std::uint32_t cores_needed)
+        std::string const& locality_basename, std::uint32_t const locality_id,
+        std::uint32_t const cores_needed)
     {
         std::lock_guard<std::mutex> l(mtx_);
+        return assigned_cores_.assign(
+            locality_basename, locality_id, cores_needed);
+    }
 
-        used_cores_map_type::iterator const it =
-            used_cores_map_.find(locality_basename);
-        if (it == used_cores_map_.end())
-        {
-            used_cores_map_.emplace(locality_basename, cores_needed);
-            return 0;
-        }
-
-        std::uint32_t const current = it->second;
-        it->second += cores_needed;
-
-        return current;
+    void runtime_distributed::release_cores(std::uint32_t const locality_id)
+    {
+        std::lock_guard<std::mutex> l(mtx_);
+        assigned_cores_.release(locality_id);
     }
 
     std::uint32_t runtime_distributed::assign_cores()

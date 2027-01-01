@@ -35,12 +35,6 @@ namespace hpx::threads::policies {
         /// reduced below normal.
         reduce_thread_priority = 0x0002,
 
-        /// The scheduler will wait for some unspecified amount of time before
-        /// exiting the scheduling loop while being terminated to make sure no
-        /// other work is being scheduled during processing the shutdown
-        /// request.
-        delay_exit = 0x0004,
-
         /// Some schedulers have the capability to act as 'embedded' schedulers.
         /// In this case it needs to periodically invoke a provided callback
         /// into the outer scheduler more frequently than normal. This option
@@ -92,7 +86,6 @@ namespace hpx::threads::policies {
         default_ =
             do_background_work |
             reduce_thread_priority |
-            delay_exit |
             enable_stealing |
             enable_stealing_numa |
             assign_work_round_robin |
@@ -103,7 +96,6 @@ namespace hpx::threads::policies {
         all_flags =
             do_background_work |
             reduce_thread_priority |
-            delay_exit |
             fast_idle_mode |
             enable_elasticity |
             enable_stealing |

@@ -72,9 +72,9 @@ namespace hpx::parcelset {
         }
 
         ///////////////////////////////////////////////////////////////////////////
-        policies::message_handler* get_message_handler(char const* action,
-            char const* type, std::size_t num, std::size_t interval,
-            locality const& loc, error_code& ec)
+        std::shared_ptr<policies::message_handler> get_message_handler(
+            char const* action, char const* type, std::size_t num,
+            std::size_t interval, locality const& loc, error_code& ec)
         {
             return get_runtime_distributed()
                 .get_parcel_handler()
@@ -115,7 +115,7 @@ namespace hpx::parcelset {
         }
 
         ///////////////////////////////////////////////////////////////////////
-        void put_parcel(parcelset::parcel&& p, write_handler_type&& f)
+        void put_parcel(parcelset::parcel&& p, write_handler_type&& f) noexcept
         {
             parcelset::parcelhandler& ph =
                 hpx::get_runtime_distributed().get_parcel_handler();
@@ -140,8 +140,9 @@ namespace hpx::parcelset {
                 return;
             }
 
-            // invoke the original handler
-            rt->get_parcel_handler().invoke_write_handler(ec, p);
+            // as for a parcel sent without a write handler of its own: the
+            // installed handler runs, those who wait for p get an error
+            rt->get_parcel_handler().make_write_handler({})(ec, p);
 
             // inform termination detection of a sent message
             if (!p.does_termination_detection())

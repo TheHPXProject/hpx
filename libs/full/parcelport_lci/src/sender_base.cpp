@@ -23,6 +23,8 @@
 #include <hpx/parcelport_lci/sender_connection_base.hpp>
 
 #include <memory>
+#include <mutex>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -58,6 +60,53 @@ namespace hpx::parcelset::policies::lci {
         }
 
         return did_some_work;
+    }
+
+    void sender_base::add_pending(connection_ptr connection)
+    {
+        std::lock_guard l(pending_mtx_);
+        pending_.insert(HPX_MOVE(connection));
+    }
+
+    void sender_base::finish_pending(connection_ptr connection)
+    {
+        sender_connection_base::postprocess_handler_type handler;
+        {
+            // the handler is gone if the connection was abandoned
+            std::lock_guard l(pending_mtx_);
+            if (pending_.erase(connection) == 0)
+            {
+                return;
+            }
+            std::swap(handler, connection->postprocess_handler_);
+        }
+
+        // Return this connection to the connection cache, another thread can
+        // use it from now on.
+        error_code const ec;
+        parcelset::locality const there = connection->destination();
+        handler(ec, there, HPX_MOVE(connection));
+    }
+
+    void sender_base::abandon(error_code const& reason)
+    {
+        std::set<connection_ptr> connections;
+        {
+            std::lock_guard l(pending_mtx_);
+            std::swap(connections, pending_);
+        }
+        if (!connections.empty())
+        {
+            has_abandoned_ = true;
+        }
+
+        // nobody else finds these connections anymore
+        for (connection_ptr const& connection : connections)
+        {
+            sender_connection_base::postprocess_handler_type handler;
+            std::swap(handler, connection->postprocess_handler_);
+            handler(reason, connection->destination(), connection);
+        }
     }
 
     bool sender_base::send_immediate(parcelset::parcelport* pp,

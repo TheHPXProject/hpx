@@ -159,16 +159,17 @@ namespace hpx::parcelset {
         // the single pass of encode_parcel_optimistic, which may throw
         template <typename Buffer>
         bool encode_parcel_single_pass(parcelport& pp, parcelset::parcel& p,
-            Buffer& buffer, int archive_flags)
+            Buffer& buffer, int archive_flags, std::size_t initial_size)
         {
-            // Most small parcels fit into 512 bytes. The buffer is sized to
-            // that, not only reserved, so that save_binary copies each value
-            // into it (the archive's window covers the size of the container,
-            // not its capacity) instead of resizing the vector by a few bytes
-            // for each one, as encode_parcels presizes the buffer of a
-            // message. flush trims the room that isn't used. The vector's
-            // allocator doesn't initialize its bytes.
-            buffer.data_.resize(512);
+            // The buffer is sized to initial_size (by default 512 bytes,
+            // which most small parcels fit into; a parcelport may pass what
+            // it sends in one go), not only reserved, so that save_binary
+            // copies each value into it (the archive's window covers the size
+            // of the container, not its capacity) instead of resizing the
+            // vector by a few bytes for each one, as encode_parcels presizes
+            // the buffer of a message. flush trims the room that isn't used.
+            // The vector's allocator doesn't initialize its bytes.
+            buffer.data_.resize(initial_size);
 
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
             hpx::chrono::high_resolution_timer const timer;
@@ -227,6 +228,11 @@ namespace hpx::parcelset {
             p.buffer_size() = archive.bytes_written() - parcel_start;
             HPX_ASSERT(p.buffer_size() <= p.size());
             p.num_chunks() = buffer.chunks_.size();
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+            buffer.parcel_id_msb_ = p.parcel_id().get_msb();
+            buffer.parcel_id_lsb_ = p.parcel_id().get_lsb();
+            buffer.num_parcels_ = 1;
+#endif
             encode_finalize(buffer, archive.bytes_written());
 
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS) &&                                   \
@@ -264,16 +270,18 @@ namespace hpx::parcelset {
     /// conduit sender: with the conduit's flags (device_conduit_flags), data
     /// the conduit would move, or a large host chunk the conduit isn't ready
     /// for yet, also makes it return false, so that the usual path moves it
-    /// or tells the conduit about it.
+    /// or tells the conduit about it. The buffer starts with initial_size
+    /// bytes and grows if the parcel needs more.
     HPX_CXX_EXPORT template <typename Buffer>
-    bool encode_parcel_optimistic(
-        parcelport& pp, parcel& p, Buffer& buffer, int archive_flags)
+    bool encode_parcel_optimistic(parcelport& pp, parcel& p, Buffer& buffer,
+        int archive_flags, std::size_t initial_size = 512)
     {
         HPX_ASSERT(buffer.data_.empty());
 
         try
         {
-            if (detail::encode_parcel_single_pass(pp, p, buffer, archive_flags))
+            if (detail::encode_parcel_single_pass(
+                    pp, p, buffer, archive_flags, initial_size))
             {
                 return true;
             }
@@ -310,6 +318,9 @@ namespace hpx::parcelset {
             arg_size = sizeof(std::int64_t);
             parcels_size = num_parcels;
         }
+
+        std::shared_ptr<serialization::detail::device_chunk_transport>
+            device_sender;
 
         // guard against serialization errors
         try
@@ -389,6 +400,7 @@ namespace hpx::parcelset {
                     serialization::output_archive archive(buffer.data_,
                         archive_flags, &buffer.chunks_, filter.get(),
                         pp.get_zero_copy_serialization_threshold());
+                    archive.enable_credit_tracking();
 
                     // the conduit keeps the parcels (and the memory they
                     // refer to) alive until it has sent their data, and the
@@ -402,6 +414,9 @@ namespace hpx::parcelset {
                             std::make_shared<detail::conduit_keep_alive>(
                                 std::vector<parcel>(ps, ps + parcels_sent),
                                 buffer.conduit_sends_));
+                        auto& transport = archive.get_extra_data<
+                            serialization::detail::device_transport>();
+                        device_sender = transport.transport;
                     }
 
                     if (num_parcels != static_cast<std::size_t>(-1))
@@ -436,10 +451,10 @@ namespace hpx::parcelset {
                             archive.try_get_extra_data<
                                 serialization::detail::preprocess_gid_types>())
                         {
-                            archive
-                                .get_extra_data<serialization::detail::
-                                        preprocess_gid_types>()
-                                .set_split_gids(HPX_MOVE(split_gids));
+                            auto& credit_data = archive.get_extra_data<
+                                serialization::detail::preprocess_gid_types>();
+                            credit_data.set_split_gids(HPX_MOVE(split_gids));
+                            credit_data.track_taken_gids();
                         }
 
                         // The keep-alive buffers of this parcel, matched to
@@ -473,6 +488,17 @@ namespace hpx::parcelset {
 #endif
                     }
                     archive.flush();
+                    if (auto* credit_data = archive.try_get_extra_data<
+                            serialization::detail::preprocess_gid_types>();
+                        credit_data != nullptr && credit_data->has_taken_gids())
+                    {
+                        auto credits =
+                            std::make_shared<detail::message_credits>();
+                        credits->gids_ = credit_data->move_taken_gids();
+                        buffer.message_credits_transferred_ =
+                            credits->receiver_may_own_;
+                        buffer.message_credits_ = HPX_MOVE(credits);
+                    }
                     arg_size = archive.bytes_written();
 
                     // The first pass has counted at most what the parcels
@@ -534,7 +560,21 @@ namespace hpx::parcelset {
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
         buffer.data_point_.num_parcels_ = parcels_sent;
 #endif
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+        if (parcels_sent != 0)
+        {
+            buffer.parcel_id_msb_ = ps[0].parcel_id().get_msb();
+            buffer.parcel_id_lsb_ = ps[0].parcel_id().get_lsb();
+        }
+        buffer.num_parcels_ = parcels_sent;
+#endif
         detail::encode_finalize(buffer, arg_size);
+        if (device_sender != nullptr)
+        {
+            // The payload and its chunk descriptors are complete. A failed
+            // serialization must never leave a device send without a message.
+            device_sender->start_sends();
+        }
 
         return parcels_sent;
     }

@@ -29,7 +29,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/string_util.hpp>
-#include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/threading_base.hpp>
 
 #ifdef __APPLE__
 #include <crt_externs.h>
@@ -117,12 +117,17 @@ namespace hpx::util {
             parent_name_ = rhs.get_parent_name();
             name_ = rhs.get_name();
 
-            entry_map const& e = rhs.get_entries();
+            // copied first: rhs may be one of the sections removed below
+            entry_map const e = rhs.get_entries();
+            section_map s = rhs.get_sections();
+
+            entries_.clear();
+            sections_.clear();
+
             auto const end = e.end();
             for (auto i = e.begin(); i != end; ++i)
                 add_entry(l, i->first, i->first, i->second);
 
-            section_map s = rhs.get_sections();
             auto const send = s.end();
             for (auto si = s.begin(); si != send; ++si)
                 add_section(l, si->first, si->second, get_root());
@@ -891,6 +896,42 @@ namespace hpx::util {
                 }
             }
         }
+
+        // Only recursive entry lookups count towards the depth limit.
+        constexpr std::size_t max_expansion_depth = 64;
+
+        // Not inlined, and with a fence: this keeps the compiler from using the
+        // address of the thread_local variable again, which is wrong after an
+        // HPX thread has moved to another worker thread (see #6540).
+        HPX_NOINLINE std::size_t& expansion_depth() noexcept
+        {
+            HPX_COMPILER_FENCE;
+            thread_local std::size_t depth = 0;
+            return depth;
+        }
+
+        struct expansion_depth_guard
+        {
+            expansion_depth_guard()
+            {
+                std::size_t& depth = expansion_depth();
+                if (depth >= max_expansion_depth)
+                {
+                    // The section is locked here. Don't use
+                    // HPX_THROW_EXCEPTION, it invokes handlers that read the
+                    // runtime configuration, which would lock it again.
+                    throw hpx::exception(hpx::error::bad_parameter,
+                        "section::expand: cyclic reference or too deeply "
+                        "nested ini expansion");
+                }
+                ++depth;
+            }
+
+            ~expansion_depth_guard()
+            {
+                --expansion_depth();
+            }
+        };
     }    // namespace
 
     void section::expand(std::unique_lock<mutex_type>& l, std::string& value,
@@ -928,6 +969,7 @@ namespace hpx::util {
         {
             std::string to_expand = value.substr(begin + 2, end - begin - 2);
             std::string::size_type const colon = find_next(":", to_expand);
+            expansion_depth_guard const guard;
 
             // the entry's value is fully expanded; escaped again, so that
             // its literal "${" and "$[" survive the final unescaping
@@ -1036,6 +1078,7 @@ namespace hpx::util {
                     to_expand == expand_this :
                     to_expand.substr(0, colon) == expand_this)
             {
+                expansion_depth_guard const guard;
                 // stored as it is, so escaped again (see expand_bracket)
                 std::string const inserted =
                     escape_expansions(colon == std::string::npos ?

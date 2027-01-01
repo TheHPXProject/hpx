@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     // clang-format off
@@ -296,6 +298,7 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/scan.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
@@ -307,12 +310,14 @@ namespace hpx {
 #include <hpx/parallel/util/scan_partitioner.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parallel {
 
@@ -381,16 +386,21 @@ namespace hpx::parallel {
 
                 // an iteration of steps 1 and 3 has the size of op called with
                 // the result so far and an element; step 1 reads an element
-                // and writes one, each call waiting for the one before it
-                // (iteration_factors::scan_chain), step 3 updates an element
-                // of dest
-                auto size1 = task_size_of_iteration_into_with<FwdIter2,
-                    iteration_factors::scan_chain, T const&,
+                // and writes one, each call waiting for the one before it, step
+                // 3 updates an element of dest
+                auto const size1 = task_size_of_iteration<ExPolicy, T&,
                     task_size_argument_t<FwdIter1>>(
-                    op, dest, first, count != 0);
-                size1.core_cost = iteration_factors::scan_core_cost;
-                auto const size3 = task_size_of_iteration_updating<T const&,
-                    task_size_argument_t<FwdIter2>>(op, dest);
+                    parts_iteration_cost_v<
+                        sequential_exclusive_scan_n_t<
+                            policy_kind_no_unseq_t<ExPolicy>>,
+                        FwdIter1, FwdIter2, Op>,
+                    op, detail::reads(first, count != 0), detail::writes(dest));
+                auto const size3 = task_size_of_iteration<ExPolicy, T const&,
+                    task_size_argument_t<FwdIter2>>(
+                    parts_iteration_cost_v<
+                        sequential_scan_update_n_t<policy_kind_t<ExPolicy>>,
+                        FwdIter2, Op>,
+                    op, detail::updates(dest));
 
                 // step 1 performs first part of scan algorithm
                 auto f1 = [op, last](zip_iterator part_begin,

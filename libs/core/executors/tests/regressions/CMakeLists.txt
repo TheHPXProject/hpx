@@ -1,5 +1,5 @@
 # Copyright (c) 2021 ETH Zurich
-# Copyright (c) 2022 Hartmut Kaiser
+# Copyright (c) 2022-2026 Hartmut Kaiser
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -13,6 +13,7 @@ set(tests
     fork_join_with_result
     future_then_async_executor
     hierarchical_spawning_7887
+    hierarchical_spawning_annotated
     hierarchical_spawning_failed_launch
     hierarchical_spawning_stacksize
     parallel_executor_1781

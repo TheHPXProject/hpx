@@ -338,6 +338,38 @@ namespace hpx::parallel::detail {
         std::vector<Value> values;
         std::vector<collected_range_slice> slices;
     };
+}    // namespace hpx::parallel::detail
+
+namespace hpx::traits {
+
+    // The results below hold vectors of the values next to vectors of
+    // trivially copyable bookkeeping: they answer as the values do (Key and
+    // Value are complete here, unlike the elements the vector's own answer
+    // has to allow for).
+    template <typename Key>
+    struct needs_preprocessing<
+        hpx::parallel::detail::projected_value_result<Key>>
+      : std::bool_constant<needs_preprocessing_v<Key>>
+    {
+    };
+
+    // get_projected_values returns a vector of them
+    template <typename Key, typename Allocator>
+    struct needs_preprocessing<std::vector<
+        hpx::parallel::detail::projected_value_result<Key>, Allocator>>
+      : std::bool_constant<needs_preprocessing_v<Key>>
+    {
+    };
+
+    template <typename Value>
+    struct needs_preprocessing<
+        hpx::parallel::detail::collected_partition_values<Value>>
+      : std::bool_constant<needs_preprocessing_v<Value>>
+    {
+    };
+}    // namespace hpx::traits
+
+namespace hpx::parallel::detail {
 
     HPX_CXX_EXPORT template <typename LocalIterator>
     struct locality_range_batch

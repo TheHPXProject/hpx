@@ -27,11 +27,13 @@
 #include <hpx/parallel/util/zip_iterator.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -272,24 +274,14 @@ namespace hpx::parallel::detail {
     // Whether an operation on integers gives the same value modulo 2^n
     // whether its operands and its result are wrapped to n bits or not.
     constexpr bool datapar_wraps_modulo(
-        hpx::traits::binary_operation const operation) noexcept
+        hpx::traits::operation const op) noexcept
     {
-        using hpx::traits::binary_operation;
-        return operation == binary_operation::plus ||
-            operation == binary_operation::minus ||
-            operation == binary_operation::multiplies ||
-            operation == binary_operation::bit_and ||
-            operation == binary_operation::bit_or ||
-            operation == binary_operation::bit_xor;
-    }
-
-    constexpr bool datapar_wraps_modulo(
-        hpx::traits::unary_operation const operation) noexcept
-    {
-        using hpx::traits::unary_operation;
-        return operation == unary_operation::negate ||
-            operation == unary_operation::bit_not ||
-            operation == unary_operation::square;
+        using hpx::traits::operation;
+        return op == operation::plus || op == operation::minus ||
+            op == operation::multiplies || op == operation::bit_and ||
+            op == operation::bit_or || op == operation::bit_xor ||
+            op == operation::negate || op == operation::bit_not ||
+            op == operation::square;
     }
 
     // Whether Convert may give a wider integer than T for elements and still
@@ -857,35 +849,37 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // Where the parts of reduce and transform_reduce take the kernel, an
-    // iteration has the kernel's factor (iteration_factors::reduce_kernel)
+    // iteration has the kernel's cost (iteration_factors::reduce_kernel)
     // instead of that of the scalar loop (iteration_factors::reduce
-    // and transform_reduce_binary; see parts_iteration_factor).
+    // and transform_reduce_binary; see parts_iteration_cost).
     template <typename ExPolicy, typename Iter, typename T, typename Reduce>
         requires(
             datapar_reduce_applies<ExPolicy, T, Reduce, hpx::identity, Iter>())
-    struct parts_iteration_factor<sequential_reduce_t<ExPolicy>, Iter, T,
-        Reduce>
+    struct parts_iteration_cost<sequential_reduce_t<ExPolicy>, Iter, T, Reduce>
     {
-        using factor = iteration_factors::reduce_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::reduce_kernel;
     };
 
     template <typename ExPolicy, typename Iter, typename T, typename Reduce,
         typename Convert>
         requires(datapar_reduce_applies<ExPolicy, T, Reduce, Convert, Iter>())
-    struct parts_iteration_factor<sequential_reduce_t<ExPolicy>, Iter, T,
-        Reduce, Convert>
+    struct parts_iteration_cost<sequential_reduce_t<ExPolicy>, Iter, T, Reduce,
+        Convert>
     {
-        using factor = iteration_factors::reduce_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::reduce_kernel;
     };
 
     template <typename ExPolicy, typename Iter1, typename Iter2, typename T,
         typename Reduce, typename Convert>
         requires(datapar_reduce_applies<ExPolicy, T, Reduce, Convert, Iter1,
             Iter2>())
-    struct parts_iteration_factor<sequential_reduce_t<ExPolicy>, Iter1, Iter2,
-        T, Reduce, Convert>
+    struct parts_iteration_cost<sequential_reduce_t<ExPolicy>, Iter1, Iter2, T,
+        Reduce, Convert>
     {
-        using factor = iteration_factors::reduce_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::reduce_kernel;
     };
 
     // Whether the parts of reduce and transform_reduce with ExPolicy on a

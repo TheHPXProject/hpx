@@ -6,10 +6,23 @@
 
 # The task sizes the algorithms give their worker tasks, see
 # task_size_checks.hpp
-set(tests task_sizes_multi_call task_sizes_no_function task_sizes_predicates
-          task_sizes_reduce_merge task_sizes_scans task_sizes_timed
+
+# (the sizes the tests expect follow from HPX's own iteration factors)
+if(HPX_WITH_ITERATION_FACTORS_FILE)
+  return()
+endif()
+
+set(tests
+    task_sizes_arguments
+    task_sizes_multi_call
+    task_sizes_no_function
+    task_sizes_predicates
+    task_sizes_reduce_merge
+    task_sizes_scans
+    task_sizes_timed
 )
 
+set(task_sizes_arguments_PARAMETERS THREADS_PER_LOCALITY 4)
 set(task_sizes_timed_PARAMETERS THREADS_PER_LOCALITY 4)
 set(task_sizes_scans_PARAMETERS THREADS_PER_LOCALITY 4)
 

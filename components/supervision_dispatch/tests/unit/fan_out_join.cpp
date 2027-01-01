@@ -22,14 +22,17 @@
 #include <hpx/hpx_init.hpp>
 #include <hpx/modules/collectives.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/supervision.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <hpx/supervision_dispatch.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -51,6 +54,12 @@ namespace {
 // seeded with event::started. A second fan_out_join() call with the very same
 // peer list must be idempotent, returning the same shadow ids rather than
 // minting duplicates.
+//
+// The shadow has to read as started as soon as fan_out_join() returned, not
+// only once the peer's initial notification has been mirrored here:
+// register_observer() does not wait for that delivery. The test holds every
+// notification this locality's registry receives until the state checks are
+// done, so a join that relies on the mirroring fails them every time.
 void test_fan_out_join_bidirectional()
 {
     std::vector<hpx::id_type> const remote_localities =
@@ -75,17 +84,47 @@ void test_fan_out_join_bidirectional()
 
     HPX_TEST_EQ(peers.size(), remote_localities.size());
 
-    std::vector<hpx::supervision::discovered_peer> const joined =
-        hpx::supervision::fan_out_join(local_registry, peers);
+    // Bounded, so that a notification a join waits for cannot hold the test
+    // forever. A hold that ends before the release lets the mirroring supply
+    // the state the checks look at, so it fails the test. The hook runs on
+    // other threads, possibly after this function returned: the flag is
+    // shared with it.
+    hpx::promise<void> release_mirroring;
+    hpx::shared_future<void> mirroring_released =
+        release_mirroring.get_future().share();
+    auto const hold_timed_out = std::make_shared<std::atomic<bool>>(false);
+    hpx::supervision::testing::set_lifecycle_observer_hook_for_testing(
+        [mirroring_released, hold_timed_out] {
+            if (mirroring_released.wait_for(std::chrono::seconds(5)) !=
+                hpx::future_status::ready)
+            {
+                hold_timed_out->store(true);
+            }
+        });
 
-    HPX_TEST_EQ(joined.size(), peers.size());
-    for (hpx::supervision::discovered_peer const& peer : joined)
+    std::vector<hpx::supervision::discovered_peer> joined;
     {
-        HPX_TEST_NEQ(peer.locality, hpx::invalid_id);
+        auto release = hpx::experimental::scope_exit([&]() noexcept {
+            hpx::supervision::testing::set_lifecycle_observer_hook_for_testing(
+                {});
+            release_mirroring.set_value();
+        });
 
-        auto const state = hpx::supervision::query_state(peer.locality);
-        HPX_TEST(state.last_event == hpx::supervision::event::started);
+        joined = hpx::supervision::fan_out_join(local_registry, peers);
+
+        HPX_TEST_EQ(joined.size(), peers.size());
+        for (hpx::supervision::discovered_peer const& peer : joined)
+        {
+            HPX_TEST_NEQ(peer.locality, hpx::invalid_id);
+
+            auto const state = hpx::supervision::query_state(peer.locality);
+            HPX_TEST(state.last_event == hpx::supervision::event::started);
+        }
     }
+
+    // A hold can only time out before the release above, so the flag is final
+    // here.
+    HPX_TEST(!hold_timed_out->load());
 
     hpx::distributed::barrier::synchronize();
 

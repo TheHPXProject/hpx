@@ -20,6 +20,7 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/io_service.hpp>
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/thread_support.hpp>
@@ -33,10 +34,12 @@
 #include <hpx/parcelset/detail/parcel_await.hpp>
 #include <hpx/parcelset/device_conduit.hpp>
 #include <hpx/parcelset/encode_parcels.hpp>
+#include <hpx/parcelset/parcelhandler.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <exception>
@@ -52,6 +55,13 @@
 
 #include <hpx/config/warnings_prefix.hpp>
 
+// parcelport_impl is meant for the parcelports in the HPX libraries: anywhere
+// else MSVC expects to find its instantiation in these. Only a test with a
+// parcelport of its own defines this (see resend_queued_parcels.cpp).
+#if !defined(HPX_PARCELPORT_IMPL_EXPORT)
+#define HPX_PARCELPORT_IMPL_EXPORT HPX_EXPORT
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parcelset {
 
@@ -60,7 +70,7 @@ namespace hpx::parcelset {
     struct connection_handler_traits;
 
     HPX_CXX_EXPORT template <typename ConnectionHandler>
-    class HPX_EXPORT parcelport_impl : public parcelport
+    class HPX_PARCELPORT_IMPL_EXPORT parcelport_impl : public parcelport
     {
         using connection = typename connection_handler_traits<
             ConnectionHandler>::connection_type;
@@ -180,6 +190,24 @@ namespace hpx::parcelset {
                 (std::numeric_limits<std::size_t>::max)());
         }
 
+        static std::chrono::milliseconds flush_timeout(
+            util::runtime_configuration const& ini)
+        {
+            std::string key("hpx.parcel.");
+            key += connection_handler_type();
+
+            auto const value = hpx::util::get_entry_as<std::size_t>(
+                ini, key + ".flush_timeout", 30000);
+            constexpr std::size_t maximum = 600000;
+            if (value > maximum)
+            {
+                LPT_(warning).format(
+                    "{}.flush_timeout={} exceeds {} ms; using {} ms", key,
+                    value, maximum, maximum);
+            }
+            return std::chrono::milliseconds((std::min) (value, maximum));
+        }
+
     public:
         // NOLINTBEGIN(bugprone-crtp-constructor-accessibility)
 
@@ -200,6 +228,7 @@ namespace hpx::parcelset {
           , max_background_thread_(max_background_threads(ini))
           , fast_path_(
                 hpx::util::get_entry_as<int>(ini, "hpx.parcel.fast_path", -1))
+          , flush_timeout_(flush_timeout(ini))
         {
             std::string const endian_out =
                 get_config_entry("hpx.parcel.endian_out",
@@ -327,16 +356,31 @@ namespace hpx::parcelset {
             // empty
             hpx::util::yield_while(
                 [this, hpx_threads_run]() {
-                    return operations_in_flight_ != 0 ||
+                    bool const pending = operations_in_flight_ != 0 ||
                         (hpx_threads_run && sends_on_hpx_threads_ != 0) ||
                         get_pending_parcels_count(false) != 0;
+                    if (pending)
+                    {
+                        progress_while_flushing();
+                    }
+                    return pending;
                 },
                 "parcelport_impl::flush_parcels");
         }
 
         void stop(bool blocking = true) override
         {
-            flush_parcels();
+            if constexpr (requires(ConnectionHandler& handler) {
+                              handler.abort_outgoing_connections(
+                                  std::error_code{});
+                          })
+            {
+                flush_parcels_for_shutdown();
+            }
+            else
+            {
+                flush_parcels();
+            }
 
             if (blocking)
             {
@@ -355,17 +399,17 @@ namespace hpx::parcelset {
         }
 
     public:
-        void put_parcel(
-            locality const& dest, parcel p, write_handler_type f) override
+        void put_parcel(locality const& dest, parcel p,
+            write_handler_type f) noexcept override
         {
             HPX_ASSERT(dest.type() == type());
 
             if (parcelset::locality_was_disconnected(
                     p.destination_locality_id()))
             {
-                f(std::error_code(make_system_error_code(
-                      hpx::error::locality_was_disconnected)),
-                    p);
+                detail::complete_with_error(p, f,
+                    std::error_code(make_system_error_code(
+                        hpx::error::locality_was_disconnected)));
                 return;
             }
 
@@ -386,14 +430,14 @@ namespace hpx::parcelset {
                 }
             }
 
-            // We create a shared pointer of the parcels_await object since it
-            // needs to be kept alive as long as there are futures not ready
-            // or GIDs to be split. This is necessary to preserve the identity
-            // of the 'this' pointer.
             // the same flags as for the real serialization (encode_parcels)
             std::uint32_t const flags = archive_flags_ |
                 detail::device_conduit_flags(
                     *this, p.destination_locality_id());
+
+            // Preprocess the parcel, waiting for the futures it refers to if
+            // needed, then hand it to the sender or the queue. Whatever goes
+            // wrong reaches f (see parcel_await_apply).
             detail::parcel_await_apply(
                 HPX_MOVE(p), HPX_MOVE(f), flags,
                 [this, dest](parcel&& p, write_handler_type&& f) {
@@ -401,27 +445,22 @@ namespace hpx::parcelset {
                             ConnectionHandler>::send_immediate_parcels::value &&
                         can_send_immediate_impl(dest))
                     {
+                        // throws only before the sender took the parcel
                         send_immediate_impl(dest, &f, &p, 1);
+                        return;
                     }
-                    else
-                    {
-                        // enqueue the outgoing parcel ...
-                        enqueue_parcel(dest, HPX_MOVE(p), HPX_MOVE(f));
-                        get_connection_and_send_parcels(dest);
-                    }
+
+                    // stores the parcel and its handler, or throws
+                    enqueue_parcel(dest, HPX_MOVE(p), HPX_MOVE(f));
+                    send_queued_parcels(dest);
                 },
                 this->get_zero_copy_serialization_threshold());
         }
 
         void put_parcels(locality const& dest, std::vector<parcel> parcels,
-            std::vector<write_handler_type> handlers) override
+            std::vector<write_handler_type> handlers) noexcept override
         {
-            if (parcels.size() != handlers.size())
-            {
-                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "parcelport::put_parcels",
-                    "mismatched number of parcels and handlers");
-            }
+            HPX_ASSERT(parcels.size() == handlers.size());
 
 #if defined(HPX_DEBUG)
             // make sure all parcels go to the same locality
@@ -441,23 +480,19 @@ namespace hpx::parcelset {
             if (parcelset::locality_was_disconnected(
                     parcels[0].destination_locality_id()))
             {
-                auto const e = std::error_code(make_system_error_code(
-                    hpx::error::locality_was_disconnected));
-                for (std::size_t i = 0; i != parcels.size(); ++i)
-                {
-                    handlers[i](e, parcels[i]);
-                }
+                detail::complete_with_error(parcels, handlers,
+                    std::error_code(make_system_error_code(
+                        hpx::error::locality_was_disconnected)));
                 return;
             }
 
-            // We create a shared pointer of the parcels_await object since it
-            // needs to be kept alive as long as there are futures not ready
-            // or GIDs to be split. This is necessary to preserve the identity
-            // of the 'this' pointer.
             // the same flags as for the real serialization (encode_parcels)
             std::uint32_t const flags = archive_flags_ |
                 detail::device_conduit_flags(
                     *this, parcels[0].destination_locality_id());
+
+            // as in put_parcel: whatever goes wrong reaches the handlers the
+            // sender or the queue didn't take (see parcels_await_apply)
             detail::parcels_await_apply(
                 HPX_MOVE(parcels), HPX_MOVE(handlers), flags,
                 [this, dest](std::vector<parcel>&& parcels,
@@ -468,13 +503,13 @@ namespace hpx::parcelset {
                     {
                         send_immediate_impl(dest, handlers.data(),
                             parcels.data(), parcels.size());
+                        return;
                     }
-                    else
-                    {
-                        enqueue_parcels(
-                            dest, HPX_MOVE(parcels), HPX_MOVE(handlers));
-                        get_connection_and_send_parcels(dest);
-                    }
+
+                    // stores all parcels and handlers, or throws
+                    enqueue_parcels(
+                        dest, HPX_MOVE(parcels), HPX_MOVE(handlers));
+                    send_queued_parcels(dest);
                 },
                 this->get_zero_copy_serialization_threshold());
         }
@@ -498,6 +533,19 @@ namespace hpx::parcelset {
             return do_background_work_impl(num_thread, mode);
         }
 
+        // Whether this parcelport is being stopped and has waited long enough
+        // for its parcels (see flush_parcels_for_shutdown). A connection
+        // handler that retries a send in a loop has to end that loop then: the
+        // flush drives the background work itself, and couldn't see the end of
+        // its time limit otherwise.
+        bool flush_has_timed_out() const noexcept
+        {
+            auto const deadline =
+                flush_deadline_.load(std::memory_order_acquire);
+            return deadline != no_deadline &&
+                std::chrono::steady_clock::now().time_since_epoch() >= deadline;
+        }
+
         /// support enable_shared_from_this
         std::shared_ptr<parcelport_impl> shared_from_this()
         {
@@ -512,6 +560,154 @@ namespace hpx::parcelset {
         }
 
     protected:
+        void fail_all_pending_parcels()
+        {
+            std::vector<locality> destinations;
+            {
+                std::lock_guard l(mtx_);
+                destinations.reserve(pending_parcels_.size());
+                for (auto const& entry : pending_parcels_)
+                {
+                    destinations.push_back(entry.first);
+                }
+            }
+            for (locality const& dest : destinations)
+            {
+                fail_pending_parcels(dest);
+            }
+        }
+
+        // The messages that the connection handler has taken and not finished
+        // yet, if it counts them (pending_sends()). Those that are sent
+        // immediately are counted nowhere else.
+        std::size_t pending_sends_impl()
+        {
+            if constexpr (requires(ConnectionHandler& handler) {
+                              handler.pending_sends();
+                          })
+            {
+                return connection_handler().pending_sends();
+            }
+            else
+            {
+                return 0;
+            }
+        }
+
+        // Goes down when a send completes, unless the next one was started
+        // since (see completed_sends_). A message may be counted twice, which
+        // makes no difference for that.
+        std::size_t outstanding_sends()
+        {
+            return static_cast<std::size_t>(
+                       static_cast<long>(operations_in_flight_)) +
+                pending_sends_impl();
+        }
+
+        // Flush the parcels before the connection handler is stopped, but not
+        // longer than flush_timeout: a peer that doesn't respond anymore must
+        // not keep this locality from stopping. What isn't sent by then is
+        // given up by the connection handler:
+        //
+        //   void abort_outgoing_connections(std::error_code const& reason);
+        //
+        // has to complete the post-processing handlers of all messages it has
+        // taken, and their write handlers as soon as the memory the parcels
+        // refer to isn't used anymore. It is called repeatedly until nothing
+        // is pending.
+        void flush_parcels_for_shutdown()
+        {
+            if (flush_timeout_.count() == 0)
+            {
+                flush_parcels();
+                return;
+            }
+            bool const hpx_threads_run = threads::get_self_ptr() != nullptr;
+            auto const pending = [this, hpx_threads_run] {
+                // A queue removal and its handler reservation are observed
+                // together. A finishing sender can also requeue a partial batch.
+                std::lock_guard l(mtx_);
+                return operations_in_flight_ != 0 ||
+                    (hpx_threads_run && sends_on_hpx_threads_ != 0) ||
+                    !parcel_destinations_.empty() || pending_sends_impl() != 0;
+            };
+            auto const restart_time_limit = [this] {
+                flush_deadline_.store(
+                    std::chrono::steady_clock::now().time_since_epoch() +
+                        flush_timeout_,
+                    std::memory_order_release);
+            };
+            restart_time_limit();
+            std::size_t outstanding = outstanding_sends();
+            std::size_t completed =
+                completed_sends_.load(std::memory_order_relaxed);
+            hpx::util::yield_while(
+                [&] {
+                    if (!pending())
+                    {
+                        return false;
+                    }
+                    progress_while_flushing();
+
+                    // A connection handler that does background work isn't
+                    // stuck as long as its sends complete: the time limit
+                    // starts again with each of them, so that parcels that
+                    // are merely slow aren't given up.
+                    if constexpr (connection_handler_traits<ConnectionHandler>::
+                                      do_background_work::value)
+                    {
+                        std::size_t const now_outstanding = outstanding_sends();
+                        std::size_t const now_completed =
+                            completed_sends_.load(std::memory_order_relaxed);
+                        if (now_outstanding < outstanding ||
+                            now_completed != completed)
+                        {
+                            restart_time_limit();
+                        }
+                        outstanding = now_outstanding;
+                        completed = now_completed;
+                    }
+                    return !flush_has_timed_out();
+                },
+                "parcelport_impl::flush_parcels_for_shutdown");
+            if (!pending())
+            {
+                return;
+            }
+
+            LPT_(warning).format(
+                "parcelport {}: giving up on the parcels that weren't sent "
+                "within {} ms while stopping",
+                type(), flush_timeout_.count());
+
+            // Close admission before taking the first connection snapshot. A
+            // sender that passed admission already has a counted operation.
+            {
+                std::lock_guard l(mtx_);
+                if (!flush_abort_reason_)
+                {
+                    flush_abort_reason_ = hpx::tolerate_node_faults() ?
+                        std::error_code(make_system_error_code(
+                            hpx::error::locality_was_disconnected,
+                            hpx::throwmode::lightweight)) :
+                        std::make_error_code(std::errc::timed_out);
+                }
+                aborting_flush_.store(true, std::memory_order_release);
+            }
+
+            // An admitted sender can create a connection after an earlier
+            // snapshot. Keep aborting connections until all admitted sends
+            // (and their ACK reads, for TCP) have completed.
+            do
+            {
+                connection_handler().abort_outgoing_connections(
+                    flush_abort_reason_);
+                fail_all_pending_parcels();
+                hpx::execution_base::this_thread::yield(
+                    "parcelport_impl::flush_parcels_for_shutdown_cancelled");
+            } while (pending());
+        }
+
         template <typename F>
         bool reschedule_on_thread(
             F&& f, threads::thread_schedule_state state, char const* funcname)
@@ -540,11 +736,57 @@ namespace hpx::parcelset {
             return true;
         }
 
-        // Complete the parcels still queued for loc with
-        // locality_was_disconnected: no connection to loc will be made
-        // anymore, so nothing else would send or complete them.
+        // Whether a connection handler whose peers come and go has lost its
+        // link to loc: it would fail every message to it. It says so by
+        // providing is_link_lost(locality const&). This isn't the same as
+        // can_connect: a peer that is leaving takes no new parcels, but those
+        // queued for it can still be sent.
+        bool is_link_lost_impl([[maybe_unused]] locality const& loc)
+        {
+            if constexpr (requires(
+                              ConnectionHandler& ch) { ch.is_link_lost(loc); })
+            {
+                return connection_handler().is_link_lost(loc);
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        // Take care of parcels for loc that weren't handed to the sender. If
+        // this parcelport has lost its link to loc, another one may still
+        // reach it: the parcel handler sends them through that one. Otherwise
+        // they complete with ec.
+        void resend_or_complete(locality const& loc,
+            std::vector<parcel>&& parcels,
+            std::vector<write_handler_type>&& handlers,
+            std::error_code const& ec = make_system_error_code(
+                hpx::error::locality_was_disconnected)) noexcept
+        {
+            // no parcel handler is left if the runtime has ended already
+            if (parcelhandler* ph = get_parcel_handler_ptr();
+                ph != nullptr && is_link_lost_impl(loc))
+            {
+                ph->resend_parcels(
+                    *this, HPX_MOVE(parcels), HPX_MOVE(handlers), ec);
+                return;
+            }
+            detail::complete_with_error(parcels, handlers, ec);
+        }
+
+        // Take the parcels still queued for loc out of the queue: no
+        // connection to loc will be made anymore, so nothing else would send
+        // or complete them. They go through another parcelport if one reaches
+        // loc, or complete with locality_was_disconnected (see
+        // resend_or_complete).
         void fail_pending_parcels(locality const& loc)
         {
+            // A write handler running on an HPX thread may suspend.
+            hpx::util::atomic_count& in_progress =
+                threads::get_self_ptr() != nullptr ? sends_on_hpx_threads_ :
+                                                     operations_in_flight_;
+            std::error_code abort_reason;
             std::vector<parcel> parcels;
             std::vector<write_handler_type> handlers;
 
@@ -557,6 +799,8 @@ namespace hpx::parcelset {
                 if (it == pending_parcels_.end())
                     return;
 
+                ++in_progress;
+                abort_reason = flush_abort_reason_;
                 std::swap(parcels, hpx::get<0>(it->second));
                 std::swap(handlers, hpx::get<1>(it->second));
                 pending_parcels_.erase(it);
@@ -566,22 +810,26 @@ namespace hpx::parcelset {
                     HPX_ASSERT(0 !=
                         num_parcel_destinations_.load(
                             std::memory_order_relaxed));
-                    --num_parcel_destinations_;
+                    num_parcel_destinations_.fetch_sub(
+                        1, std::memory_order_relaxed);
                 }
             }
 
-            HPX_ASSERT(handlers.size() == parcels.size());
-            for (std::size_t i = 0; i != parcels.size(); ++i)
-            {
-                handlers[i](std::error_code(make_system_error_code(
-                                hpx::error::locality_was_disconnected)),
-                    parcels[i]);
-            }
+            // doesn't throw, whatever the handlers do: the mailbox parcelports
+            // call this from a noexcept reset of a peer (see
+            // mailbox::peer_reset)
+            auto finish_operation = hpx::experimental::scope_exit(
+                [&in_progress] { --in_progress; });
+            if (abort_reason)
+                detail::complete_with_error(parcels, handlers, abort_reason);
+            else
+                resend_or_complete(loc, HPX_MOVE(parcels), HPX_MOVE(handlers));
         }
 
     public:
         // Cache specific functionality
-        void remove_from_connection_cache_delayed(locality const& loc)
+        void remove_from_connection_cache_delayed(
+            locality const& loc, bool const forced)
         {
             fail_pending_parcels(loc);
 
@@ -594,26 +842,29 @@ namespace hpx::parcelset {
                 connection_handler().reschedule_on_thread(
                     util::deferred_call(
                         &parcelport_impl::remove_from_connection_cache, this,
-                        loc),
+                        loc, forced),
                     threads::thread_schedule_state::pending,
                     "remove_from_connection_cache_delayed");
             }
         }
 
-        void remove_from_connection_cache(locality const& loc) override
+        // A connection tells when the other side is done, so whether the
+        // locality left or was forced out makes no difference here.
+        void remove_from_connection_cache(
+            locality const& loc, bool const forced) override
         {
             if (hpx::threads::get_self_ptr() == nullptr)
             {
                 connection_handler().reschedule_on_thread(
                     util::deferred_call(
                         &parcelport_impl::remove_from_connection_cache_delayed,
-                        this, loc),
+                        this, loc, forced),
                     threads::thread_schedule_state::pending,
                     "remove_from_connection_cache");
             }
             else
             {
-                remove_from_connection_cache_delayed(loc);
+                remove_from_connection_cache_delayed(loc, forced);
             }
         }
 
@@ -694,6 +945,26 @@ namespace hpx::parcelset {
             }
         }
 
+        // The parcels of a connection handler that does background work move
+        // on only through it: trigger_pending_work hands the queued ones over,
+        // the connection handler progresses its transport (and may complete
+        // the parcels to a destination that has gone away). The worker
+        // threads do it, but none may be left when flush_parcels runs: the
+        // runtime stops the parcelports on the main thread once the thread
+        // manager has stopped, and the parcels its last threads sent (e.g. a
+        // termination detection token) would wait forever. So the flush
+        // drives the background work itself, as the first worker thread
+        // would. A connection handler with io threads of its own (e.g. TCP)
+        // doesn't need it.
+        void progress_while_flushing()
+        {
+            if constexpr (connection_handler_traits<
+                              ConnectionHandler>::do_background_work::value)
+            {
+                do_background_work(0, parcelport_background_mode::all);
+            }
+        }
+
         bool do_background_work_impl([[maybe_unused]] std::size_t num_thread,
             [[maybe_unused]] parcelport_background_mode mode)
         {
@@ -729,19 +1000,30 @@ namespace hpx::parcelset {
         // free again. Until the parcelport is initialized (bootstrap is
         // over), nothing would send queued parcels: the worker threads don't
         // run yet, so the (early) parcels are always sent right away then.
+        //
+        // If the link to the destination is lost, its parcels are queued as
+        // well: get_connection_and_send_parcels hands them on to another
+        // parcelport. The parcel handler may have chosen this one before it
+        // knew (see parcelhandler::reachability_changed), or the parcel had to
+        // wait for futures meanwhile.
         bool can_send_immediate_impl(locality const& dest)
         {
             if constexpr (connection_handler_traits<
                               ConnectionHandler>::send_immediate_parcels::value)
             {
+                if (!initialized_.load(std::memory_order_acquire))
+                {
+                    return connection_handler().can_send_immediate();
+                }
+                if (is_link_lost_impl(dest))
+                {
+                    return false;
+                }
+
                 if constexpr (requires(ConnectionHandler& ch) {
                                   ch.can_send_immediate(dest);
                               })
                 {
-                    if (!initialized_.load(std::memory_order_acquire))
-                    {
-                        return connection_handler().can_send_immediate();
-                    }
                     return connection_handler().can_send_immediate(dest);
                 }
                 else
@@ -766,22 +1048,29 @@ namespace hpx::parcelset {
                 "This parcelport is not suitable for the connectionless "
                 "version of send_immediate!");
 
-            std::vector<parcel> parcels;
-            std::vector<write_handler_type> handlers;
             if (fs == nullptr)
             {
                 HPX_ASSERT(ps == nullptr);
                 HPX_ASSERT(num_parcels == 0u);
 
+                std::vector<parcel> parcels;
+                std::vector<write_handler_type> handlers;
                 if (!dequeue_parcels(dest_, parcels, handlers))
                 {
                     return;
                 }
 
-                ps = parcels.data();
-                fs = handlers.data();
-                num_parcels = parcels.size();
-                HPX_ASSERT(parcels.size() == handlers.size());
+                // the parcels left the queue: if sending them fails, the
+                // handlers the sender didn't take get the error
+                hpx::detail::try_catch_exception_ptr(
+                    [&] {
+                        send_immediate_impl_connectionless(dest_,
+                            handlers.data(), parcels.data(), parcels.size());
+                    },
+                    [&](std::exception_ptr const& ep) {
+                        detail::complete_with_error(parcels, handlers, ep);
+                    });
+                return;
             }
 
             // encode the parcels
@@ -798,24 +1087,16 @@ namespace hpx::parcelset {
                     detail::call_for_each::parcels_type(
                         std::make_move_iterator(ps),
                         std::make_move_iterator(ps + encoded_parcels)),
-                    HPX_MOVE(buffer.conduit_sends_));
+                    HPX_MOVE(buffer.conduit_sends_),
+                    HPX_MOVE(buffer.message_credits_));
 
-            if (connection_handler().send_immediate(
-                    this, dest_, HPX_MOVE(buffer), HPX_MOVE(callback_fn)))
-            {
-                // we don't propagate errors for now
-            }
+            hand_to_sender(dest_, HPX_MOVE(buffer), callback_fn);
 
-            if (num_parcels != encoded_parcels && fs != nullptr)
+            if (num_parcels != encoded_parcels)
             {
-                std::vector<parcel> overflow_parcels(
-                    std::make_move_iterator(ps + encoded_parcels),
-                    std::make_move_iterator(ps + num_parcels));
-                std::vector<write_handler_type> overflow_handlers(
-                    std::make_move_iterator(fs + encoded_parcels),
-                    std::make_move_iterator(fs + num_parcels));
-                enqueue_parcels(dest_, HPX_MOVE(overflow_parcels),
-                    HPX_MOVE(overflow_handlers));
+                enqueue_overflow(dest_, ps + encoded_parcels,
+                    fs + encoded_parcels, num_parcels - encoded_parcels,
+                    encoded_parcels != 0);
             }
         }
 
@@ -874,7 +1155,8 @@ namespace hpx::parcelset {
                             handler_type::parcels_type(
                                 std::make_move_iterator(ps),
                                 std::make_move_iterator(ps + encoded_parcels)),
-                            HPX_MOVE(encoded_buffer.conduit_sends_)),
+                            HPX_MOVE(encoded_buffer.conduit_sends_),
+                            HPX_MOVE(encoded_buffer.message_credits_)),
                         sender, addr, encoded_buffer))
                 {
                     // we don't propagate errors for now
@@ -882,15 +1164,74 @@ namespace hpx::parcelset {
             }
             if (num_parcels != encoded_parcels && fs != nullptr)
             {
-                std::vector<parcel> overflow_parcels(
-                    std::make_move_iterator(ps + encoded_parcels),
-                    std::make_move_iterator(ps + num_parcels));
-                std::vector<write_handler_type> overflow_handlers(
-                    std::make_move_iterator(fs + encoded_parcels),
-                    std::make_move_iterator(fs + num_parcels));
-                enqueue_parcels(dest_, HPX_MOVE(overflow_parcels),
-                    HPX_MOVE(overflow_handlers));
+                enqueue_overflow(dest_, ps + encoded_parcels,
+                    fs + encoded_parcels, num_parcels - encoded_parcels,
+                    encoded_parcels != 0);
             }
+        }
+
+        // Hand encoded parcels to the sender. A sender that throws before it
+        // took the callback leaves it here: it is called with the error, so
+        // the handlers it holds are completed exactly once either way. This
+        // doesn't throw, the parcels were taken already.
+        template <typename Buffer, typename Callback>
+        void hand_to_sender(locality const& dest, Buffer&& buffer,
+            Callback& callback_fn) noexcept
+        {
+            hpx::detail::try_catch_exception_ptr(
+                [&] {
+                    // every sender returns true, errors reach the callback
+                    static_cast<void>(connection_handler().send_immediate(this,
+                        dest, HPX_FORWARD(Buffer, buffer),
+                        HPX_MOVE(callback_fn)));
+                },
+                [&](std::exception_ptr const& ep) {
+                    if (!callback_fn)
+                    {
+                        detail::report_and_log_error(ep, [&] {
+                            return hpx::util::format(
+                                "parcelport: the sender threw after it took "
+                                "the parcels: {}",
+                                hpx::get_error_what(ep));
+                        });
+                        return;
+                    }
+
+                    // moved out first, so that it can't run twice
+                    Callback cb = HPX_MOVE(callback_fn);
+                    hpx::detail::try_catch_exception_ptr(
+                        [&] { cb(make_error_code(ep)); },
+                        [&](std::exception_ptr const& e) {
+                            detail::report_and_log_error(e, [&] {
+                                return hpx::util::format(
+                                    "parcelport: completing parcels with an "
+                                    "error failed: {}",
+                                    hpx::get_error_what(e));
+                            });
+                        });
+                });
+        }
+
+        // Queue the parcels that didn't fit into the message just sent. If
+        // that fails and nothing was sent, the error is thrown (the caller
+        // still holds all parcels). Otherwise the parcels were taken, and
+        // their handlers get the error.
+        void enqueue_overflow(locality const& dest, parcel* ps,
+            write_handler_type* fs, std::size_t const count,
+            bool const some_sent)
+        {
+            hpx::detail::try_catch_exception_ptr(
+                [&] { enqueue_parcels(dest, ps, fs, count); },
+                [&](std::exception_ptr const& ep) {
+                    if (!some_sent)
+                    {
+                        std::rethrow_exception(ep);
+                    }
+                    for (std::size_t i = 0; i != count; ++i)
+                    {
+                        detail::complete_with_error(ps[i], fs[i], ep);
+                    }
+                });
         }
 
         void send_immediate_impl([[maybe_unused]] locality const& dest_,
@@ -971,64 +1312,64 @@ namespace hpx::parcelset {
         }
 
         ///////////////////////////////////////////////////////////////////////
-        void enqueue_parcel(
-            locality const& locality_id, parcel&& p, write_handler_type&& f)
+        // Make room for count more elements in v. The capacity at least
+        // doubles when it grows: a destination whose parcels stay queued would
+        // otherwise move all of them again for each new one, under mtx_.
+        template <typename Vector>
+        static void reserve_more(Vector& v, std::size_t const count)
         {
-            using mapped_type = pending_parcels_map::mapped_type;
+            std::size_t const needed = v.size() + count;
+            if (needed > v.capacity())
+            {
+                v.reserve((std::max) (needed, 2 * v.capacity()));
+            }
+        }
 
+    protected:
+        // Queue count parcels and their handlers for locality_id. Everything
+        // that may throw comes before anything is moved: if this throws, the
+        // caller still holds all of them.
+        void enqueue_parcels(locality const& locality_id, parcel* ps,
+            write_handler_type* fs, std::size_t const count)
+        {
             std::unique_lock const l(mtx_);
 
             [[maybe_unused]] util::ignore_while_checking il(&l);
 
-            mapped_type& e = pending_parcels_[locality_id];
-            hpx::get<0>(e).push_back(HPX_MOVE(p));
-            hpx::get<1>(e).push_back(HPX_MOVE(f));
+            auto& e = pending_parcels_[locality_id];
+            auto& parcels = hpx::get<0>(e);
+            auto& handlers = hpx::get<1>(e);
+            HPX_ASSERT(parcels.size() == handlers.size());
 
-            ++num_parcel_destinations_;
-            if (!parcel_destinations_.insert(locality_id).second)
+            reserve_more(parcels, count);
+            reserve_more(handlers, count);
+            bool const inserted =
+                parcel_destinations_.insert(locality_id).second;
+
+            std::move(ps, ps + count, std::back_inserter(parcels));
+            std::move(fs, fs + count, std::back_inserter(handlers));
+
+            if (inserted)
             {
-                --num_parcel_destinations_;
+                num_parcel_destinations_.fetch_add(
+                    1, std::memory_order_relaxed);
             }
+        }
+
+    private:
+        void enqueue_parcel(
+            locality const& locality_id, parcel&& p, write_handler_type&& f)
+        {
+            enqueue_parcels(locality_id, &p, &f, 1);
         }
 
         void enqueue_parcels(locality const& locality_id,
             std::vector<parcel>&& parcels,
             std::vector<write_handler_type>&& handlers)
         {
-            using mapped_type = pending_parcels_map::mapped_type;
-
-            std::unique_lock const l(mtx_);
-
-            [[maybe_unused]] util::ignore_while_checking il(&l);
-
             HPX_ASSERT(parcels.size() == handlers.size());
-
-            mapped_type& e = pending_parcels_[locality_id];
-            if (hpx::get<0>(e).empty())
-            {
-                HPX_ASSERT(hpx::get<1>(e).empty());
-                std::swap(hpx::get<0>(e), parcels);
-                std::swap(hpx::get<1>(e), handlers);
-            }
-            else
-            {
-                HPX_ASSERT(hpx::get<0>(e).size() == hpx::get<1>(e).size());
-                std::size_t const new_size =
-                    hpx::get<0>(e).size() + parcels.size();
-                hpx::get<0>(e).reserve(new_size);
-
-                std::move(parcels.begin(), parcels.end(),
-                    std::back_inserter(hpx::get<0>(e)));
-                hpx::get<1>(e).reserve(new_size);
-                std::move(handlers.begin(), handlers.end(),
-                    std::back_inserter(hpx::get<1>(e)));
-            }
-
-            ++num_parcel_destinations_;
-            if (!parcel_destinations_.insert(locality_id).second)
-            {
-                --num_parcel_destinations_;
-            }
+            enqueue_parcels(
+                locality_id, parcels.data(), handlers.data(), parcels.size());
         }
 
         // With wait, this waits for the lock instead of giving up when
@@ -1077,7 +1418,7 @@ namespace hpx::parcelset {
 
             HPX_ASSERT(
                 0 != num_parcel_destinations_.load(std::memory_order_relaxed));
-            --num_parcel_destinations_;
+            num_parcel_destinations_.fetch_sub(1, std::memory_order_relaxed);
 
             return true;
         }
@@ -1150,7 +1491,21 @@ namespace hpx::parcelset {
         // the usual path: the destination can't take it now, the parcel has a
         // serialization filter, or a value in it needs the preprocessing pass
         // (also data a device conduit moves, see encode_parcel_optimistic).
+        // Whether the parcel was taken care of: sent, or completed with the
+        // error that stopped it. It is taken only once nothing can fail
+        // anymore, so f is intact for that.
         bool try_send_fast(
+            locality const& dest, parcel& p, write_handler_type& f) noexcept
+        {
+            return hpx::detail::try_catch_exception_ptr(
+                [&] { return try_send_fast_impl(dest, p, f); },
+                [&](std::exception_ptr const& ep) {
+                    detail::complete_with_error(p, f, ep);
+                    return true;
+                });
+        }
+
+        bool try_send_fast_impl(
             locality const& dest, parcel& p, write_handler_type& f)
         {
             if (!can_send_immediate_impl(dest))
@@ -1171,8 +1526,18 @@ namespace hpx::parcelset {
                 static_cast<int>(detail::device_conduit_flags(
                     *this, p.destination_locality_id()));
 
+            // A parcelport may say how large to make the buffer at first,
+            // e.g. what it sends in one go (encode_buffer_size)
+            std::size_t initial_size = 512;
+            if constexpr (requires(
+                              ConnectionHandler& h) { h.encode_buffer_size(); })
+            {
+                initial_size = connection_handler().encode_buffer_size();
+            }
+
             typename ConnectionHandler::sender_type::parcel_buffer_type buffer;
-            if (!encode_parcel_optimistic(*this, p, buffer, flags))
+            if (!encode_parcel_optimistic(
+                    *this, p, buffer, flags, initial_size))
             {
                 return false;
             }
@@ -1188,15 +1553,55 @@ namespace hpx::parcelset {
                 callback_fn = detail::call_for_each(
                     HPX_MOVE(handlers), HPX_MOVE(parcels));
 
-            connection_handler().send_immediate(
-                this, dest, HPX_MOVE(buffer), HPX_MOVE(callback_fn));
+            hand_to_sender(dest, HPX_MOVE(buffer), callback_fn);
             return true;
+        }
+
+        ///////////////////////////////////////////////////////////////////////
+        // Start sending the parcels queued for dest. This doesn't throw, the
+        // parcels were taken: a failure before they left the queue leaves
+        // them there for the next attempt (background work, the next parcel
+        // for dest), one after that goes to their handlers.
+        void send_queued_parcels(locality const& dest) noexcept
+        {
+            hpx::detail::try_catch_exception_ptr(
+                [&] { get_connection_and_send_parcels(dest); },
+                [&](std::exception_ptr const& ep) {
+                    detail::log_error([&] {
+                        return hpx::util::format(
+                            "parcelport: sending queued parcels failed, they "
+                            "stay queued: {}",
+                            hpx::get_error_what(ep));
+                    });
+                });
         }
 
         ///////////////////////////////////////////////////////////////////////
         void get_connection_and_send_parcels(
             locality const& locality_id, bool /* background */ = false)
         {
+            if (aborting_flush_.load(std::memory_order_acquire))
+            {
+                fail_pending_parcels(locality_id);
+                return;
+            }
+
+            // Before the parcels are encoded, as that uses up the credits they
+            // hold: they couldn't be sent through another parcelport anymore.
+            // For the same reason a message that the sender has taken already
+            // fails if the link is lost, even if nothing of it was written.
+            if (is_link_lost_impl(locality_id))
+            {
+                std::vector<parcel> parcels;
+                std::vector<write_handler_type> handlers;
+                if (dequeue_parcels(locality_id, parcels, handlers, true))
+                {
+                    resend_or_complete(
+                        locality_id, HPX_MOVE(parcels), HPX_MOVE(handlers));
+                }
+                return;
+            }
+
             if (connection_handler_traits<
                     ConnectionHandler>::send_immediate_parcels::value &&
                 can_send_immediate_impl())
@@ -1216,7 +1621,20 @@ namespace hpx::parcelset {
             hpx::util::atomic_count& in_progress =
                 threads::get_self_ptr() != nullptr ? sends_on_hpx_threads_ :
                                                      operations_in_flight_;
-            ++in_progress;
+            bool aborting = false;
+            {
+                std::lock_guard l(mtx_);
+                aborting = aborting_flush_.load(std::memory_order_acquire);
+                if (!aborting)
+                {
+                    ++in_progress;
+                }
+            }
+            if (aborting)
+            {
+                fail_pending_parcels(locality_id);
+                return;
+            }
             auto finish_operation = hpx::experimental::scope_exit(
                 [&in_progress] { --in_progress; });
 
@@ -1231,10 +1649,11 @@ namespace hpx::parcelset {
             if (!sender_connection)
             {
                 // A clear error means that creating a new connection failed.
-                // Complete the queued parcels instead of retrying them. Wait
-                // for the lock: the threads that find no free connection
-                // meanwhile take it often, and parcels left queued would be
-                // retried with another connect that fails the same way.
+                // Complete the queued parcels instead of retrying them (or
+                // hand them on, see resend_or_complete). Wait for the lock:
+                // the threads that find no free connection meanwhile take it
+                // often, and parcels left queued would be retried with another
+                // connect that fails the same way.
                 if (ec)
                 {
                     // Keep the slot reserved for the connection until the
@@ -1255,8 +1674,8 @@ namespace hpx::parcelset {
                     std::vector<write_handler_type> handlers;
                     if (dequeue_parcels(locality_id, parcels, handlers, true))
                     {
-                        detail::call_for_each(
-                            HPX_MOVE(handlers), HPX_MOVE(parcels))(ec);
+                        resend_or_complete(locality_id, HPX_MOVE(parcels),
+                            HPX_MOVE(handlers), ec);
                     }
                 }
 
@@ -1277,9 +1696,16 @@ namespace hpx::parcelset {
             }
             else
             {
-                // send parcels if they didn't get sent by another connection
-                send_pending_parcels(locality_id, sender_connection,
-                    HPX_MOVE(parcels), HPX_MOVE(handlers));
+                // The parcels left the queue: if sending them fails, the
+                // handlers that weren't handed on get the error.
+                hpx::detail::try_catch_exception_ptr(
+                    [&] {
+                        send_pending_parcels(locality_id, sender_connection,
+                            HPX_MOVE(parcels), HPX_MOVE(handlers));
+                    },
+                    [&](std::exception_ptr const& ep) {
+                        detail::complete_with_error(parcels, handlers, ep);
+                    });
             }
         }
 
@@ -1288,7 +1714,11 @@ namespace hpx::parcelset {
             std::shared_ptr<connection> sender_connection)
         {
             HPX_ASSERT(operations_in_flight_ != 0);
-            --operations_in_flight_;
+            completed_sends_.fetch_add(1, std::memory_order_relaxed);
+
+            // A shutdown flush must also wait for handlers of queued parcels.
+            auto finish_operation = hpx::experimental::scope_exit(
+                [this] { --operations_in_flight_; });
 
 #if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
             sender_connection->set_state(connection::state_scheduled_thread);
@@ -1303,6 +1733,12 @@ namespace hpx::parcelset {
             {
                 // remove this connection from cache
                 connection_cache_.clear(locality_id, sender_connection);
+            }
+
+            if (aborting_flush_.load(std::memory_order_acquire))
+            {
+                fail_pending_parcels(locality_id);
+                return;
             }
 
             {
@@ -1365,7 +1801,8 @@ namespace hpx::parcelset {
                 // send all the parcels
                 sender_connection->async_write(
                     call_for_each(HPX_MOVE(handlers), HPX_MOVE(parcels),
-                        HPX_MOVE(sender_connection->buffer_.conduit_sends_)),
+                        HPX_MOVE(sender_connection->buffer_.conduit_sends_),
+                        HPX_MOVE(sender_connection->buffer_.message_credits_)),
                     hpx::bind_front(
                         &parcelport_impl::send_pending_parcels_trampoline,
                         this));
@@ -1393,7 +1830,8 @@ namespace hpx::parcelset {
                 sender_connection->async_write(
                     call_for_each(HPX_MOVE(handled_handlers),
                         HPX_MOVE(handled_parcels),
-                        HPX_MOVE(sender_connection->buffer_.conduit_sends_)),
+                        HPX_MOVE(sender_connection->buffer_.conduit_sends_),
+                        HPX_MOVE(sender_connection->buffer_.message_credits_)),
                     hpx::bind_front(
                         &parcelport_impl::send_pending_parcels_trampoline,
                         this));
@@ -1432,6 +1870,11 @@ namespace hpx::parcelset {
         bool receive_device_memory_ = false;
         hpx::util::atomic_count operations_in_flight_;
 
+        // The sends that have given their connection back. A completed send
+        // may start the next one before it leaves operations_in_flight_, so
+        // that count alone doesn't show that the sends go on.
+        std::atomic<std::size_t> completed_sends_ = 0;
+
         // get_connection_and_send_parcels calls running on HPX threads
         hpx::util::atomic_count sends_on_hpx_threads_;
 
@@ -1442,6 +1885,17 @@ namespace hpx::parcelset {
         // (hpx.parcel.fast_path: 1 all, -1 those that need no preprocessing,
         // 0 none)
         int const fast_path_;
+
+        std::chrono::milliseconds const flush_timeout_;
+
+        // when flush_parcels_for_shutdown gives up
+        static constexpr std::chrono::steady_clock::duration no_deadline =
+            (std::chrono::steady_clock::duration::max) ();
+        std::atomic<std::chrono::steady_clock::duration> flush_deadline_ =
+            no_deadline;
+
+        std::error_code flush_abort_reason_;    // set once, under mtx_
+        std::atomic<bool> aborting_flush_ = false;
 
         // set once early parcel handling is finished (see initialized)
         std::atomic<bool> initialized_ = false;

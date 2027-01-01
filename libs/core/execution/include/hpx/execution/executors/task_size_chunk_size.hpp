@@ -97,34 +97,25 @@ namespace hpx::execution::experimental {
         hpx::chrono::steady_duration measure_iteration(
             Executor&&, F&& f, std::size_t const count) const
         {
-            using function_type = std::decay_t<F>;
-            if (std::size_t const bytes =
-                    hpx::traits::get_task_bytes<function_type>::call(f);
-                bytes != 0 && count != 0)
+            hpx::threads::task_size_and_time const timing =
+                hpx::traits::get_task_timing<std::decay_t<F>>::call(f);
+            if (timing.bytes != 0 && count != 0)
             {
-                std::size_t const rate = detail::get_loop_bytes_per_ns(count,
-                    bytes,
-                    hpx::traits::get_task_footprint<function_type>::call(f));
+                std::size_t const rate = detail::get_loop_bytes_per_ns(
+                    count, timing.bytes, timing.footprint);
                 return detail::iteration_time(
-                    detail::time_of_bytes(bytes, rate),
-                    hpx::traits::get_task_bytes_factor<function_type>::call(f),
-                    detail::get_min_iteration_time(),
-                    hpx::traits::get_task_operations_time<function_type>::call(
-                        f));
+                    detail::time_of_bytes(timing.bytes, rate), timing.factor,
+                    detail::get_min_iteration_time(), timing.operations);
             }
-            if (auto const time =
-                    hpx::traits::get_task_time<function_type>::call(f);
-                time.count() > 0)
+            if (timing.time.count() > 0)
             {
-                return time;
+                return timing.time;
             }
-            auto const size =
-                hpx::traits::get_task_size<function_type>::call(f);
-            if (size == hpx::threads::task_size::unknown)
+            if (timing.size == hpx::threads::task_size::unknown)
             {
                 return hpx::chrono::null_duration;
             }
-            return hpx::threads::task_size_duration(size);
+            return hpx::threads::task_size_duration(timing.size);
         }
 
         // The cores of the table of the cores by work configured for the
@@ -514,3 +505,15 @@ namespace hpx::execution::experimental {
     };
     /// \endcond
 }    // namespace hpx::execution::experimental
+
+/// \cond NOINTERNAL
+namespace hpx::traits {
+
+    // saves a duration and a count
+    template <>
+    struct needs_preprocessing<
+        hpx::execution::experimental::task_size_chunk_size> : std::false_type
+    {
+    };
+}    // namespace hpx::traits
+/// \endcond

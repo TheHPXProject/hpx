@@ -19,19 +19,16 @@
 
 namespace hpx::traits {
 
-    /// The operations unary_operation_of knows.
-    HPX_CXX_CORE_EXPORT enum class unary_operation {
-        none,       ///< not known
-        negate,     ///< -a
-        bit_not,    ///< ~a
-        square,     ///< a * a
-    };
+    /// The operations unary_operation_of gives: operation::negate, bit_not,
+    /// square, or none.
+    HPX_CXX_CORE_EXPORT using unary_operation = operation;
 
     /// The operation the function object \a Op applies to a value of type
     /// \a T, the result converted to \a T (see binary_operation_of, which
     /// says the same of two values).
     ///
-    /// Specialize it for a function object type deriving from
+    /// It follows from known_operation. Specialize it for a function object
+    /// that applies the operation to values of some types only, deriving from
     /// std::integral_constant<unary_operation, unary_operation::...>. A
     /// function object that converts its argument to another type first (as
     /// std::negate<U> does) counts only for its own type. Wrappers of function
@@ -40,7 +37,11 @@ namespace hpx::traits {
     HPX_CXX_CORE_EXPORT template <typename Op, typename T,
         typename Enable = void>
     struct unary_operation_of
-      : std::integral_constant<unary_operation, unary_operation::none>
+      : std::integral_constant<unary_operation,
+            detail::known_operation_for_v<Op, T> >= operation::negate &&
+                    detail::known_operation_for_v<Op, T> <= operation::square ?
+                detail::known_operation_for_v<Op, T> :
+                operation::none>
     {
     };
 
@@ -49,26 +50,6 @@ namespace hpx::traits {
     HPX_CXX_CORE_EXPORT template <typename Op, typename T>
     inline constexpr unary_operation unary_operation_of_v =
         unary_operation_of<std::remove_cvref_t<Op>, T>::value;
-
-    ///////////////////////////////////////////////////////////////////////////
-    // the operations of the standard library
-#define HPX_TRAITS_UNARY_OPERATION(op)                                         \
-    template <typename T>                                                      \
-    struct unary_operation_of<std::op<T>, T>                                   \
-      : std::integral_constant<unary_operation, unary_operation::op>           \
-    {                                                                          \
-    };                                                                         \
-                                                                               \
-    template <typename T>                                                      \
-    struct unary_operation_of<std::op<>, T>                                    \
-      : std::integral_constant<unary_operation, unary_operation::op>           \
-    {                                                                          \
-    } /**/
-
-    HPX_TRAITS_UNARY_OPERATION(negate);
-    HPX_TRAITS_UNARY_OPERATION(bit_not);
-
-#undef HPX_TRAITS_UNARY_OPERATION
 
     ///////////////////////////////////////////////////////////////////////////
     // wrappers apply the operation of the function object they wrap

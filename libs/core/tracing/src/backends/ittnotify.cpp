@@ -44,6 +44,10 @@ namespace hpx::tracing {
             util::itt::string_handle parcel_send;
             util::itt::string_handle parcel_recv;
             util::itt::string_handle parcel_scheduled;
+            util::itt::string_handle parcel_created;
+            util::itt::string_handle parcel_action_done;
+            util::itt::string_handle parent_thread;
+            util::itt::string_handle action;
             util::itt::string_handle parcel_id_msb;
             util::itt::string_handle parcel_id_lsb;
             util::itt::string_handle size;
@@ -68,6 +72,10 @@ namespace hpx::tracing {
               , parcel_send("parcel_send")
               , parcel_recv("parcel_recv")
               , parcel_scheduled("parcel_scheduled")
+              , parcel_created("parcel_created")
+              , parcel_action_done("parcel_action_done")
+              , parent_thread("parent_thread")
+              , action("action")
               , parcel_id_msb("parcel_id_msb")
               , parcel_id_lsb("parcel_id_lsb")
               , size("size")
@@ -183,31 +191,25 @@ namespace hpx::tracing {
     ////////////////////////////////////////////////////////////////////////////
     // regions
 
-    fiber_region::fiber_region(
+    void fiber_region::start(
         fiber_region_init_data const& data, std::size_t) noexcept
-      : task_(get_itt_globals().domain,
+    {
+        task_.emplace(get_itt_globals().domain,
             data.name != nullptr ? util::itt::string_handle(data.name) :
-                                   get_itt_globals().fiber)
-    {
+                                   get_itt_globals().fiber);
     }
 
-    fiber_region::~fiber_region() = default;
-
-    fiber_suspend_region::fiber_suspend_region(char const* desc) noexcept
-      : task_(get_itt_globals().domain,
+    void fiber_suspend_region::start(char const* desc) noexcept
+    {
+        task_.emplace(get_itt_globals().domain,
             desc != nullptr ? util::itt::string_handle(desc) :
-                              get_itt_globals().fiber_suspend)
-    {
+                              get_itt_globals().fiber_suspend);
     }
 
-    fiber_suspend_region::~fiber_suspend_region() = default;
-
-    background_work_region::background_work_region(std::size_t) noexcept
-      : task_(get_itt_globals().domain, get_itt_globals().background)
+    void background_work_region::start(std::size_t) noexcept
     {
+        task_.emplace(get_itt_globals().domain, get_itt_globals().background);
     }
-
-    background_work_region::~background_work_region() = default;
 
     ////////////////////////////////////////////////////////////////////////////
     // markers
@@ -257,8 +259,12 @@ namespace hpx::tracing {
         // static part, so each worker remembers the handles of the names it
         // has seen. The stored text is compared as well, in case a name
         // pointer is reused for a different string.
-        ___itt_string_handle* name_handle(char const* name) noexcept
+        // Not inlined, and with a fence: a task that was suspended can
+        // continue on another worker, and has to use that one's (see #6540)
+        HPX_NOINLINE ___itt_string_handle* name_handle(
+            char const* name) noexcept
         {
+            HPX_COMPILER_FENCE;
             struct entry
             {
                 char const* name;
@@ -298,7 +304,14 @@ namespace hpx::tracing {
             std::size_t depth = 0;
         };
 
-        thread_local open_frames worker;
+        // Not inlined, and with a fence: a task that was suspended can
+        // continue on another worker, and has to use that one's (see #6540)
+        HPX_NOINLINE open_frames& worker_frames() noexcept
+        {
+            HPX_COMPILER_FENCE;
+            thread_local open_frames worker;
+            return worker;
+        }
 
         // A park takes the whole fiber, inline frames included, and it may
         // resume on another worker. The frames above the outer task wait here,
@@ -323,6 +336,7 @@ namespace hpx::tracing {
 
         void push_frame(void const* task, char const* name) noexcept
         {
+            open_frames& worker = worker_frames();
             if (worker.stored == max_frames)
             {
                 ++worker.depth;
@@ -341,6 +355,7 @@ namespace hpx::tracing {
 
         void save_frames() noexcept
         {
+            open_frames& worker = worker_frames();
             for (auto& slot : saved)
             {
                 void const* expected = nullptr;
@@ -385,6 +400,7 @@ namespace hpx::tracing {
 
         void begin_task(void const* task, char const* name) noexcept
         {
+            open_frames& worker = worker_frames();
             if (worker.depth != 0)
             {
                 if (worker.stored == worker.depth &&
@@ -411,7 +427,7 @@ namespace hpx::tracing {
         // so it only opens a segment if nothing on this worker has yet.
         void resume_task(void const* task, char const* name) noexcept
         {
-            if (worker.depth == 0)
+            if (worker_frames().depth == 0)
                 begin_task(task, name);
         }
 
@@ -419,6 +435,7 @@ namespace hpx::tracing {
         // is ended; the inline ones are saved to reopen with the outer task.
         void end_current_worker() noexcept
         {
+            open_frames& worker = worker_frames();
             if (worker.depth == 0)
                 return;
             if (worker.depth > 1)
@@ -440,6 +457,7 @@ namespace hpx::tracing {
         // frames unwind in order, so it is only counted down.
         void end_task(void const* task) noexcept
         {
+            open_frames& worker = worker_frames();
             if (worker.depth > worker.stored)
             {
                 --worker.depth;
@@ -466,82 +484,68 @@ namespace hpx::tracing {
         }
     }    // namespace
 
-    void task_staged(char const* name, void const*) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
+    // the callers (inline in the header) have checked use_ittnotify_api
+    namespace detail {
 
-        // A staged task has no thread_data yet, hence no id; a plain marker
-        // records the enqueue without opening an overlapped task.
-        util::itt::emit_marker(get_itt_globals().domain,
-            util::itt::string_handle(
-                name_handle(name != nullptr ? name : "staged")));
-    }
+        void task_staged(char const* name, void const*) noexcept
+        {
+            // A staged task has no thread_data yet, hence no id; a plain marker
+            // records the enqueue without opening an overlapped task.
+            util::itt::emit_marker(get_itt_globals().domain,
+                util::itt::string_handle(
+                    name_handle(name != nullptr ? name : "staged")));
+        }
 
-    void task_created(char const*, void const* task_id, void const*) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
+        void task_created(
+            char const*, void const* task_id, void const*) noexcept
+        {
+            ___itt_id id = task_id_value(task_id);
+            ::itt_id_create(get_itt_globals().domain.domain_, &id);
+        }
 
-        ___itt_id id = task_id_value(task_id);
-        ::itt_id_create(get_itt_globals().domain.domain_, &id);
-    }
+        void task_executing(
+            void const* task_id, char const* name, std::size_t) noexcept
+        {
+            begin_task(task_id, name);
+        }
 
-    void task_executing(
-        void const* task_id, char const* name, std::size_t) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
-        begin_task(task_id, name);
-    }
+        void task_yielded(void const*, char const*) noexcept
+        {
+            end_current_worker();
+        }
 
-    void task_yielded(void const*, char const*) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
-        end_current_worker();
-    }
+        void task_suspended(void const*, char const*, char const*) noexcept
+        {
+            end_current_worker();
+        }
 
-    void task_suspended(void const*, char const*, char const*) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
-        end_current_worker();
-    }
+        void task_resumed(
+            void const* task_id, char const* name, char const*) noexcept
+        {
+            resume_task(task_id, name);
+        }
 
-    void task_resumed(
-        void const* task_id, char const* name, char const*) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
-        resume_task(task_id, name);
-    }
+        void task_completed(void const* task_id, char const*) noexcept
+        {
+            end_task(task_id);
+        }
 
-    void task_completed(void const* task_id, char const*) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
-        end_task(task_id);
-    }
+        void task_deleted(void const* task_id) noexcept
+        {
+            // A parked task destroyed without resuming must not leave its frames
+            // behind for the next task allocated at the same address.
+            if (saved_frames* slot = find_saved(task_id))
+                release(*slot);
 
-    void task_deleted(void const* task_id) noexcept
-    {
-        if (!use_ittnotify_api)
-            return;
-
-        // A parked task destroyed without resuming must not leave its frames
-        // behind for the next task allocated at the same address.
-        if (saved_frames* slot = find_saved(task_id))
-            release(*slot);
-
-        ___itt_id id = task_id_value(task_id);
-        ::itt_id_destroy_value(get_itt_globals().domain.domain_, &id);
-    }
+            ___itt_id id = task_id_value(task_id);
+            ::itt_id_destroy_value(get_itt_globals().domain.domain_, &id);
+        }
+    }    // namespace detail
 #endif
 
 #if defined(HPX_HAVE_TRACING_WORK_STEALING_EVENTS)
-    void work_stolen(std::size_t thief, std::size_t victim, void const* task_id,
-        char const*) noexcept
+    HPX_NOINLINE void work_stolen(std::size_t thief, std::size_t victim,
+        void const* task_id, char const*) noexcept
     {
         if (!use_ittnotify_api)
             return;
@@ -575,8 +579,9 @@ namespace hpx::tracing {
         // A send and its receive happen in different processes, so each
         // parcel event is a marker on a fresh id, as for a steal, and carries
         // the parcel id as metadata for pairing the two afterwards.
-        ___itt_id begin_parcel_marker(util::itt::string_handle const& name,
-            std::uint64_t msb, std::uint64_t lsb) noexcept
+        HPX_NOINLINE ___itt_id begin_parcel_marker(
+            util::itt::string_handle const& name, std::uint64_t msb,
+            std::uint64_t lsb) noexcept
         {
             thread_local std::size_t parcel_count = 0;
             std::size_t const n = ++parcel_count;
@@ -643,6 +648,39 @@ namespace hpx::tracing {
         add_locality(id, g.source_locality, source_locality_id);
         ::itt_metadata_add(
             g.domain.domain_, &id, g.source_thread.handle_, source_thread_id);
+        ::itt_id_destroy_value(g.domain.domain_, &id);
+    }
+
+    void parcel_created(std::uint64_t tag_msb, std::uint64_t tag_lsb,
+        char const* action_name, std::uint64_t target_locality_id,
+        std::uint64_t parent_thread_id) noexcept
+    {
+        if (!use_ittnotify_api)
+            return;
+
+        auto const& g = get_itt_globals();
+        ___itt_id const id =
+            begin_parcel_marker(g.parcel_created, tag_msb, tag_lsb);
+        add_locality(id, g.target_locality, target_locality_id);
+        ::itt_metadata_add(
+            g.domain.domain_, &id, g.parent_thread.handle_, parent_thread_id);
+        if (action_name != nullptr)
+        {
+            ::itt_metadata_add(
+                g.domain.domain_, &id, g.action.handle_, action_name);
+        }
+        ::itt_id_destroy_value(g.domain.domain_, &id);
+    }
+
+    void parcel_action_done(
+        std::uint64_t tag_msb, std::uint64_t tag_lsb) noexcept
+    {
+        if (!use_ittnotify_api)
+            return;
+
+        auto const& g = get_itt_globals();
+        ___itt_id const id =
+            begin_parcel_marker(g.parcel_action_done, tag_msb, tag_lsb);
         ::itt_id_destroy_value(g.domain.domain_, &id);
     }
 #endif

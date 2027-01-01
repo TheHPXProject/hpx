@@ -14,6 +14,7 @@
 #include <hpx/threading_base/scheduler_mode.hpp>
 #include <hpx/threading_base/scheduler_state.hpp>
 #include <hpx/threading_base/thread_init_data.hpp>
+#include <hpx/threading_base/thread_num_tss.hpp>
 #include <hpx/threading_base/thread_pool_base.hpp>
 
 #if defined(HPX_HAVE_SCHEDULER_LOCAL_STORAGE)
@@ -32,6 +33,7 @@
 #include <memory>
 #include <mutex>
 #include <ostream>
+#include <ranges>
 #include <set>
 #include <string>
 #include <utility>
@@ -39,6 +41,31 @@
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::threads::policies {
+
+    bool detail::polling_role::ask(polling_worker_state& state) noexcept
+    {
+        std::uint32_t current = holders_.load(std::memory_order_relaxed);
+        std::size_t const k = count();
+        if (state.phase.load(std::memory_order_relaxed) ==
+            background_phase::busy)
+        {
+            return current < k;
+        }
+        while (current < k)
+        {
+            if (holders_.compare_exchange_weak(
+                    current, current + 1, std::memory_order_relaxed))
+            {
+                state.holds.store(true, std::memory_order_relaxed);
+                state.count_poll();
+                return true;
+            }
+        }
+        std::ranges::for_each(
+            std::views::iota(std::uint32_t(0), refused_pauses_),
+            [](std::uint32_t) { HPX_SMT_PAUSE; });
+        return false;
+    }
 
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
     namespace {
@@ -101,6 +128,7 @@ namespace hpx::threads::policies {
       , thread_queue_init_(thread_queue_init)
       , parent_pool_(nullptr)
       , background_thread_count_(0)
+      , polling_states_(num_threads)
     {
         for (std::size_t i = 0; i != num_threads; ++i)
         {
@@ -108,6 +136,10 @@ namespace hpx::threads::policies {
             states_[i].data_.store(
                 hpx::state::initialized, std::memory_order::relaxed);
         }
+        polling_role_.data_.set(thread_queue_init.polling_workers_,
+            thread_queue_init.polling_count_);
+        polling_role_.data_.set_refused_rounds(
+            thread_queue_init.polling_refused_rounds_);
 
 #if defined(HPX_HAVE_THREAD_MANAGER_IDLE_BACKOFF)
         sleep_mask_ =
@@ -474,6 +506,9 @@ namespace hpx::threads::policies {
     {
         HPX_ASSERT(num_thread < suspend_conds_.size());
 
+        // a suspended worker doesn't poll
+        release_polling_role(num_thread);
+
         std::unique_lock<pu_mutex_type> l(suspend_mtxs_[num_thread]);
         hpx::state expected_pre_sleep = hpx::state::pre_sleep;
         if (states_[num_thread].data_.compare_exchange_strong(
@@ -651,27 +686,30 @@ namespace hpx::threads::policies {
     }
 
     // return whether all states are at least at the given one
-    bool scheduler_base::has_reached_state(hpx::state s) const
+    bool scheduler_base::has_reached_state(
+        hpx::state s, std::memory_order const order) const
     {
         for (auto const& state : states_)
         {
-            if (state.data_.load(std::memory_order_relaxed) < s)
+            if (state.data_.load(order) < s)
                 return false;
         }
         return true;
     }
 
-    bool scheduler_base::is_state(hpx::state s) const
+    bool scheduler_base::is_state(
+        hpx::state s, std::memory_order const order) const
     {
         for (auto const& state : states_)
         {
-            if (state.data_.load(std::memory_order_relaxed) != s)
+            if (state.data_.load(order) != s)
                 return false;
         }
         return true;
     }
 
-    std::pair<hpx::state, hpx::state> scheduler_base::get_minmax_state() const
+    std::pair<hpx::state, hpx::state> scheduler_base::get_minmax_state(
+        std::memory_order const order) const
     {
         std::pair<hpx::state, hpx::state> result(
             hpx::state::last_valid_runtime_state,
@@ -679,7 +717,7 @@ namespace hpx::threads::policies {
 
         for (auto const& state_iter : states_)
         {
-            hpx::state s = state_iter.data_.load(std::memory_order_relaxed);
+            hpx::state s = state_iter.data_.load(order);
             result.first = (std::min) (result.first, s);
             result.second = (std::max) (result.second, s);
         }
@@ -815,78 +853,116 @@ namespace hpx::threads::policies {
 
     void scheduler_base::enter_scheduling_loop() noexcept
     {
+        HPX_ASSERT(states_.size() <= workers_in_loop_mask);
+
         // publishes nothing, the count only has to cover this worker
         workers_in_loop_.fetch_add(1, std::memory_order_relaxed);
     }
 
-    bool scheduler_base::leave_scheduling_loop()
+    bool scheduler_base::wait_for_leaving()
     {
-        // release: makes the work this worker scheduled on other queues
-        // visible to the last worker; acquire: the last worker synchronizes
-        // with all earlier decrements (they form one release sequence), so
-        // the thread counts below include that work
-        std::uint64_t const before =
-            workers_in_loop_.fetch_sub(1, std::memory_order_acq_rel);
-        if ((before & workers_in_loop_mask) != 1)
-            return true;
+        // release: makes the work this worker has scheduled visible to the one
+        // that counts the threads left; acquire: that one synchronizes with
+        // all earlier changes (they form one release sequence)
+        workers_in_loop_.fetch_sub(1, std::memory_order_acq_rel);
+        return check_waiting_workers();
+    }
 
-        // This is the last worker. All others are idle and have left, so no
-        // HPX thread of this pool can schedule new work anymore. A creation
-        // from outside the workers that began before may not have queued its
-        // thread yet: wait for it (it is short, and every later one sees
-        // that no worker is left and gives up). Acquire: synchronizes with
-        // end_outside_creation, so the thread counts below include its
-        // thread. Whatever is left on any queue then is left there for good
-        // unless this worker runs it.
-        if (before >= outside_creation_unit)
+    void scheduler_base::resume_work() noexcept
+    {
+        // Before this worker touches any queue. The fence makes sure that
+        // whoever sees what it does from now on, even through a relaxed change
+        // of a counter, also sees this one, see check_waiting_workers.
+        workers_in_loop_.fetch_add(1 + change_unit, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+    }
+
+    bool scheduler_base::check_waiting_workers()
+    {
+        while (true)
         {
-            hpx::util::yield_while([this]() {
-                return workers_in_loop_.load(std::memory_order_acquire) >=
-                    outside_creation_unit;
-            });
+            std::uint64_t value =
+                workers_in_loop_.load(std::memory_order_acquire);
+            if ((value & workers_in_loop_mask) != 0 ||
+                (value & all_may_leave) != 0)
+            {
+                return true;    // keep waiting, or leave
+            }
+
+            // A creation from outside may not have queued its thread yet, wait
+            // for it (it is short).
+            if ((value & outside_creations_mask) != 0)
+            {
+                hpx::util::yield_while(
+                    [this]() {
+                        return (workers_in_loop_.load(
+                                    std::memory_order_acquire) &
+                                   outside_creations_mask) != 0;
+                    },
+                    "scheduler_base::check_waiting_workers");
+                continue;
+            }
+
+            // All workers are waiting. The queues are counted one after the
+            // other, which is right only if nothing changes meanwhile.
+            bool const threads_left =
+                get_thread_count() > get_background_thread_count();
+            if (threads_left)
+            {
+                resume_work();
+                return false;
+            }
+
+            // Did a worker go on, or a creation end while the threads were
+            // counted? If the count was affected by it, this sees the change:
+            // this fence synchronizes with the one in resume_work or
+            // begin_outside_creation.
+            std::atomic_thread_fence(std::memory_order_acquire);
+            if (workers_in_loop_.compare_exchange_strong(value,
+                    value | all_may_leave, std::memory_order_acq_rel,
+                    std::memory_order_relaxed))
+            {
+                // the others may be sleeping
+                do_some_work(static_cast<std::size_t>(-1));
+                return true;
+            }
         }
-
-        if (get_thread_count() <= get_background_thread_count())
-            return true;
-
-        // take the work over, see scheduling_loop
-        workers_in_loop_.fetch_add(1, std::memory_order_relaxed);
-        return false;
     }
 
     void scheduler_base::abandon_scheduling_loop() noexcept
     {
-        // release: as in leave_scheduling_loop
+        // Release, as in wait_for_leaving. If all others wait already, one of
+        // them notices it (see check_waiting_workers).
         workers_in_loop_.fetch_sub(1, std::memory_order_release);
     }
 
     bool scheduler_base::begin_outside_creation() noexcept
     {
-        // The creations and the workers are counted in the same atomic, so
-        // either this comes first and the last worker to leave waits for it,
-        // or the last worker has left before and this gives up. Acquire:
-        // each worker saw its state stopping before its decrement (a
-        // release), and the decrements form one release sequence, so if this
-        // reads the count the last worker left, the check below sees the
-        // states stopping as well. A relaxed increment would allow it to see
-        // an earlier state and create a thread that no worker runs.
+        // The creations and the leaving of the workers are changes of the same
+        // atomic: either this comes first, and the worker that counts the
+        // threads left waits for it, or all workers may leave already, and
+        // this gives up. So it does if all of them have exited on an error.
         std::uint64_t const before = workers_in_loop_.fetch_add(
             outside_creation_unit, std::memory_order_acq_rel);
-        if ((before & workers_in_loop_mask) == 0 &&
-            has_reached_state(hpx::state::stopping))
+        if ((before & all_may_leave) != 0 ||
+            ((before & workers_in_loop_mask) == 0 &&
+                has_reached_state(hpx::state::terminating)))
         {
             workers_in_loop_.fetch_sub(
                 outside_creation_unit, std::memory_order_relaxed);
             return false;
         }
+
+        // as in resume_work
+        std::atomic_thread_fence(std::memory_order_release);
         return true;
     }
 
     void scheduler_base::end_outside_creation() noexcept
     {
-        // release: the last worker that waits for this sees the new thread
-        workers_in_loop_.fetch_sub(
-            outside_creation_unit, std::memory_order_release);
+        // release: the worker that waits for this sees the new thread
+        workers_in_loop_.fetch_add(
+            change_unit - outside_creation_unit, std::memory_order_release);
     }
 
     void scheduler_base::increment_background_thread_count() noexcept

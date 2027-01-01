@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx { namespace experimental {
 
@@ -742,7 +744,9 @@ namespace hpx { namespace experimental {
 #include <hpx/modules/tracing.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/for_loop_induction.hpp>
 #include <hpx/parallel/algorithms/for_loop_reduction.hpp>
 #include <hpx/parallel/util/adapt_sharing_mode.hpp>
@@ -751,13 +755,15 @@ namespace hpx { namespace experimental {
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -1102,16 +1108,16 @@ namespace hpx::parallel {
                 auto pack = hpx::util::make_index_pack_t<sizeof...(Ts)>();
                 detail::init_iteration(args, pack, part_index, current_thread);
 
-                // the induction and reduction objects step once per call;
-                // with packs of indices they would step once per pack, so
-                // integral loops with such objects stay scalar
+                // the induction and reduction objects step once per call,
+                // so integral loops with such objects call the function with
+                // one index at a time
                 constexpr bool scalar_fallback = std::is_integral_v<B> &&
-                    hpx::is_vectorpack_execution_policy_v<ExPolicy>;
+                    !is_element_wise_policy_v<ExPolicy>;
                 using loop_policy = std::conditional_t<scalar_fallback,
                     hpx::execution::sequenced_policy, std::decay_t<ExPolicy>>;
 
-                parallel::util::const_loop_n<loop_policy>(
-                    part_begin, part_steps, [&](auto it) {
+                parallel::util::const_loop_n<loop_policy>(part_begin,
+                    part_steps, [&](auto it) HPX_LAMBDA_FORCEINLINE {
                         // the scalar loop's indices of a narrow type B are
                         // promoted (it + 1 is an int); the function gets B
                         if constexpr (scalar_fallback)
@@ -1242,6 +1248,38 @@ namespace hpx::parallel {
             }
         };
 
+        // The iterations of a loop without induction or reduction variables,
+        // with the size of a call of f with the loop variable. The unrolled
+        // loop over indices or random access iterators calls f with values
+        // (it + 1, ..., see const_loop_n), the one over other iterators with
+        // an lvalue. The elements of a range have another type, its iterations
+        // keep the size that f has for all arguments.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename IterOrR,
+            typename F>
+        constexpr auto make_part_iterations(F&& f)
+        {
+            auto iterations = part_iterations<ExPolicy, F>{HPX_FORWARD(F, f)};
+            if constexpr (hpx::traits::is_range_generator_v<IterOrR> ||
+                std::ranges::range<IterOrR>)
+            {
+                return iterations;
+            }
+            else
+            {
+                using argument_type =
+                    std::conditional_t<std::random_access_iterator<IterOrR> ||
+                            std::is_integral_v<IterOrR>,
+                        IterOrR, IterOrR&>;
+                auto const size = task_size_of_call<ExPolicy, argument_type>(
+                    parts_iteration_cost_v<
+                        util::const_loop_n_t<policy_kind_t<ExPolicy>>, IterOrR,
+                        F>,
+                    iterations.f_);
+                return hpx::threads::detail::with_task_size(
+                    HPX_MOVE(iterations), size);
+            }
+        }
+
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT struct for_loop_algo
           : public detail::algorithm<for_loop_algo>
@@ -1308,14 +1346,16 @@ namespace hpx::parallel {
                     {
                         return util::call_with_algorithm_result<ExPolicy>(
                             HPX_FORWARD(ExPolicy, policy), iter_or_r, size,
-                            part_iterations<ExPolicy, F>{HPX_FORWARD(F, f)},
+                            make_part_iterations<ExPolicy, IterOrR>(
+                                HPX_FORWARD(F, f)),
                             hpx::util::empty_function{});
                     }
                     else
                     {
                         util::partitioner<ExPolicy>::call(
                             HPX_FORWARD(ExPolicy, policy), iter_or_r, size,
-                            part_iterations<ExPolicy, F>{HPX_FORWARD(F, f)},
+                            make_part_iterations<ExPolicy, IterOrR>(
+                                HPX_FORWARD(F, f)),
                             hpx::util::empty_function{});
                         return util::detail::algorithm_result<ExPolicy>::get();
                     }
@@ -1895,75 +1935,16 @@ struct hpx::traits::get_task_size<
     }
 };
 
+// So does all that is known about its run time.
 template <typename ExPolicy, typename F, typename S, typename Tuple>
-struct hpx::traits::get_task_time<
+struct hpx::traits::get_task_timing<
     hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
 {
-    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+    [[nodiscard]] static constexpr threads::task_size_and_time call(
         hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
             f) noexcept
     {
-        return get_task_time<std::decay_t<F>>::call(f.f_);
-    }
-};
-
-template <typename ExPolicy, typename F, typename S, typename Tuple>
-struct hpx::traits::get_task_bytes<
-    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
-{
-    [[nodiscard]] static constexpr std::size_t call(
-        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
-            f) noexcept
-    {
-        return get_task_bytes<std::decay_t<F>>::call(f.f_);
-    }
-};
-
-template <typename ExPolicy, typename F, typename S, typename Tuple>
-struct hpx::traits::get_task_bytes_factor<
-    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
-{
-    [[nodiscard]] static constexpr float call(
-        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
-            f) noexcept
-    {
-        return get_task_bytes_factor<std::decay_t<F>>::call(f.f_);
-    }
-};
-
-template <typename ExPolicy, typename F, typename S, typename Tuple>
-struct hpx::traits::get_task_footprint<
-    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
-{
-    [[nodiscard]] static constexpr std::size_t call(
-        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
-            f) noexcept
-    {
-        return get_task_footprint<std::decay_t<F>>::call(f.f_);
-    }
-};
-
-template <typename ExPolicy, typename F, typename S, typename Tuple>
-struct hpx::traits::get_task_operations_time<
-    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
-{
-    [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
-        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
-            f) noexcept
-    {
-        return get_task_operations_time<std::decay_t<F>>::call(f.f_);
-    }
-};
-
-template <typename ExPolicy, typename F, typename S, typename Tuple>
-struct hpx::traits::get_task_core_cost<
-    hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple>>
-{
-    [[nodiscard]] static constexpr std::chrono::nanoseconds call(
-        hpx::parallel::detail::part_iterations<ExPolicy, F, S, Tuple> const&
-            f) noexcept
-    {
-        return get_task_core_cost<std::decay_t<F>>::call(f.f_);
+        return get_task_timing<std::decay_t<F>>::call(f.f_);
     }
 };
 

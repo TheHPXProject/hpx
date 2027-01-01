@@ -7,12 +7,15 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/datastructures.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -33,8 +36,7 @@ namespace hpx::parallel::detail {
         return {first1, first2};
     }
 
-    // The dispatch point of the loop over count elements, which the datapar
-    // kernel overloads (see hpx/parallel/datapar/swap_ranges.hpp).
+    // The dispatch point of the loop over count elements.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_swap_ranges_n_t final
       : hpx::detail::tag_dispatch<sequential_swap_ranges_n_t<ExPolicy>,
@@ -85,6 +87,21 @@ namespace hpx::parallel::detail {
                     static_cast<std::iter_difference_t<FwdIter2>>(
                         global_index)),
                 part_size);
+        }
+    };
+
+    // The chunk function of hpx::swap_ranges for iterators without random
+    // access: the parts are given as zip iterators. (A loop over the references
+    // would have to swap those, which bypasses an iter_swap of the iterators.)
+    HPX_CXX_CORE_EXPORT struct iter_swap_iteration
+    {
+        template <typename Iter>
+        constexpr void operator()(
+            Iter part_begin, std::size_t part_size, std::size_t) const
+        {
+            auto iters = part_begin.get_iterator_tuple();
+            sequential_swap_ranges_n_helper(
+                hpx::get<0>(iters), hpx::get<1>(iters), part_size);
         }
     };
 }    // namespace hpx::parallel::detail

@@ -13,21 +13,25 @@
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/iterator_support.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/remove.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/datapar/count.hpp>
+#include <hpx/parallel/datapar/iteration_factors.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 
-#include <algorithm>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <memory>
 #include <numeric>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -68,15 +72,17 @@ namespace hpx::parallel::detail {
     // backend puts into packs of 2 to 64 lanes. The policies other than the
     // vectorpack ones need a backend with fast pack operations
     // (datapar_policy_takes_kernel_v) that compresses them (without that the
-    // element-wise loop is as fast). Step 2 of the parallel algorithm calls
-    // no predicate and needs no more.
+    // element-wise loop is as fast). The kernels would bypass an iter_move of
+    // the iterators. Step 2 of the parallel algorithm calls no predicate and
+    // needs no more.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter>
     constexpr bool datapar_remove_range_applies() noexcept
     {
         // (nested, the value type is named only for contiguous iterators, the
         // packs only for value types the backend puts into packs)
         if constexpr (datapar_policy_takes_kernel_v<ExPolicy> &&
-            hpx::traits::is_contiguous_iterator_v<Iter>)
+            hpx::traits::is_contiguous_iterator_v<Iter> &&
+            !hpx::traits::has_custom_iter_move_v<Iter>)
         {
             using value_type = std::iter_value_t<Iter>;
             if constexpr (!std::is_volatile_v<std::remove_reference_t<
@@ -226,25 +232,8 @@ namespace hpx::parallel::detail {
         return dest;
     }
 
-    // Flags and bits, eight lanes at a time where a bool is one byte and
-    // the bytes of an integer are in memory from its lowest one on: the
-    // eight flags of eight bits (bit i to the byte of flag i, 0 or 1), and
-    // the eight bits of eight flags (the flag of byte i to bit i).
-    inline constexpr bool datapar_flags_are_bytes_v =
-        sizeof(bool) == 1 && std::endian::native == std::endian::little;
-
-    HPX_FORCEINLINE void datapar_store_flags8(
-        std::uint64_t const bits, bool* flags) noexcept
-    {
-        // byte i keeps bit i of the bits copied into all bytes, then becomes
-        // 0 or 1
-        std::uint64_t const lanes =
-            ((bits & 0xff) * 0x0101010101010101) & 0x8040201008040201;
-        std::uint64_t const bytes =
-            ((lanes + 0x7f7f7f7f7f7f7f7f) >> 7) & 0x0101010101010101;
-        std::memcpy(flags, &bytes, 8);
-    }
-
+    // Eight, or four, flags as bits (the flag of byte i to bit i), where they
+    // are the bytes of an integer.
     HPX_FORCEINLINE std::uint64_t datapar_load_flags8(
         bool const* flags) noexcept
     {
@@ -254,37 +243,28 @@ namespace hpx::parallel::detail {
         return ((bytes & 0x0101010101010101) * 0x0102040810204080) >> 56;
     }
 
-    // the flags of the lanes of a pack from its bits (the first lane is the
-    // lowest bit)
-    template <std::size_t Lanes>
-    HPX_FORCEINLINE void datapar_store_flags(
-        std::uint64_t const bits, bool* flags) noexcept
+    HPX_FORCEINLINE std::uint64_t datapar_load_flags4(
+        bool const* flags) noexcept
     {
-        if constexpr (datapar_flags_are_bytes_v && Lanes % 8 == 0)
-        {
-            [&]<std::size_t... G>(std::index_sequence<G...>) {
-                (datapar_store_flags8(bits >> (8 * G), flags + 8 * G), ...);
-            }(std::make_index_sequence<Lanes / 8>());
-        }
-        else
-        {
-            std::generate_n(flags, Lanes, [b = bits]() mutable {
-                bool const flag = (b & 1) != 0;
-                b >>= 1;
-                return flag;
-            });
-        }
+        // the same, to bit 28 + i
+        std::uint32_t bytes;
+        std::memcpy(&bytes, flags, 4);
+        return ((bytes & 0x01010101u) * 0x10204080u) >> 28;
     }
 
     // the bits of the lanes of a pack from their flags
     template <std::size_t Lanes>
     HPX_FORCEINLINE std::uint64_t datapar_load_flags(bool const* flags) noexcept
     {
-        if constexpr (datapar_flags_are_bytes_v && Lanes % 8 == 0)
+        if constexpr (traits::detail::bools_are_bytes_v && Lanes % 8 == 0)
         {
             return [&]<std::size_t... G>(std::index_sequence<G...>) {
                 return ((datapar_load_flags8(flags + 8 * G) << (8 * G)) | ...);
             }(std::make_index_sequence<Lanes / 8>());
+        }
+        else if constexpr (traits::detail::bools_are_bytes_v && Lanes == 4)
+        {
+            return datapar_load_flags4(flags);
         }
         else
         {
@@ -307,10 +287,8 @@ namespace hpx::parallel::detail {
         {
             Pack const pack =
                 traits::vector_pack_load<Pack, T>::unaligned(first);
-            datapar_store_flags<lanes>(
-                traits::vector_pack_mask_to_bits(
-                    HPX_INVOKE(pred, HPX_INVOKE(proj, pack))),
-                flags);
+            traits::vector_pack_mask_store_bools(
+                HPX_INVOKE(pred, HPX_INVOKE(proj, pack)), flags);
         }
 
         std::transform(first, first + count, flags, [&](T& value) {
@@ -318,23 +296,15 @@ namespace hpx::parallel::detail {
         });
     }
 
-    // Step 2: moves the elements of [first, first + count) whose flag is not
-    // set to the front, in their order; returns the end of the elements kept.
-    // The ones before the first flag that is set stay where they are.
+    // Moves the elements of [src, src + count) whose flag is not set to dest,
+    // which is not after src, in their order; returns the end of the elements
+    // moved.
     template <typename Pack, typename T>
-    T* datapar_remove_flagged_n(T* first, bool const* flags, std::size_t count)
+    T* datapar_move_flagged_n(
+        T const* src, bool const* flags, std::size_t count, T* dest)
     {
         constexpr std::size_t lanes = traits::vector_pack_size_v<Pack>;
         using mask_type = traits::vector_pack_mask_type_t<Pack>;
-
-        bool const* const flags_end = flags + count;
-        bool const* const removed = std::find(flags, flags_end, true);
-        std::size_t const kept = static_cast<std::size_t>(removed - flags);
-
-        T* dest = first + kept;
-        T const* src = dest;
-        flags = removed;
-        count -= kept;
 
         for (; count >= lanes; count -= lanes, src += lanes, flags += lanes)
         {
@@ -353,6 +323,79 @@ namespace hpx::parallel::detail {
             ++flags;
         });
         return dest;
+    }
+
+    // Step 2: moves the elements of [first, first + count) whose flag is not
+    // set to the front, in their order; returns the end of the elements kept.
+    // The ones before the first flag that is set stay where they are.
+    template <typename Pack, typename T>
+    T* datapar_remove_flagged_n(T* first, bool const* flags, std::size_t count)
+    {
+        bool const* const removed = find_first_flag(flags, count);
+        std::size_t const kept = static_cast<std::size_t>(removed - flags);
+        return datapar_move_flagged_n<Pack>(
+            first + kept, removed, count - kept, first + kept);
+    }
+
+    // Removes the elements of [first, first + count) the predicate holds for,
+    // which is called with one element after the other; returns the end of the
+    // elements kept. The loop that calls the predicate only stores its
+    // results, for a block of elements at a time, the kept elements of the
+    // block move as packs: so no branch depends on the predicate, which costs
+    // more than the rest of the loop if it can't be predicted.
+    template <typename Pack, typename T, typename Pred, typename Proj>
+    T* datapar_remove_if_blocks_n(
+        T* first, std::size_t count, Pred& pred, Proj& proj)
+    {
+        constexpr std::size_t lanes = traits::vector_pack_size_v<Pack>;
+        constexpr std::size_t block = 1024 - 1024 % lanes;
+
+        bool flags[block];
+        T* dest = first;
+        while (count != 0)
+        {
+            std::size_t const size = (std::min) (block, count);
+            sequential_remove_if_flags_helper(first, size, flags, pred, proj);
+            dest = dest == first ?
+                datapar_remove_flagged_n<Pack>(first, flags, size) :
+                datapar_move_flagged_n<Pack>(first, flags, size, dest);
+            first += size;
+            count -= size;
+        }
+        return dest;
+    }
+
+    // Whether remove_if with ExPolicy runs that loop: where the elements can
+    // move as packs and the predicate can't be called with them.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Sent, typename Pred, typename Proj>
+    constexpr bool datapar_remove_if_blocks_applies() noexcept
+    {
+        if constexpr (!hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
+            std::sized_sentinel_for<Sent, Iter>)
+        {
+            return datapar_remove_range_applies<ExPolicy, Iter>() &&
+                !datapar_remove_if_applies<ExPolicy, Iter, Pred, Proj>();
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Sent, typename Pred, typename Proj>
+        requires(datapar_remove_if_blocks_applies<ExPolicy, Iter, Sent,
+            std::decay_t<Pred>, std::decay_t<Proj>>())
+    Iter hpx_invoke(sequential_remove_if_t<ExPolicy>, Iter first, Sent last,
+        Pred& pred, Proj& proj)
+    {
+        using value_type = std::iter_value_t<Iter>;
+        value_type* const begin = std::to_address(first);
+        value_type* const end =
+            datapar_remove_if_blocks_n<datapar_remove_pack_t<ExPolicy, Iter>>(
+                begin, static_cast<std::size_t>(last - first), pred, proj);
+        return std::next(first, end - begin);
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -412,6 +455,34 @@ namespace hpx::parallel::detail {
                 part_begin, part_size, flags, pred, proj);
         }
     }
+
+    // Where the parts take the kernel and it compresses its packs, an iteration
+    // has the kernel's cost (iteration_factors::remove_kernel) instead of
+    // that of the element-wise loop (iteration_factors::remove; see
+    // parts_iteration_cost).
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Pred, typename Proj>
+    constexpr bool datapar_remove_if_compresses() noexcept
+    {
+        if constexpr (datapar_remove_if_applies<ExPolicy, Iter, Pred, Proj>())
+        {
+            return datapar_remove_compresses_v<
+                datapar_remove_pack_t<ExPolicy, Iter>>;
+        }
+        else
+        {
+            return false;
+        }
+    }
+
+    template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
+        requires(datapar_remove_if_compresses<ExPolicy, Iter, Pred, Proj>())
+    struct parts_iteration_cost<sequential_remove_if_t<ExPolicy>, Iter, Pred,
+        Proj>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::remove_kernel;
+    };
 
     // (step 2 calls no predicate, see datapar_remove_range_applies)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter>

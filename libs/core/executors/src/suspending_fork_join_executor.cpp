@@ -32,6 +32,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -693,6 +694,7 @@ namespace hpx::execution::experimental::detail {
             ids[slot] = topo.get_numa_node_number(slot_pus[slot]);
         }
         levels.push_back(ids);
+        numa_nodes_ = ids;
         for (int level = hpx::threads::topology::max_cache_level; level >= 2;
             --level)
         {
@@ -738,6 +740,11 @@ namespace hpx::execution::experimental::detail {
         }
 
         num_levels_ = kept.size();
+        coarsest_.clear();
+        if (num_levels_ != 0)
+        {
+            coarsest_ = kept.front().second;
+        }
         contiguous_.assign(num_levels_, 0);
         all_contiguous_ = true;
         per_slot_.assign(num_levels_ * n, 0);
@@ -1134,6 +1141,22 @@ namespace hpx::execution::experimental::detail {
             r.caller_share = static_cast<std::size_t>(place - first) - 1;
         }
         r.num_shares = r.slots.size();
+
+        // consecutive slots (cyclically, as region_start gives them when
+        // they are free) become a range, as claim_range's: the shares find
+        // their slots from first_slot and num_slots, on the region's line
+        // they read anyway, instead of all reading the list the calling
+        // thread just wrote
+        if (std::adjacent_find(r.slots.begin(), r.slots.end(),
+                [n = num_threads_](
+                    std::uint32_t const a, std::uint32_t const b) {
+                    return b != (a + 1 == n ? 0 : a + 1);
+                }) == r.slots.end())
+        {
+            r.first_slot = r.slots[0];
+            r.num_slots = static_cast<std::uint32_t>(num_threads_);
+            r.slots.clear();
+        }
         return true;
     }
 
@@ -1303,7 +1326,277 @@ namespace hpx::execution::experimental::detail {
             threads::policies::scheduler_base const* scheduler_ = nullptr;
             std::size_t worker_ = static_cast<std::size_t>(-1);
         };
+        // Lock without yielding: a yield could throw an interruption out of the
+        // noexcept functions below. Nobody suspends or yields while it holds
+        // the lock of a parking place.
+        void lock_spinning(std::unique_lock<hpx::spinlock>& l) noexcept
+        {
+            while (!l.try_lock())
+            {
+                HPX_SMT_PAUSE;
+            }
+        }
     }    // namespace
+
+    struct dependent_shares_parking::parking_place
+    {
+        // the shares that the woken share has to wake
+        std::uint32_t wake_first = 0;
+        std::uint32_t wake_last = 0;
+
+        hpx::spinlock mtx;
+        hpx::lcos::local::detail::condition_variable cv;
+        std::atomic<bool> parked = false;
+    };
+
+    struct dependent_shares_parking::parking_places
+    {
+        explicit parking_places(std::uint32_t const size)
+          : size(size)
+          , places(new hpx::util::cache_aligned_data<parking_place>[size])
+        {
+        }
+
+        std::uint32_t size;
+        std::unique_ptr<hpx::util::cache_aligned_data<parking_place>[]> places;
+    };
+
+    // The places that no region uses. A few are enough: regions that run at the
+    // same time and find none allocate theirs.
+    struct dependent_shares_parking::kept_places
+    {
+        kept_places() = default;
+        kept_places(kept_places const&) = delete;
+        kept_places(kept_places&&) = delete;
+        kept_places& operator=(kept_places const&) = delete;
+        kept_places& operator=(kept_places&&) = delete;
+
+        ~kept_places()
+        {
+            std::ranges::for_each(places,
+                [](auto& p) { delete p.load(std::memory_order_acquire); });
+        }
+
+        static kept_places& get() noexcept
+        {
+            static kept_places kept;
+            return kept;
+        }
+
+        std::array<std::atomic<parking_places*>, 4> places{};
+    };
+
+    dependent_shares_parking::parking_places*
+    dependent_shares_parking::take_places(std::uint32_t const shares)
+    {
+        parking_places* found = nullptr;
+        bool const any =
+            std::ranges::any_of(kept_places::get().places, [&](auto& p) {
+                found = p.exchange(nullptr, std::memory_order_acq_rel);
+                return found != nullptr;
+            });
+        if (any && found->size >= shares)
+        {
+            return found;
+        }
+        delete found;
+
+        // enough for the regions of all executors
+        return new parking_places(
+            (std::max) (shares, hpx::threads::hardware_concurrency()));
+    }
+
+    void dependent_shares_parking::keep_places(
+        parking_places* const places) noexcept
+    {
+        if (std::ranges::none_of(kept_places::get().places, [&](auto& p) {
+                parking_places* expected = nullptr;
+                return p.compare_exchange_strong(
+                    expected, places, std::memory_order_acq_rel);
+            }))
+        {
+            delete places;
+        }
+    }
+
+    dependent_shares_parking::~dependent_shares_parking()
+    {
+        // all shares have left their places
+        if (auto* const places = places_.load(std::memory_order_acquire))
+        {
+            keep_places(places);
+        }
+    }
+
+    dependent_shares_parking::parking_place& dependent_shares_parking::place(
+        std::uint32_t const share) const noexcept
+    {
+        return places_.load(std::memory_order_acquire)->places[share].data_;
+    }
+
+    void dependent_shares_parking::wait(
+        std::uint32_t const self, hpx::function_ref<bool()> done)
+    {
+        // spin first, giving way to other work (a round takes longer than one
+        // of the other waits, as done searches for jobs: this reads the clock)
+        if (spin_duration_.count() > 0)
+        {
+            constexpr std::uint64_t clock_rounds = 8;
+            give_way const other_work;
+            auto const end = std::chrono::steady_clock::now() + spin_duration_;
+            for (std::uint64_t k = 0; /**/; ++k)
+            {
+                if (done())
+                {
+                    return;
+                }
+                if (other_work(k) ||
+                    (k % clock_rounds == clock_rounds - 1 &&
+                        std::chrono::steady_clock::now() >= end))
+                {
+                    break;
+                }
+                HPX_SMT_PAUSE;
+            }
+        }
+
+        // then suspend
+        if (places_.load(std::memory_order_acquire) == nullptr)
+        {
+            if (done())
+            {
+                return;
+            }
+            parking_places* const places = take_places(shares_);
+            parking_places* expected = nullptr;
+            if (!places_.compare_exchange_strong(
+                    expected, places, std::memory_order_acq_rel))
+            {
+                keep_places(places);
+            }
+        }
+        if (!park(place(self), done))
+        {
+            HPX_THROW_EXCEPTION(hpx::error::yield_aborted,
+                "suspending_fork_join_executor::bulk_sync_execute_dependent",
+                "the waiting thread was aborted while suspended");
+        }
+    }
+
+    // Suspend until done returns true. Returns false if the thread was aborted.
+    bool dependent_shares_parking::park(
+        parking_place& place, hpx::function_ref<bool()> done)
+    {
+        std::unique_lock<hpx::spinlock> l(place.mtx, std::defer_lock);
+        lock_spinning(l);
+
+        // Pass a wake on to the shares this one has to wake, if any. This
+        // releases the lock meanwhile: a share locks one place at a time.
+        auto const pass_on = [&]() noexcept {
+            std::uint32_t const first = std::exchange(place.wake_first, 0);
+            std::uint32_t const last = std::exchange(place.wake_last, 0);
+            if (first != last)
+            {
+                l.unlock();
+                wake_range(first, last);
+                lock_spinning(l);
+            }
+        };
+
+        // Not parked any more, unless a share that woke this one has done that
+        // already. (The lock is held whenever this runs.)
+        auto const unpark = hpx::experimental::scope_exit([&] {
+            if (place.parked.load(std::memory_order_relaxed))
+            {
+                place.parked.store(false, std::memory_order_relaxed);
+                num_parked_.fetch_sub(1, std::memory_order_relaxed);
+            }
+            pass_on();
+        });
+
+        while (true)
+        {
+            if (!place.parked.load(std::memory_order_relaxed))
+            {
+                place.parked.store(true, std::memory_order_seq_cst);
+                num_parked_.fetch_add(1, std::memory_order_seq_cst);
+            }
+            if (done())
+            {
+                return true;
+            }
+            if (place.cv.wait(l,
+                    "suspending_fork_join_executor::"
+                    "bulk_sync_execute_dependent") ==
+                threads::thread_restart_state::abort)
+            {
+                return false;
+            }
+            pass_on();
+        }
+    }
+
+    // Wake a share if it is parked, and have it wake the given range of others.
+    // It doesn't count as parked from here on, so that the next jobs wake
+    // another one.
+    bool dependent_shares_parking::try_wake(parking_place& place,
+        std::uint32_t const wake_first, std::uint32_t const wake_last) noexcept
+    {
+        if (!place.parked.load(std::memory_order_seq_cst))
+        {
+            return false;
+        }
+
+        std::unique_lock<hpx::spinlock> l(place.mtx, std::defer_lock);
+        lock_spinning(l);
+        if (!place.parked.load(std::memory_order_relaxed))
+        {
+            return false;
+        }
+        place.parked.store(false, std::memory_order_relaxed);
+        num_parked_.fetch_sub(1, std::memory_order_relaxed);
+        place.wake_first = wake_first;
+        place.wake_last = wake_last;
+        place.cv.notify_all(HPX_MOVE(l));
+        return true;
+    }
+
+    void dependent_shares_parking::wake_parked(
+        std::uint32_t const share) noexcept
+    {
+        if (share < shares_ && try_wake(place(share)))
+        {
+            return;
+        }
+        auto const shares = std::views::iota(std::uint32_t(0), shares_);
+        [[maybe_unused]] bool const woken =
+            std::ranges::any_of(shares, [this](std::uint32_t const other) {
+                return try_wake(place(other));
+            });
+    }
+
+    // Wake the parked shares of a range: split it into wake_tree_width parts,
+    // and wake the first parked share of each part, which wakes the rest of
+    // the part.
+    void dependent_shares_parking::wake_range(
+        std::uint32_t const first, std::uint32_t const last) noexcept
+    {
+        std::uint32_t const size = last - first;
+        for (std::uint32_t part = 0; part != wake_tree_width; ++part)
+        {
+            std::uint32_t const part_last = first +
+                static_cast<std::uint32_t>(
+                    share_begin(part + 1, size, wake_tree_width));
+            std::uint32_t share = first +
+                static_cast<std::uint32_t>(
+                    share_begin(part, size, wake_tree_width));
+            while (share != part_last &&
+                !try_wake(place(share), share + 1, part_last))
+            {
+                ++share;
+            }
+        }
+    }
 
     // Wait until the word of a slot differs from seen, and store the new one
     // in seen; suspended tells whether the thread suspended until then.
@@ -1446,11 +1739,9 @@ namespace hpx::execution::experimental::detail {
     void suspending_fork_join_shared_data::fill_queue(
         region const& r, std::size_t const share) noexcept
     {
-        std::size_t const n = r.shares();
-        std::size_t const size = r.size;
         queues_[r.slot(share)].data_.reset(
-            static_cast<std::uint32_t>(share_begin(share, size, n)),
-            static_cast<std::uint32_t>(share_begin(share + 1, size, n)));
+            static_cast<std::uint32_t>(r.share_begin(share)),
+            static_cast<std::uint32_t>(r.share_begin(share + 1)));
     }
 
     // Revoke the dynamic offers of a region to the worker threads at the
@@ -1549,6 +1840,20 @@ namespace hpx::execution::experimental::detail {
 
     bool region_ranges::next_queue() noexcept
     {
+        // The work of the body is done (see region_body::work_done): the
+        // items that are left have nothing to do. The first share that sees
+        // it marks the region drained, as if it had found all queues empty,
+        // so that the others stop at their next queue as well.
+        if (std::atomic<bool> const* const done = r.body.work_done();
+            done != nullptr && done->load(std::memory_order_acquire))
+        {
+            if (!r.drained.load(std::memory_order_relaxed))
+            {
+                data.mark_drained(r);
+            }
+            return false;
+        }
+
         if (++offset >= shares)
         {
             // all queues were filled before they were looked at, and found
@@ -1584,9 +1889,7 @@ namespace hpx::execution::experimental::detail {
             [&] {
                 if (!r.dynamic)
                 {
-                    std::size_t const n = r.shares();
-                    r.body(share_begin(index, r.size, n),
-                        share_begin(index + 1, r.size, n));
+                    r.body(r.share_begin(index), r.share_begin(index + 1));
                     return;
                 }
 
@@ -1788,7 +2091,8 @@ namespace hpx::execution::experimental::detail {
     }
 
     void run_region_on_cores(parallel_executor const& exec,
-        region_body const body, std::size_t const size)
+        region_body const body, std::size_t const size,
+        region_placement* const placement)
     {
         if (size == 0)
         {
@@ -1797,9 +2101,22 @@ namespace hpx::execution::experimental::detail {
 
         std::size_t const num_chunks =
             (std::min) (size, processing_units_count(exec));
+        if (placement != nullptr)
+        {
+            // the parallel_executor chooses the cores, they may be on any NUMA
+            // node
+            placement->lay_out(size, num_chunks,
+                hpx::threads::get_topology().get_number_of_numa_nodes() <= 1);
+        }
         hpx::parallel::execution::bulk_sync_execute(
             exec,
-            [body, size, num_chunks](std::size_t const chunk) {
+            [body, placement, size, num_chunks](std::size_t const chunk) {
+                if (placement != nullptr)
+                {
+                    body(placement->share_begin(chunk),
+                        placement->share_begin(chunk + 1));
+                    return;
+                }
                 body((chunk * size) / num_chunks,
                     ((chunk + 1) * size) / num_chunks);
             },
@@ -1808,7 +2125,8 @@ namespace hpx::execution::experimental::detail {
 
     void suspending_fork_join_shared_data::execute_region(
         region_body const body, std::size_t const size, std::size_t const first,
-        std::size_t const count, char const* const annotation)
+        std::size_t const count, char const* const annotation,
+        region_placement* const placement)
     {
         if (stopped_.load(std::memory_order_relaxed))
         {
@@ -1818,7 +2136,7 @@ namespace hpx::execution::experimental::detail {
                 "have exited, the runtime is shutting down");
         }
 
-        region r(body);
+        region r(body, placement);
         r.size = size;
         r.annotation = annotation;
 
@@ -1856,7 +2174,8 @@ namespace hpx::execution::experimental::detail {
 
     bool suspending_fork_join_shared_data::try_execute_region(
         region_body const body, std::size_t const size, std::size_t const first,
-        std::size_t const count, char const* const annotation)
+        std::size_t const count, char const* const annotation,
+        region_placement* const placement)
     {
         if (stopped_.load(std::memory_order_relaxed))
         {
@@ -1876,7 +2195,7 @@ namespace hpx::execution::experimental::detail {
             }
         }
 
-        region r(body);
+        region r(body, placement);
         r.size = size;
         r.annotation = annotation;
         r.slots.reserve(n);
@@ -1897,11 +2216,48 @@ namespace hpx::execution::experimental::detail {
         return true;
     }
 
+    bool suspending_fork_join_shared_data::spans_domains(
+        region const& r) const noexcept
+    {
+        if (domains_.num_levels() == 0)
+        {
+            return false;
+        }
+
+        // the slots of a region claimed by claim_range that doesn't wrap
+        // around
+        if (r.slots.empty() && r.first_slot + r.shares() <= r.num_slots)
+        {
+            return domains_.domains(0, r.first_slot, r.shares()) > 1;
+        }
+
+        std::size_t const first = domains_.coarsest_domain(r.slot(0));
+        return std::ranges::any_of(std::views::iota(std::size_t(1), r.shares()),
+            [&](std::size_t const share) {
+                return domains_.coarsest_domain(r.slot(share)) != first;
+            });
+    }
+
+    bool suspending_fork_join_shared_data::on_one_numa_node(
+        region const& r) const noexcept
+    {
+        std::size_t const first = numa_nodes_[r.slot(0)];
+        return std::ranges::all_of(std::views::iota(std::size_t(1), r.shares()),
+            [&](std::size_t const share) {
+                return numa_nodes_[r.slot(share)] == first;
+            });
+    }
+
     // Run a region whose slots were claimed.
     void suspending_fork_join_shared_data::run_claimed_region(region& r)
     {
         std::size_t const n = r.shares();
         std::size_t const size = r.size;
+        if (r.placed)
+        {
+            r.placement->lay_out(
+                size, n, r.placement->breadth_first() && on_one_numa_node(r));
+        }
 
         // the queues hold 32 bit indices: larger regions are split
         // statically
@@ -1932,6 +2288,9 @@ namespace hpx::execution::experimental::detail {
             {
                 fill_queue(r, share);
             }
+            // With at most one item per queue the first pop of each share
+            // empties its queue: all would change the counter at once.
+            r.count_emptied = size > n && spans_domains(r);
             r.filled.store(true, std::memory_order_release);
             drained_mark(reinterpret_cast<offer_word>(&r) | dynamic_tag)
                 .store(0, std::memory_order_relaxed);
