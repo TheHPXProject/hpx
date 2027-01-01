@@ -68,8 +68,9 @@ void test_shift_right(ExPolicy policy, std::ptrdiff_t n,
     }
 }
 
+template <typename Size>
 void test_shift_right_without_policy(
-    std::ptrdiff_t n, std::vector<hpx::id_type> const& localities)
+    Size n, std::vector<hpx::id_type> const& localities)
 {
     hpx::partitioned_vector<int> values(10,
         hpx::explicit_container_layout({3, 4, 3},
@@ -80,7 +81,7 @@ void test_shift_right_without_policy(
     }
 
     auto result = hpx::shift_right(values.begin() + 1, values.begin() + 9, n);
-    check_result(values, n, result);
+    check_result(values, static_cast<std::ptrdiff_t>(n), result);
 }
 
 void test_empty_range(std::vector<hpx::id_type> const& localities)
@@ -119,6 +120,9 @@ int main()
         test_shift_right(
             hpx::execution::par(hpx::execution::task), n, localities);
     }
+    test_shift_right_without_policy(false, localities);
+    test_shift_right_without_policy(true, localities);
+    test_shift_right_without_policy(char{2}, localities);
 
     return hpx::util::report_errors();
 }

@@ -41,11 +41,11 @@ namespace hpx::parallel::detail {
             std::decay_t<ExPolicy>>::type;
 
         auto const distance = std::distance(first, last);
-        if (std::cmp_less_equal(n, 0))
+        if (std::cmp_less_equal(+n, 0))
         {
             return first;
         }
-        if (std::cmp_greater_equal(n, distance))
+        if (std::cmp_greater_equal(+n, distance))
         {
             return last;
         }
