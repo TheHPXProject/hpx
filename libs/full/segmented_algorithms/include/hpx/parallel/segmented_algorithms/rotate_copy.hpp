@@ -8,8 +8,8 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/algorithms.hpp>
+#include <hpx/modules/async_local.hpp>
 #include <hpx/modules/executors.hpp>
-#include <hpx/modules/futures.hpp>
 #include <hpx/parallel/segmented_algorithms/copy.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -57,17 +57,23 @@ namespace hpx::segmented {
         static_assert(hpx::traits::is_forward_iterator_v<SegIter>,
             "Requires at least forward iterator.");
 
-        auto first_copy = hpx::copy(policy, middle, last, HPX_MOVE(dest));
         if constexpr (hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>)
         {
-            return HPX_MOVE(first_copy)
-                .then([policy = HPX_FORWARD(ExPolicy, policy), first, middle](
-                          hpx::future<OutIter> ready) mutable {
-                    return hpx::copy(policy, first, middle, ready.get());
+            auto executor = policy.executor();
+            return hpx::async(executor,
+                [policy = HPX_FORWARD(ExPolicy, policy), first, middle, last,
+                    dest = HPX_MOVE(dest)]() mutable {
+                    auto const non_task_policy =
+                        policy(hpx::execution::non_task);
+                    auto output = hpx::copy(
+                        non_task_policy, middle, last, HPX_MOVE(dest));
+                    return hpx::copy(
+                        non_task_policy, first, middle, HPX_MOVE(output));
                 });
         }
         else
         {
+            auto first_copy = hpx::copy(policy, middle, last, HPX_MOVE(dest));
             return hpx::copy(policy, first, middle, HPX_MOVE(first_copy));
         }
     }

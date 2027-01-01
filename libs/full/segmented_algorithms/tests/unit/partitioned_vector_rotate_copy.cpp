@@ -8,11 +8,76 @@
 #include <hpx/include/parallel_rotate.hpp>
 #include <hpx/include/partitioned_vector.hpp>
 #include <hpx/include/partitioned_vector_predef.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/segmented_algorithms.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
+#include <exception>
+#include <stdexcept>
+#include <string_view>
 #include <vector>
+
+struct throwing_value
+{
+    int value = 0;
+    bool fail_on_assignment = false;
+
+    throwing_value() = default;
+
+    throwing_value(int value, bool fail_on_assignment)
+      : value(value)
+      , fail_on_assignment(fail_on_assignment)
+    {
+    }
+
+    throwing_value(throwing_value const&) = default;
+
+    throwing_value& operator=(throwing_value const& other)
+    {
+        if (fail_on_assignment && other.value == 3)
+            throw std::runtime_error("expected first-copy failure");
+        value = other.value;
+        return *this;
+    }
+
+    template <typename Archive>
+    void serialize(Archive& ar, unsigned)
+    {
+        ar & value & fail_on_assignment;
+    }
+};
+
+HPX_REGISTER_PARTITIONED_VECTOR(throwing_value)
+
+bool is_first_copy_error(std::exception_ptr error)
+{
+    try
+    {
+        std::rethrow_exception(error);
+    }
+    catch (hpx::exception_list const& errors)
+    {
+        if (errors.size() == 0)
+            return false;
+        for (auto const& nested : errors)
+        {
+            if (!is_first_copy_error(nested))
+                return false;
+        }
+        return true;
+    }
+    catch (std::runtime_error const& exception)
+    {
+        return std::string_view(exception.what())
+            .starts_with("expected first-copy failure");
+    }
+    catch (...)
+    {
+    }
+    return false;
+}
 
 #if defined(HPX_HAVE_STATIC_LINKING)
 HPX_REGISTER_PARTITIONED_VECTOR(int)
@@ -109,6 +174,46 @@ void test_rotate_copy_without_policy(
     check(4, 4, 4, {-1, -1, -1, -1, -1, -1, -1, -1, -1});
 }
 
+void test_first_copy_error_reaches_future(
+    std::vector<hpx::id_type> const& localities)
+{
+    hpx::partitioned_vector<throwing_value> input(4,
+        hpx::explicit_container_layout(
+            {2, 2}, {localities.front(), localities.back()}));
+    hpx::partitioned_vector<throwing_value> output(4, throwing_value{0, true},
+        hpx::explicit_container_layout(
+            {2, 2}, {localities.back(), localities.front()}));
+
+    for (std::size_t i = 0; i != input.size(); ++i)
+    {
+        input[i] = throwing_value{static_cast<int>(i + 1), false};
+    }
+
+    bool returned_future = false;
+    bool future_failed = false;
+    try
+    {
+        auto result =
+            hpx::rotate_copy(hpx::execution::seq(hpx::execution::task),
+                input.begin(), input.begin() + 2, input.end(), output.begin());
+        returned_future = true;
+        try
+        {
+            result.get();
+        }
+        catch (...)
+        {
+            future_failed = is_first_copy_error(std::current_exception());
+        }
+    }
+    catch (...)
+    {
+        // A task policy must deliver the failure through its future.
+    }
+    HPX_TEST(returned_future);
+    HPX_TEST(future_failed);
+}
+
 int main()
 {
     auto const localities = hpx::find_all_localities();
@@ -117,6 +222,7 @@ int main()
     test_rotate_copy(hpx::execution::par, localities);
     test_rotate_copy(hpx::execution::seq(hpx::execution::task), localities);
     test_rotate_copy(hpx::execution::par(hpx::execution::task), localities);
+    test_first_copy_error_reaches_future(localities);
 
     return hpx::util::report_errors();
 }
