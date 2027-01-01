@@ -176,7 +176,12 @@ namespace hpx::parallel::detail {
         segmented_set_output_stream<Iter3> output(HPX_MOVE(dest));
 
         bool ready1 = input1.has_value();
-        bool ready2 = input2.has_value();
+        bool ready2;
+        if constexpr (Kind == segmented_set_kind::intersect ||
+            Kind == segmented_set_kind::subtract)
+            ready2 = ready1 && input2.has_value();
+        else
+            ready2 = input2.has_value();
         while (ready1 && ready2)
         {
             if (std::invoke(comp, std::invoke(proj1, input1.front()),
@@ -205,7 +210,13 @@ namespace hpx::parallel::detail {
                 input1.pop();
                 input2.pop();
                 ready1 = input1.has_value();
-                ready2 = input2.has_value();
+                // Intersection and difference need no further B values if A
+                // has ended; avoid another remote read in that case.
+                if constexpr (Kind == segmented_set_kind::intersect ||
+                    Kind == segmented_set_kind::subtract)
+                    ready2 = ready1 && input2.has_value();
+                else
+                    ready2 = input2.has_value();
             }
         }
         while (ready1 && Kind != segmented_set_kind::intersect)
