@@ -29,6 +29,8 @@
 #include <type_traits>
 #include <vector>
 
+HPX_REGISTER_PARTITIONED_VECTOR(bool);
+
 namespace {
 
     void assign_values(hpx::partitioned_vector<int>& destination,
@@ -211,6 +213,71 @@ namespace {
         HPX_TEST(
             collect_values(destination) == (std::vector<int>{11, 21, 22, -1}));
     }
+
+    void test_large_equal_group()
+    {
+        auto const localities = hpx::find_all_localities();
+        constexpr std::size_t left_size = 16400;
+        constexpr std::size_t right_size = 8200;
+        hpx::partitioned_vector<int> left(left_size, 7,
+            hpx::explicit_container_layout({8180, 8200, 20},
+                {localities[0], localities[1], localities[0]}));
+        hpx::partitioned_vector<int> right(right_size, 7,
+            hpx::explicit_container_layout({4096, 4096, 8},
+                {localities[1], localities[0], localities[1]}));
+        hpx::partitioned_vector<int> output(right_size + 3, -1,
+            hpx::explicit_container_layout({1, 4096, 4106},
+                {localities[1], localities[0], localities[1]}));
+
+        std::vector<int> const left_values(left_size, 7);
+        std::vector<int> const right_values(right_size, 7);
+        std::vector<int> expected(output.size(), -1);
+        auto const expected_end =
+            std::set_intersection(left_values.begin(), left_values.end(),
+                right_values.begin(), right_values.end(), expected.begin() + 2);
+        auto const count = std::distance(expected.begin() + 2, expected_end);
+
+        auto end = hpx::set_intersection(hpx::execution::par, left.cbegin(),
+            left.cend(), right.cbegin(), right.cend(), output.begin() + 2);
+        HPX_TEST(end == output.begin() + 2 + count);
+        HPX_TEST(collect_values(output) == expected);
+    }
+
+    void test_bool_values()
+    {
+        auto const localities = hpx::find_all_localities();
+        std::vector<bool> const left_values{false, false, true, true};
+        std::vector<bool> const right_values{false, true, true, true};
+        hpx::partitioned_vector<bool> left(left_values.cbegin(),
+            left_values.cend(),
+            hpx::explicit_container_layout(
+                {2, 2}, {localities[0], localities[1]}));
+        hpx::partitioned_vector<bool> right(right_values.cbegin(),
+            right_values.cend(),
+            hpx::explicit_container_layout(
+                {1, 3}, {localities[1], localities[0]}));
+        hpx::partitioned_vector<bool> output(6, true,
+            hpx::explicit_container_layout(
+                {1, 2, 3}, {localities[0], localities[1], localities[0]}));
+
+        std::vector<bool> expected(6, true);
+        auto const expected_end =
+            std::set_intersection(left_values.begin(), left_values.end(),
+                right_values.begin(), right_values.end(), expected.begin() + 1);
+        auto const count = std::distance(expected.begin() + 1, expected_end);
+        auto end = hpx::set_intersection(hpx::execution::par, left.cbegin(),
+            left.cend(), right.cbegin(), right.cend(), output.begin() + 1);
+        HPX_TEST(end == output.begin() + 1 + count);
+
+        std::vector<bool> actual;
+        for (std::size_t part = 0; part != output.get_partition_sizes().size();
+            ++part)
+        {
+            auto values = output.get_values(part).get();
+            actual.insert(actual.end(), values.begin(), values.end());
+        }
+        HPX_TEST(actual == expected);
+    }
 }    // namespace
 
 int main()
@@ -225,6 +292,8 @@ int main()
     test_policy(hpx::execution::seq(hpx::execution::task));
     test_policy(hpx::execution::par(hpx::execution::task));
     test_block_boundary_and_no_policy();
+    test_large_equal_group();
+    test_bool_values();
     return hpx::util::report_errors();
 }
 
