@@ -38,10 +38,9 @@ namespace hpx::execution::experimental {
     /// \note \a hpx::merge cannot run a measuring chunk. It estimates the
     ///       iteration time from the loop body's task size instead. The
     ///       supplied \a time_cs is ignored by merge; \a rel_time still
-    ///       determines its target chunk duration. If that target would make
-    ///       one group per chunk, merge uses at most one chunk per core to
-    ///       amortize its diagonal searches. A shorter target can therefore
-    ///       give larger merge chunks at that boundary.
+    ///       determines its target chunk duration. If the estimate exceeds
+    ///       that target, merge uses at most one chunk per core. Otherwise,
+    ///       chunks are kept large enough to amortize their diagonal searches.
     ///
     HPX_CXX_CORE_EXPORT struct persistent_auto_chunk_size
     {
@@ -158,14 +157,16 @@ namespace hpx::execution::experimental {
             // return chunk size which will create the required amount of work
             if (iteration_duration)
             {
-                auto const ns =
-                    std::chrono::duration_cast<std::chrono::nanoseconds>(
-                        iteration_duration.value());
                 auto const duration =
-                    (std::max) (std::chrono::nanoseconds::rep(1), ns.count());
-                auto const chunk_size =
-                    (std::max) (std::chrono::nanoseconds::rep(1),
-                        min_time_.count() / duration);
+                    iteration_duration.as_picoseconds().count();
+                auto const target = hpx::chrono::steady_duration(min_time_)
+                                        .as_picoseconds()
+                                        .count();
+                if (duration <= 0 || target < duration)
+                {
+                    return (count + cores - 1) / cores;
+                }
+                auto const chunk_size = target / duration;
                 return static_cast<std::size_t>(
                     (std::min) (static_cast<std::uint64_t>(count),
                         static_cast<std::uint64_t>(chunk_size)));

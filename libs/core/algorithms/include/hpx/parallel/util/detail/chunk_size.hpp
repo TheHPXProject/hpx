@@ -265,12 +265,6 @@ namespace hpx::parallel::util::detail {
                         hpx::threads::detail::with_task_size_of(no_test, f),
                         count);
 
-            // The measuring parameters divide a nanosecond target by this
-            // duration in nanoseconds, so retain a positive divisor.
-            if (duration && duration.value() < std::chrono::nanoseconds(1))
-            {
-                return std::chrono::nanoseconds(1);
-            }
             return duration;
         }
         else
