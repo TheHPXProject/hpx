@@ -57,8 +57,7 @@ namespace hpx::parallel::detail {
 
         // Apply the same iter_swap customization as the local path before
         // writing the exchanged values back to their owning partitions.
-        std::swap_ranges(values.first.values.begin(), values.first.values.end(),
-            values.second.values.begin());
+        std::ranges::swap_ranges(values.first.values, values.second.values);
         dispatch(id1, captured_copy<Local1, Local1>{}, hpx::execution::seq,
             forced_seq{}, HPX_MOVE(values.first.values), first1);
         dispatch(id2, captured_copy<Local2, Local2>{}, hpx::execution::seq,

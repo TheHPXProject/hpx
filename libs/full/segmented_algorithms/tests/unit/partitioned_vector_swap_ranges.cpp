@@ -36,7 +36,21 @@ struct swap_record
     }
 };
 
+struct no_swap_record
+{
+    int value = 0;
+
+    template <typename Archive>
+    void serialize(Archive& ar, unsigned)
+    {
+        ar & value;
+    }
+
+    friend void swap(no_swap_record&, no_swap_record&) = delete;
+};
+
 HPX_REGISTER_PARTITIONED_VECTOR(swap_record)
+HPX_REGISTER_PARTITIONED_VECTOR(no_swap_record)
 
 #if defined(HPX_HAVE_STATIC_LINKING)
 HPX_REGISTER_PARTITIONED_VECTOR(int)
@@ -175,6 +189,23 @@ void test_custom_swap(std::vector<hpx::id_type> const& localities)
     HPX_TEST_EQ(right_result.swaps, 1);
 }
 
+void test_deleted_swap(std::vector<hpx::id_type> const& localities)
+{
+    hpx::partitioned_vector<no_swap_record> left(
+        1, hpx::explicit_container_layout({1}, {localities.front()}));
+    hpx::partitioned_vector<no_swap_record> right(
+        1, hpx::explicit_container_layout({1}, {localities.back()}));
+    left[0] = no_swap_record{1};
+    right[0] = no_swap_record{2};
+
+    HPX_TEST(hpx::swap_ranges(left.begin(), left.end(), right.begin()) ==
+        right.end());
+    no_swap_record const left_result = left[0];
+    no_swap_record const right_result = right[0];
+    HPX_TEST_EQ(left_result.value, 2);
+    HPX_TEST_EQ(right_result.value, 1);
+}
+
 int main()
 {
     auto const localities = hpx::find_all_localities();
@@ -185,6 +216,7 @@ int main()
     test_policy(hpx::execution::par(hpx::execution::task), localities);
     test_ranges(localities);
     test_custom_swap(localities);
+    test_deleted_swap(localities);
 
     return hpx::util::report_errors();
 }
