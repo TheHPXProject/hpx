@@ -11,6 +11,7 @@
 #include <hpx/threading_base/tuners/adaptive_spin_tuner.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -59,10 +60,18 @@
 // g. Whether to change anything at all: only if the cheapest setting
 //    costs less than 95% of the current one (section 5).
 //
+// With hpx.scheduler_tuner.adaptive-spin.tune_sentinel it also decides, at
+// every update and for the pool as a whole:
+//
+// h. Whether the pool has a sentinel (hpx.scheduler_policy.idle_sentinel):
+//    off once it didn't pay for sentinel_drop_after updates in a row, on
+//    again for one update every sentinel_probe_every updates to see whether
+//    it pays by then (section 7).
+//
 // It decides nothing else: the longest step (hpx.max_idle_backoff_time),
-// the wake rules, the stealing and the sentinel keep their configured
-// values; the wake cost of each worker is fixed when the tuner is
-// attached.
+// the wake rules, the stealing and, without tune_sentinel, the sentinel keep
+// their configured values; the wake cost of each worker is fixed when the
+// tuner is attached.
 //
 // 1. The timeline of an idle worker
 // ---------------------------------
@@ -263,6 +272,45 @@
 //   hpx.max_idle_loop_count (see the timeline above), sooner. The model
 //   only weighs being awake against waking up, not whom the worker steals
 //   from.
+//
+// 7. The sentinel (tune_sentinel)
+// -------------------------------
+//
+// One idle worker of the pool that would sleep spins through its period
+// instead, if no other one does (the sentinel, rule 9 of scheduling_policy).
+// It finds new work within a round instead of after a wake up, but it keeps
+// a core busy while the pool is idle: with several processes on a node, one
+// core per process while the programs wait. With
+// hpx.scheduler_tuner.adaptive-spin.tune_sentinel the tuner weighs the two
+// at every update, for the pool, from the new counts since the last update
+// summed over the workers:
+//
+// - cost = spin_weight * sum_i spun_i * p_i, spun_i the periods spun
+//   through as the sentinel in step i (sentinel_spun), p_i the step's
+//   nominal period (2^i us, at most the worker's hpx.max_idle_backoff_time):
+//   the time the sentinel was awake, whether or not it found work;
+// - saving = sum_i found_i * wake_cost, found_i the periods in which the
+//   sentinel found work in step i (sentinel_found_work), each a wake up a
+//   sleeping worker would have needed; wake_cost is that of the worker that
+//   was the sentinel.
+//
+// The sentinel pays in an update if saving >= 0.95 * cost (an update without
+// a sentinel's spin costs nothing and pays). The tuner keeps a small state
+// machine (decide_sentinel):
+//
+// a. On: the sentinel is turned off (hpx.scheduler_policy.idle_sentinel 0)
+//    once it didn't pay in sentinel_drop_after (4) updates in a row; any
+//    update in which it paid starts the count again.
+// b. Off: every sentinel_probe_every (16) updates the sentinel is turned on
+//    for one update (a probe); idle workers go on to sleep otherwise.
+// c. The update after a probe decides from the probe's update alone: if the
+//    sentinel paid, it stays on (a), otherwise it is turned off again (b).
+//
+// The cost and the saving use the nominal periods, as the rest of the
+// model does. What the sentinel's core costs the other processes on the node
+// is not seen: spin_weight stands for it. Without tune_sentinel, or if the
+// pool's scheduler has no hpx.scheduler_policy.idle_sentinel, the tuner
+// leaves the sentinel alone.
 
 namespace hpx::threads::policies {
 
@@ -285,24 +333,34 @@ namespace hpx::threads::policies {
     adaptive_spin_tuner::adaptive_spin_tuner(
         std::chrono::milliseconds const period, float const wake_cost,
         float const spin_weight, std::chrono::milliseconds const max_age,
-        bool const tune_rounds_scale)
+        bool const tune_rounds_scale, bool const tune_sentinel)
       : period_(period)
       , wake_cost_(wake_cost)
       , spin_weight_(spin_weight)
       , max_age_updates_(updates_within(max_age, period))
       , tune_rounds_scale_(tune_rounds_scale)
+      , tune_sentinel_(tune_sentinel)
     {
         HPX_ASSERT(period.count() > 0 && wake_cost >= 0.0f &&
             spin_weight >= 0.0f && max_age.count() >= 0);
+
+        settings_names_[num_settings_++] = "hpx.min_idle_backoff_time";
+        if (tune_rounds_scale_)
+        {
+            settings_names_[num_settings_++] = "hpx.idle_backoff_rounds_scale";
+        }
+        if (tune_sentinel_)
+        {
+            settings_names_[num_settings_++] =
+                "hpx.scheduler_policy.idle_sentinel";
+        }
     }
 
     std::span<std::string_view const> adaptive_spin_tuner::settings()
         const noexcept
     {
-        static constexpr std::string_view names[] = {
-            "hpx.min_idle_backoff_time", "hpx.idle_backoff_rounds_scale"};
-        return std::span<std::string_view const>(names).first(
-            tune_rounds_scale_ ? 2 : 1);
+        return std::span<std::string_view const>(settings_names_)
+            .first(num_settings_);
     }
 
     void adaptive_spin_tuner::attach(scheduler_tuning_parameters& parameters)
@@ -359,12 +417,23 @@ namespace hpx::threads::policies {
         // rounds the scale would make
         cap_time_ = parameters.find("hpx.fast_idle_cap_time");
 
+        // The pool's sentinel (hpx.scheduler_policy.idle_sentinel, section
+        // 7), only if the tuner is to choose it and the pool's scheduler has
+        // the setting; the tuner starts from the configured value.
+        sentinel_ = tune_sentinel_ ?
+            parameters.find("hpx.scheduler_policy.idle_sentinel") :
+            scheduler_tuning_parameters::npos;
+        sentinel_losses_ = 0;
+        sentinel_off_updates_ = 0;
+        sentinel_probing_ = false;
+
         // all counts start at 0; the first update reads the counters as
         // they are then, which includes everything counted since the
         // workers started (last_ is 0 here)
         periods_.assign(num_workers, periods_type{});
         rounds_periods_.assign(num_workers, periods_type{});
         last_.assign(num_workers, readings_type{});
+        last_spun_.assign(num_workers, periods_type{});
         fresh_.assign(num_workers, 0);
         age_.assign(num_workers, 0);
     }
@@ -687,6 +756,13 @@ namespace hpx::threads::policies {
         if (spin_time_ == scheduler_tuning_parameters::npos)
             return;
 
+        // the time the sentinel spun and the wake ups its finds saved since
+        // the last update, over all workers (tune_sentinel, section 7)
+        bool const sentinel_tuned =
+            sentinel_ != scheduler_tuning_parameters::npos;
+        double sentinel_cost = 0.0;
+        double sentinel_saving = 0.0;
+
         std::size_t const num_workers =
             (std::min) (parameters.num_workers(), counters.num_workers());
         for (std::size_t w = 0; w != num_workers; ++w)
@@ -711,6 +787,14 @@ namespace hpx::threads::policies {
             // to decide without a maximum age); added: the new ones
             std::uint64_t seen = 0;
             std::uint64_t added = 0;
+            // the sentinel's new spins, weighed by their periods (us), and
+            // its new finds (tune_sentinel)
+            double const max_period = !sentinel_tuned ||
+                    max_time_ == scheduler_tuning_parameters::npos ?
+                1000.0 :
+                static_cast<double>(parameters.get<float>(w, max_time_));
+            double sentinel_spun_us = 0.0;
+            std::uint64_t sentinel_found = 0;
             for (std::size_t i = 0; i != scheduler_tuning_counters::steps; ++i)
             {
                 // The counters only grow (by one per event, written by the
@@ -726,10 +810,12 @@ namespace hpx::threads::policies {
                     w, scheduler_step_counter::sentinel_found_work, i);
                 std::uint32_t const in_rounds = counters.get_step(
                     w, scheduler_step_counter::rounds_found_work, i);
+                std::uint32_t const fresh_sentinel =
+                    static_cast<std::uint32_t>(sentinel - last[2][i]);
                 std::uint32_t const fresh =
                     static_cast<std::uint32_t>(found - last[0][i]) +
                     static_cast<std::uint32_t>(woken - last[1][i]) +
-                    static_cast<std::uint32_t>(sentinel - last[2][i]);
+                    fresh_sentinel;
                 std::uint32_t const fresh_rounds =
                     static_cast<std::uint32_t>(in_rounds - last[3][i]);
                 // decay (a shift halves and drops a count of 1), then add
@@ -743,7 +829,22 @@ namespace hpx::threads::policies {
                 last[3][i] = in_rounds;
                 seen += periods[i] + rounds_periods[i];
                 added += fresh + fresh_rounds;
+
+                if (sentinel_tuned)
+                {
+                    std::uint32_t const spun = counters.get_step(
+                        w, scheduler_step_counter::sentinel_spun, i);
+                    sentinel_spun_us +=
+                        static_cast<std::uint32_t>(spun - last_spun_[w][i]) *
+                        step_period(static_cast<std::uint32_t>(i), max_period);
+                    sentinel_found += fresh_sentinel;
+                    last_spun_[w][i] = spun;
+                }
             }
+            sentinel_cost +=
+                static_cast<double>(spin_weight_) * sentinel_spun_us;
+            sentinel_saving += static_cast<double>(worker_wake_cost_[w]) *
+                static_cast<double>(sentinel_found);
 
             // The step a period ended in means a different idle time under
             // other settings (settings_cost reads the periods with the
@@ -786,6 +887,11 @@ namespace hpx::threads::policies {
                 fresh_[w] = 0;
                 age_[w] = 0;
             }
+        }
+
+        if (sentinel_tuned)
+        {
+            decide_sentinel(sentinel_cost, sentinel_saving, parameters);
         }
     }
 
@@ -906,5 +1012,52 @@ namespace hpx::threads::policies {
             changed = true;
         }
         return changed;
+    }
+
+    void adaptive_spin_tuner::decide_sentinel(double const cost,
+        double const saving, scheduler_tuning_parameters& parameters)
+    {
+        // The sentinel paid in this update if the wake ups its finds saved
+        // come to at least 95% of the time it spun, the margin of
+        // decide_spin; an update without a spin of the sentinel costs
+        // nothing and pays (section 7).
+        bool const paid = !(cost > 0.0 && saving < 0.95 * cost);
+
+        // c. the update after a probe: the sentinel stays on if it paid in
+        // the probe's update, otherwise it is turned off again
+        if (sentinel_probing_)
+        {
+            sentinel_probing_ = false;
+            sentinel_losses_ = 0;
+            sentinel_off_updates_ = 0;
+            if (!paid)
+            {
+                parameters.set_all<std::uint32_t>(sentinel_, 0);
+            }
+            return;
+        }
+
+        // a. on: turned off after sentinel_drop_after updates in a row in
+        // which it didn't pay
+        if (parameters.get<std::uint32_t>(sentinel_) != 0)
+        {
+            sentinel_losses_ = paid ? 0 : sentinel_losses_ + 1;
+            if (sentinel_losses_ == sentinel_drop_after)
+            {
+                parameters.set_all<std::uint32_t>(sentinel_, 0);
+                sentinel_losses_ = 0;
+                sentinel_off_updates_ = 0;
+            }
+            return;
+        }
+
+        // b. off: on for one update every sentinel_probe_every updates, to
+        // see whether it pays by then
+        if (++sentinel_off_updates_ == sentinel_probe_every)
+        {
+            parameters.set_all<std::uint32_t>(sentinel_, 1);
+            sentinel_probing_ = true;
+            sentinel_off_updates_ = 0;
+        }
     }
 }    // namespace hpx::threads::policies

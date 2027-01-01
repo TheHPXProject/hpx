@@ -773,6 +773,7 @@ performance counters
    wake_if_nobody_spins = ${HPX_SCHEDULER_POLICY_WAKE_IF_NOBODY_SPINS:1}
    wake_one_unless_placed_by_caller = ${HPX_SCHEDULER_POLICY_WAKE_ONE_UNLESS_PLACED_BY_CALLER:1}
    free_pass_after_wake = ${HPX_SCHEDULER_POLICY_FREE_PASS_AFTER_WAKE:1}
+   idle_sentinel = ${HPX_SCHEDULER_POLICY_IDLE_SENTINEL:1}
 
 .. _ini_hpx_scheduler_policy:
 
@@ -819,6 +820,17 @@ performance counters
    * * ``hpx.scheduler_policy.free_pass_after_wake``
      * If ``1``, a worker thread woken up by new work may steal once without
        the early minima (see :ref:`thread_scheduler_pending_steal`).
+   * * ``hpx.scheduler_policy.idle_sentinel``
+     * If ``1`` (the default), an idle worker thread that would sleep spins
+       through its backoff period instead, as the sentinel, if no other
+       worker thread of the pool does (see
+       :ref:`thread_scheduler_idle_backoff`). New work is then found within a
+       round of the spin instead of after a wake up, but the sentinel keeps
+       one processing unit busy while the pool is idle. If ``0``, idle worker
+       threads sleep. With
+       ``hpx.scheduler_tuner.adaptive-spin.tune_sentinel=1`` the
+       ``adaptive-spin`` tuner changes it while the scheduler runs. The other
+       schedulers always have a sentinel.
 
 The ``hpx.scheduler_tuner`` configuration section
 .................................................
@@ -845,6 +857,7 @@ defaults, they are set with a ``!`` after the key, for instance
    spin_weight = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_SPIN_WEIGHT:0.25}
    max_age = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_MAX_AGE:0}
    tune_rounds_scale = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_TUNE_ROUNDS_SCALE:0}
+   tune_sentinel = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_TUNE_SENTINEL:0}
 
    [hpx.scheduler_tuner.polling-rule]
    period = ${HPX_SCHEDULER_TUNER_POLLING_RULE_PERIOD:10}
@@ -916,6 +929,21 @@ defaults, they are set with a ``!`` after the key, for instance
        11% slower at 64 worker threads per locality. The default is ``0``:
        the tuner leaves the scale as configured and chooses the spin time
        only.
+   * * ``hpx.scheduler_tuner.adaptive-spin.tune_sentinel``
+     * ``adaptive-spin``: if ``1``, the tuner also decides whether the pool
+       has a sentinel (``hpx.scheduler_policy.idle_sentinel``). At every
+       update it weighs the time the sentinel spun
+       (``sentinel_spun_<step>``, at ``spin_weight`` per microsecond) against
+       the wake ups its finds saved (``sentinel_found_work_<step>``, at
+       ``wake_cost`` each), summed over the worker threads of the pool. It
+       turns the sentinel off once the saving was less than 95% of the cost
+       in 4 updates in a row, and then turns it on for one update every 16
+       updates: if it paid in that update, it stays on, otherwise it is
+       turned off again. Like fast idle mode, it weighs processor time, not
+       latency: where the sentinel spins long for each task it finds, for
+       instance tasks a few milliseconds apart, it is turned off, and such a
+       task waits for a worker thread to wake up. The default is ``0``: the
+       tuner leaves the sentinel as configured.
    * * ``hpx.scheduler_tuner.polling-rule.period``
      * ``polling-rule``: the time between two of its updates, in
        milliseconds (greater than ``0``). The default is ``10``; the margins
@@ -980,7 +1008,9 @@ The ``adaptive-spin`` tuner chooses, for each worker thread, how many of its
 backoff steps (of 1, 2, 4, ... microseconds) it spins through before it
 sleeps and, in fast idle mode with ``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale``,
 how many empty scheduling loop iterations it runs before each step
-(``hpx.idle_backoff_rounds_scale``). Every period it adds
+(``hpx.idle_backoff_rounds_scale``), and, with
+``hpx.scheduler_tuner.adaptive-spin.tune_sentinel``, whether the pool has a
+sentinel (``hpx.scheduler_policy.idle_sentinel``). Every period it adds
 the new counts of ``spin_found_work_<step>``, ``woken_up_<step>``,
 ``sentinel_found_work_<step>`` and ``rounds_found_work_<step>`` (see below),
 the idle periods that ended in each step or in the iterations before it, to
@@ -1063,23 +1093,25 @@ performance counters too, see :ref:`scheduler_tuning_performance_counters`):
        :ref:`thread_scheduler_idle_backoff`).
    * * ``spin_found_work_<step>``, ``going_to_sleep_<step>``,
        ``woken_up_<step>``, ``sentinel_found_work_<step>``,
-       ``rounds_found_work_<step>``
+       ``rounds_found_work_<step>``, ``sentinel_spun_<step>``
      * By the step of the idle backoff (``0`` to ``10``; the steps last 1, 2,
        4, ... microseconds, and ``10`` also counts the later steps): a spin
        through the step found work, a worker thread went to sleep for the
        step, a notification woke up a worker thread that slept for it, the
        sentinel, spinning through the step instead of sleeping, found work,
-       and, in fast idle mode, a worker thread found work in the empty
-       scheduling loop iterations before the step. An
+       in fast idle mode a worker thread found work in the empty scheduling
+       loop iterations before the step, and a worker thread spun through the
+       step as the sentinel, whether or not it found work. An
        idle period that ended in step ``i`` below ``10`` lasted, nominally,
        about ``2^i - 1`` to ``2^(i+1) - 1`` microseconds, one that ended in
        step ``10`` at least about ``2^10 - 1``. The steps are counted, not
        timed, with one exception: a worker thread of
        ``local-priority-tuned-fifo`` without a spin sleeps for the longest
        step at once, so ``going_to_sleep_<step>`` counts the step it went to
-       sleep in, while ``woken_up_<step>`` and ``sentinel_found_work_<step>``
-       count the step its idle period would have ended in by the time it
-       lasted; the two can name different steps for the same sleep.
+       sleep in, while ``woken_up_<step>``, ``sentinel_found_work_<step>``
+       and ``sentinel_spun_<step>`` count the step its idle period would have
+       ended in by the time it lasted; the two can name different steps for
+       the same sleep.
    * * ``stolen_<size>``
      * Threads stolen from the pending queues of other worker threads, by
        task size.

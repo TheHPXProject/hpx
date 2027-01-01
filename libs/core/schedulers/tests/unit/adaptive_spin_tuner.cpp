@@ -111,13 +111,24 @@ void test_step_events()
     HPX_TEST_EQ(counters.get(1, scheduler_counter::idle_wait_notified), 2u);
     HPX_TEST_EQ(counters.get(1, scheduler_counter::idle_wait_timed_out), 1u);
 
-    // the sentinel's steps that found work, by their step
+    // the sentinel's steps that found work, by their step, and all of its
+    // steps, whether or not it found work
     rules.on_sentinel(1, 8, true);
     rules.on_sentinel(1, 8, false);
+    rules.on_sentinel(1, 3, false);
     HPX_TEST_EQ(
         counters.get_step(1, scheduler_step_counter::sentinel_found_work, 8),
         1u);
-    HPX_TEST_EQ(counters.get(1, scheduler_counter::idle_sentinel), 2u);
+    HPX_TEST_EQ(
+        counters.get_step(1, scheduler_step_counter::sentinel_found_work, 3),
+        0u);
+    HPX_TEST_EQ(
+        counters.get_step(1, scheduler_step_counter::sentinel_spun, 8), 2u);
+    HPX_TEST_EQ(
+        counters.get_step(1, scheduler_step_counter::sentinel_spun, 3), 1u);
+    HPX_TEST_EQ(
+        counters.get_step(0, scheduler_step_counter::sentinel_spun, 8), 0u);
+    HPX_TEST_EQ(counters.get(1, scheduler_counter::idle_sentinel), 3u);
 
     // the other worker's counters and those of external threads are apart
     HPX_TEST_EQ(
@@ -132,6 +143,9 @@ void test_step_events()
     HPX_TEST_EQ(std::string_view(policies::get_scheduler_step_counter_name(
                     scheduler_step_counter::woken_up)),
         std::string_view("woken_up"));
+    HPX_TEST_EQ(std::string_view(policies::get_scheduler_step_counter_name(
+                    scheduler_step_counter::sentinel_spun)),
+        std::string_view("sentinel_spun"));
 }
 
 // the spin the cost model chooses for given idle periods
@@ -525,6 +539,189 @@ void test_tune_rounds_scale()
     }
 }
 
+// With hpx.scheduler_tuner.adaptive-spin.tune_sentinel the tuner weighs the
+// time the sentinel spun (sentinel_spun, spin_weight per us of the step's
+// period) against the wake ups its finds saved (sentinel_found_work,
+// wake_cost each, here the configured spin time of 50 us): it turns the
+// sentinel off after sentinel_drop_after updates in a row in which it didn't
+// pay, and on again for one update every sentinel_probe_every updates.
+// Without the entry it leaves the setting alone. Counts added by hand,
+// without a runtime, on two workers.
+void test_tune_sentinel()
+{
+    using policies::scheduler_step_counter;
+    // static, so that the local class below may use it
+    static constexpr std::chrono::milliseconds update_period(20);
+
+    struct pool
+    {
+        explicit pool(bool const tune_sentinel)
+          : t(update_period, 0.0f, 1.0f, std::chrono::milliseconds(0), false,
+                tune_sentinel)
+        {
+            parameters.add("hpx.min_idle_backoff_time", 0.0f, 100000.0f, true,
+                configured_spin_time_default);
+            parameters.add(
+                "hpx.max_idle_backoff_time", 1.0f, 100000.0f, true, 1000.0f);
+            sentinel = parameters.add("hpx.scheduler_policy.idle_sentinel",
+                std::uint32_t(0), std::uint32_t(1), false, std::uint32_t(1));
+            t.attach(parameters);
+        }
+
+        // the sentinel spun through the given step spun times on each
+        // worker, and found work found times of them; then an update
+        void update(std::uint32_t const step, std::uint32_t const spun,
+            std::uint32_t const found)
+        {
+            for (std::size_t w = 0; w != 2; ++w)
+            {
+                for (std::uint32_t i = 0; i != spun; ++i)
+                {
+                    counters.add_step(
+                        w, scheduler_step_counter::sentinel_spun, step);
+                }
+                for (std::uint32_t i = 0; i != found; ++i)
+                {
+                    counters.add_step(
+                        w, scheduler_step_counter::sentinel_found_work, step);
+                }
+            }
+            t.update(counters, parameters);
+        }
+
+        [[nodiscard]] std::uint32_t value() const
+        {
+            return parameters.get<std::uint32_t>(sentinel);
+        }
+
+        policies::scheduler_tuning_counters counters{2};
+        policies::scheduler_tuning_parameters parameters{2};
+        std::size_t sentinel = policies::scheduler_tuning_parameters::npos;
+        tuner t;
+    };
+
+    // the sentinel spins through the 512 us step and never finds work: each
+    // update costs 512 us per spin and saves nothing
+    constexpr std::uint32_t long_step = 9;
+
+    // (a) without tune_sentinel the setting never changes, and the tuner
+    // doesn't name it
+    {
+        pool p(false);
+        HPX_TEST_EQ(p.t.settings().size(), std::size_t(1));
+        for (std::uint32_t u = 0; u != 4 * tuner::sentinel_probe_every; ++u)
+        {
+            p.update(long_step, 10, 0);
+            HPX_TEST_EQ(p.value(), 1u);
+        }
+    }
+
+    // (b) a sentinel that spins a lot and finds nothing is turned off after
+    // sentinel_drop_after updates
+    pool p(true);
+    HPX_TEST_EQ(p.t.settings().size(), std::size_t(2));
+    HPX_TEST_EQ(p.t.settings().back(),
+        std::string_view("hpx.scheduler_policy.idle_sentinel"));
+    for (std::uint32_t u = 1; u != tuner::sentinel_drop_after; ++u)
+    {
+        p.update(long_step, 10, 0);
+        HPX_TEST_EQ(p.value(), 1u);
+    }
+    p.update(long_step, 10, 0);
+    HPX_TEST_EQ(p.value(), 0u);
+
+    // (c) while off, no sentinel spins; the probe turns it on at the
+    // sentinel_probe_every-th update after the drop
+    for (std::uint32_t u = 1; u != tuner::sentinel_probe_every; ++u)
+    {
+        p.update(long_step, 0, 0);
+        HPX_TEST_EQ(p.value(), 0u);
+    }
+    p.update(long_step, 0, 0);
+    HPX_TEST_EQ(p.value(), 1u);
+
+    // a probe that doesn't pay turns it off again at once
+    p.update(long_step, 10, 0);
+    HPX_TEST_EQ(p.value(), 0u);
+
+    // the next probe, in which the sentinel finds work in the 4 us step
+    // every time (4 us spun against a wake up of 50 us), keeps it on
+    for (std::uint32_t u = 1; u != tuner::sentinel_probe_every; ++u)
+    {
+        p.update(long_step, 0, 0);
+        HPX_TEST_EQ(p.value(), 0u);
+    }
+    p.update(long_step, 0, 0);
+    HPX_TEST_EQ(p.value(), 1u);
+    for (std::uint32_t u = 0; u != 2 * tuner::sentinel_probe_every; ++u)
+    {
+        p.update(2, 10, 10);
+        HPX_TEST_EQ(p.value(), 1u);
+    }
+
+    // (d) a sentinel that finds work in most of its spins through the 32 us
+    // step (8 wake ups of 50 us saved against 10 spins of 32 us) stays on,
+    // also when an update in which it doesn't pay comes in between
+    {
+        pool q(true);
+        for (std::uint32_t u = 0; u != 4 * tuner::sentinel_probe_every; ++u)
+        {
+            if (u % tuner::sentinel_drop_after == 0)
+            {
+                q.update(long_step, 10, 0);
+            }
+            else
+            {
+                q.update(5, 10, 8);
+            }
+            HPX_TEST_EQ(q.value(), 1u);
+        }
+    }
+
+    // a scheduler without the setting: the tuner leaves the pool alone
+    {
+        policies::scheduler_tuning_counters counters(1);
+        policies::scheduler_tuning_parameters parameters(1);
+        parameters.add("hpx.min_idle_backoff_time", 0.0f, 100000.0f, true,
+            configured_spin_time_default);
+        tuner t(update_period, 0.0f, 1.0f, std::chrono::milliseconds(0), false,
+            true);
+        t.attach(parameters);
+        for (std::uint32_t u = 0; u != 2 * tuner::sentinel_drop_after; ++u)
+        {
+            counters.add_step(0, scheduler_step_counter::sentinel_spun, 9);
+            t.update(counters, parameters);
+        }
+        HPX_TEST_EQ(parameters.find("hpx.scheduler_policy.idle_sentinel"),
+            policies::scheduler_tuning_parameters::npos);
+    }
+
+    // the entry takes 0 or 1 only
+    auto const create = [](std::string const& tune) {
+        policies::scheduler_tuner_context context;
+        context.lookup = [tune](std::string_view key,
+                             std::string_view default_value) {
+            if (key == "adaptive-spin.tune_sentinel")
+                return tune;
+            return std::string(default_value);
+        };
+        return policies::create_scheduler_tuner("adaptive-spin", context);
+    };
+    HPX_TEST_EQ(create("1")->find<tuner>()->settings().size(), std::size_t(2));
+    HPX_TEST_EQ(create("0")->find<tuner>()->settings().size(), std::size_t(1));
+    bool caught = false;
+    try
+    {
+        [[maybe_unused]] auto const t = create("2");
+    }
+    catch (hpx::exception const& e)
+    {
+        caught = true;
+        HPX_TEST_EQ(e.get_error(), hpx::error::bad_parameter);
+    }
+    HPX_TEST(caught);
+}
+
 // hpx.scheduler_tuner.record adds the part that records to the adaptive-spin
 // tuner
 void test_record()
@@ -692,6 +889,7 @@ int main(int argc, char* argv[])
     test_drop_after_change();
     test_longest_spin();
     test_tune_rounds_scale();
+    test_tune_sentinel();
     test_record();
     test_tuner_in_scheduler();
 
