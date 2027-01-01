@@ -282,11 +282,11 @@ namespace hpx::parallel::detail {
     constexpr std::size_t max_capture_batch_elements() noexcept
     {
         constexpr std::size_t element_bytes =
-            (std::max) (sizeof(Value1), sizeof(Value2));
+            (std::max)(sizeof(Value1), sizeof(Value2));
 
         constexpr std::size_t count = max_capture_batch_bytes / element_bytes;
 
-        return (std::max) (std::size_t(1), count);
+        return (std::max)(std::size_t(1), count);
     }
 
     HPX_CXX_EXPORT template <typename LocalIterator>
@@ -1236,8 +1236,9 @@ namespace hpx::parallel::detail {
             Algo const&, ExPolicy policy, CallArgs&&... args)
         {
             // output iterator without the shared_ptr to the partition
-            using plain_iterator = std::decay_t<decltype(
-                output_traits::local(std::declval<output_iterator>()).base())>;
+            using plain_iterator = std::decay_t<decltype(output_traits::local(
+                std::declval<output_iterator>())
+                    .base())>;
 
             using plain_algorithm =
                 typename std::decay_t<Algo>::template rebind<plain_iterator>;
@@ -1317,9 +1318,9 @@ namespace hpx::parallel::detail {
             auto raw_dest = output_traits::local(HPX_MOVE(dest));
             auto plain_dest = raw_dest.base();
 
-            auto result = invoke_dispatcher(algo, HPX_MOVE(policy), first1,
-                last1, first2, last2, plain_dest,
-                HPX_FORWARD(CallArgs, args)...);
+            auto result =
+                invoke_dispatcher(algo, HPX_MOVE(policy), first1, last1, first2,
+                    last2, plain_dest, HPX_FORWARD(CallArgs, args)...);
 
             if constexpr (hpx::is_async_execution_policy_v<
                               std::decay_t<ExPolicy>>)
