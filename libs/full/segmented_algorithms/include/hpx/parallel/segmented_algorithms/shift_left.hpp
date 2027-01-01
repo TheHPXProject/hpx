@@ -117,15 +117,22 @@ namespace hpx::segmented {
         }
         else if constexpr (hpx::is_unsequenced_execution_policy_v<ExPolicy>)
         {
-            try
-            {
-                return result::get(hpx::parallel::detail::segmented_shift_left(
-                    first, last, n));
-            }
-            catch (...)
-            {
-                std::terminate();
-            }
+            auto run = [first, last, n] {
+                try
+                {
+                    return hpx::parallel::detail::segmented_shift_left(
+                        first, last, n);
+                }
+                catch (...)
+                {
+                    std::terminate();
+                }
+            };
+            if constexpr (hpx::is_rebound_execution_policy_v<ExPolicy>)
+                return result::get(hpx::parallel::execution::sync_execute(
+                    policy.executor(), HPX_MOVE(run)));
+            else
+                return result::get(run());
         }
         else if constexpr (hpx::is_rebound_execution_policy_v<ExPolicy>)
         {

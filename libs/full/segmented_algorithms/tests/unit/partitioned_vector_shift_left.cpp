@@ -13,9 +13,51 @@
 #include <hpx/modules/segmented_algorithms.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <atomic>
 #include <cstddef>
+#include <functional>
+#include <type_traits>
 #include <utility>
 #include <vector>
+
+template <typename ExecutionCategory>
+struct recording_executor
+{
+    using execution_category = ExecutionCategory;
+
+    explicit recording_executor(std::atomic<std::size_t>& calls)
+      : calls_(calls)
+    {
+    }
+
+    bool operator==(recording_executor const& rhs) const noexcept
+    {
+        return &calls_.get() == &rhs.calls_.get();
+    }
+
+    recording_executor const& context() const noexcept
+    {
+        return *this;
+    }
+
+    template <typename F, typename... Ts>
+    decltype(auto) sync_execute(F&& f, Ts&&... ts) const
+    {
+        calls_.get().fetch_add(1, std::memory_order_relaxed);
+        return std::invoke(std::forward<F>(f), std::forward<Ts>(ts)...);
+    }
+
+private:
+    std::reference_wrapper<std::atomic<std::size_t>> calls_;
+};
+
+namespace hpx::execution::experimental {
+    template <typename ExecutionCategory>
+    struct is_one_way_executor<recording_executor<ExecutionCategory>>
+      : std::true_type
+    {
+    };
+}    // namespace hpx::execution::experimental
 
 #if defined(HPX_HAVE_STATIC_LINKING)
 HPX_REGISTER_PARTITIONED_VECTOR(int)
@@ -162,6 +204,18 @@ int main()
         localities);
     test_shift(hpx::execution::par.on(hpx::execution::parallel_executor{}),
         localities);
+    std::atomic<std::size_t> unseq_calls{0};
+    test_shift(hpx::execution::unseq.on(
+                   recording_executor<hpx::execution::sequenced_execution_tag>{
+                       unseq_calls}),
+        localities);
+    HPX_TEST(unseq_calls.load() != 0);
+    std::atomic<std::size_t> par_unseq_calls{0};
+    test_shift(hpx::execution::par_unseq.on(
+                   recording_executor<hpx::execution::parallel_execution_tag>{
+                       par_unseq_calls}),
+        localities);
+    HPX_TEST(par_unseq_calls.load() != 0);
     test_scheduler_policy(localities);
     return hpx::util::report_errors();
 }
