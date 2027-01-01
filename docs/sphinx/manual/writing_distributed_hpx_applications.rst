@@ -1278,6 +1278,17 @@ Which is equivalent to::
         *it = count;
     }
 
+Segmented algorithms on partitioned vectors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Include ``<hpx/modules/segmented_algorithms.hpp>`` to use these overloads.
+Task policies return a future for the result.
+
+* ``hpx::search`` and ``hpx::find_end`` find the first and last occurrence
+  of a pattern, respectively. A match may span several partitions. Each
+  input owner searches its partition in place and copies only the elements
+  needed to compare matches across the partition boundary.
+
 .. _partitioned_vector_views:
 
 Using views

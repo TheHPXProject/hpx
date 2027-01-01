@@ -15,6 +15,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <functional>
 #if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
 #include <execution>
 #endif
@@ -51,6 +52,16 @@ struct remote_equal
 
 int main()
 {
+    // The two matches overlap a block boundary inside a single partition.
+    hpx::partitioned_vector<int> single(12, 0,
+        hpx::container_layout(std::vector<hpx::id_type>{hpx::find_here()}));
+    std::vector<int> values_for_blocks{0, 1, 2, 3, 0, 1, 2, 3, 0, 0, 0, 0};
+    std::copy(
+        values_for_blocks.begin(), values_for_blocks.end(), single.begin());
+    HPX_TEST(hpx::parallel::detail::segmented_subsequence<false>(
+                 hpx::execution::par, single.cbegin(), single.cend(),
+                 single.cbegin() + 1, single.cbegin() + 4, std::equal_to<int>{},
+                 2) == single.cbegin() + 1);
     auto sites = hpx::find_all_localities();
     // The first and last matches span partition boundaries; they overlap.
     std::vector<int> values{9, 4, 1, 2, 1, 2, 1, 2, 8, 0};
