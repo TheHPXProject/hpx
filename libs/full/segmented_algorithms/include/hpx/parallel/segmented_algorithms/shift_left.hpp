@@ -10,6 +10,7 @@
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/async_local.hpp>
 #include <hpx/modules/executors.hpp>
+#include <hpx/parallel/segmented_algorithms/detail/transfer.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <cstddef>
