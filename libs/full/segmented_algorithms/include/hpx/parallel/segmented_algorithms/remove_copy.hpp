@@ -26,12 +26,12 @@ namespace hpx::parallel::detail {
             std::vector<T>>
             value;
         template <typename U>
-        bool operator()(U&& element)
+        bool operator()(U&& element) const
         {
             if constexpr (std::is_default_constructible_v<T>)
-                return !(element == value);
+                return !(HPX_FORWARD(U, element) == value);
             else
-                return !(element == value.front());
+                return !(HPX_FORWARD(U, element) == value.front());
         }
         template <typename Archive>
         void serialize(Archive& ar, unsigned)

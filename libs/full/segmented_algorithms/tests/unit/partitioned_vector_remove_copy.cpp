@@ -30,6 +30,7 @@ namespace {
         }
         int value;
 
+        friend bool operator==(int, number_to_remove&) = delete;
         friend bool operator==(int x, number_to_remove const& number)
         {
             return x == number.value;
@@ -110,7 +111,10 @@ int main()
     HPX_TEST(end == output.begin() + 1);
     HPX_TEST_EQ(static_cast<std::string>(output[0]), std::string("keep"));
     HPX_TEST_EQ(static_cast<std::string>(output[1]), std::string("untouched"));
-    auto numbers = selection_tests::make_source({1, 2, 1, 3}, localities);
+    hpx::partitioned_vector<int> numbers(
+        4, 1, hpx::container_layout(2, localities));
+    numbers[1] = 2;
+    numbers[3] = 3;
     hpx::partitioned_vector<int> kept(
         4, -1, hpx::container_layout(2, localities));
     auto kept_end = hpx::remove_copy(hpx::execution::par, numbers.cbegin(),
