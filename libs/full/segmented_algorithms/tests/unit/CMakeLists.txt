@@ -68,6 +68,7 @@ set(tests
     partitioned_vector_transform_scan
     partitioned_vector_transform_scan2
     partitioned_vector_reduce
+    partitioned_vector_reduce_types
     partitioned_vector_replace
     partitioned_vector_replace_copy
     partitioned_vector_sort
