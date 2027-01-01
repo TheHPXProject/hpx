@@ -57,7 +57,18 @@ namespace hpx::parallel::detail {
 
         // Apply the same iter_swap customization as the local path before
         // writing the exchanged values back to their owning partitions.
-        std::ranges::swap_ranges(values.first.values, values.second.values);
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                std::ranges::swap_ranges(
+                    values.first.values, values.second.values);
+            },
+            [](std::exception_ptr ep) {
+                using policy_type =
+                    decltype(hpx::execution::experimental::to_non_task(
+                        std::declval<ExPolicy>()));
+                hpx::parallel::detail::handle_exception<policy_type,
+                    void>::call(ep);
+            });
         dispatch(id1, captured_copy<Local1, Local1>{}, hpx::execution::seq,
             forced_seq{}, HPX_MOVE(values.first.values), first1);
         dispatch(id2, captured_copy<Local2, Local2>{}, hpx::execution::seq,
