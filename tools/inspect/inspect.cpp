@@ -35,6 +35,7 @@ char const* hpx_no_inspect = "hpx-"
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <list>
 #include <memory>
@@ -338,18 +339,18 @@ namespace {
             "--directory -z{}",
             quote_for_shell(git_root.string()), git_stderr_redirect()));
 
-        auto entries = std::string_view{raw}    //
-            | std::views::split('\0')           //
-            | std::views::transform([](auto&& part) {
-                  return strip_trailing_slashes(
-                      std::string_view{part.begin(), part.end()});
-              })    //
-            |
-            std::views::filter([](std::string_view sv) { return !sv.empty(); });
-
-        for (std::string_view entry : entries)
+        // Copy each split subrange instead of constructing a std::string_view
+        // directly: older libstdc++ (e.g. 11, pre-P2210R2) implements
+        // std::views::split lazily with non-contiguous iterators.
+        for (auto&& part : std::string_view{raw} | std::views::split('\0'))
         {
-            search_root_git_ignored.emplace(entry);
+            std::string entry;
+            std::ranges::copy(part, std::back_inserter(entry));
+            entry.resize(strip_trailing_slashes(entry).size());
+            if (!entry.empty())
+            {
+                search_root_git_ignored.emplace(std::move(entry));
+            }
         }
     }
 
