@@ -134,6 +134,13 @@ Breaking changes
   disconnected. Specializations of ``hpx::traits::action_message_handler`` have
   to return the same type.
 
+- ``hpx::ranges::remove``, ``remove_if``, ``unique``, and ``rotate`` now
+  return ``subrange_t<Iter>`` instead of ``subrange_t<Iter, Sent>`` if the
+  sentinel has a different type than the iterator, as the algorithms in
+  ``std::ranges`` do. ``result.end()`` is therefore an iterator and not the
+  sentinel anymore. Code that uses iterator pairs or common ranges is not
+  affected.
+
 - A ``hpx::components::component_storage`` client created from the id of a
   storage refers to that storage, like any other client. Before, it created a
   new storage, also where |hpx| creates clients from ids (``hpx::new_`` for

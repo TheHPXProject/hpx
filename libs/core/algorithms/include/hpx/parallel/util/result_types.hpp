@@ -254,6 +254,26 @@ namespace hpx::parallel::util {
             });
     }
 
+    namespace functional {
+
+        HPX_CXX_CORE_EXPORT struct get_subrange
+        {
+            template <typename T>
+            auto operator()(T&& val) const
+            {
+                return hpx::parallel::util::get_subrange(HPX_FORWARD(T, val));
+            }
+        };
+    }    // namespace functional
+
+    HPX_CXX_CORE_EXPORT template <typename Sender>
+        requires(hpx::execution::experimental::is_sender_v<Sender>)
+    decltype(auto) get_subrange(Sender&& sender)
+    {
+        return hpx::execution::experimental::then(
+            HPX_FORWARD(Sender, sender), functional::get_subrange{});
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename T>
     struct min_max_result
