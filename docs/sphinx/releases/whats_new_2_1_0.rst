@@ -196,7 +196,8 @@ Breaking changes
   gets by without packs. Marking an operation that HPX knows, for instance
   ``std::equal_to<>``, makes no difference. Before, the algorithms reported an
   ``hpx::exception_list``, as they still do in all other cases. Algorithms that
-  run on a scheduler executor report errors through their sender, as before.
+  run on a scheduler executor report errors through their sender, as before,
+  except for the scans, which terminate the program in these cases as well.
 - The task size facilities (``hpx::threads::task_size``,
   ``hpx::task_size_duration``, ``hpx::bulk_task_size``,
   ``hpx::traits::get_task_size`` and ``hpx::traits::get_task_size_for``) moved
