@@ -1,0 +1,89 @@
+//  Copyright (c) 2027 Divyanshi Talreja
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+#include <hpx/config.hpp>
+#if !defined(HPX_COMPUTE_DEVICE_CODE)
+#include <hpx/hpx_main.hpp>
+#include <hpx/include/partitioned_vector_predef.hpp>
+#include <hpx/include/runtime.hpp>
+#include <hpx/modules/algorithms.hpp>
+#include <hpx/modules/segmented_algorithms.hpp>
+#include <hpx/modules/testing.hpp>
+
+#include <algorithm>
+#include <functional>
+#include <limits>
+#include <stdexcept>
+#include <vector>
+
+#if defined(HPX_HAVE_STATIC_LINKING)
+HPX_REGISTER_PARTITIONED_VECTOR(int)
+#endif
+
+struct negate_value
+{
+    int operator()(int v) const
+    {
+        return -v;
+    }
+};
+struct fail
+{
+    bool operator()(int, int) const
+    {
+        throw std::runtime_error("predicate");
+    }
+};
+
+struct remote_equal
+{
+    bool operator()(int a, int b) const
+    {
+        return hpx::get_locality_id() != 0 && a == b;
+    }
+};
+
+int main()
+{
+    auto sites = hpx::find_all_localities();
+    std::vector<int> data{0, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 1};
+    hpx::partitioned_vector<int> input(
+        data.size(), hpx::container_layout(8, sites));
+    std::copy(data.begin(), data.end(), input.begin());
+    auto b = input.cbegin(), e = input.cend();
+    using namespace hpx::execution;
+    HPX_TEST(hpx::search_n(b, e, 5, 1) == b + 2);
+    HPX_TEST(hpx::search_n(seq, b + 3, e, 5, 1) == b + 8);
+    HPX_TEST(hpx::search_n(par, b + 3, e - 3, 6, 1) == e - 3);
+    HPX_TEST(hpx::search_n(seq(task), b, e, 0, 5).get() == b);
+    HPX_TEST(hpx::search_n(par(task), b + 1, e, -1, 1).get() == b + 1);
+    HPX_TEST(hpx::search_n(par, b, e,
+                 (std::numeric_limits<unsigned long long>::max)(), 1) == e);
+    HPX_TEST(hpx::search_n(
+                 par(task), b, e, 5, -1, std::equal_to<int>{}, negate_value{})
+                 .get() == b + 2);
+    auto failed = hpx::search_n(par(task), b, e, 3, 1, fail{});
+    bool caught = false;
+    try
+    {
+        failed.get();
+    }
+    catch (hpx::exception_list const&)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
+    if (sites.size() > 1)
+    {
+        // A caller-side traversal would never satisfy this predicate.
+        hpx::partitioned_vector<int> remote(6, 4,
+            hpx::container_layout(std::vector<hpx::id_type>{sites.back()}));
+        HPX_TEST(hpx::search_n(remote.cbegin(), remote.cend(), 2, 4,
+                     remote_equal{}) == remote.cbegin());
+    }
+    return hpx::util::report_errors();
+}
+#endif
