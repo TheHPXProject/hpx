@@ -51,6 +51,18 @@ namespace hpx {
 
     thread& thread::operator=(thread&& rhs) noexcept
     {
+        // mtx_ is not recursive. Locking it twice when rhs is *this never
+        // reaches the joinable() check below.
+        if (this == &rhs)
+        {
+            if (joinable())
+            {
+                HPX_THROW_EXCEPTION(hpx::error::invalid_status,
+                    "thread::operator=", "destroying running thread");
+            }
+            return *this;
+        }
+
         std::unique_lock l(mtx_);
         std::unique_lock l2(rhs.mtx_);
         if (joinable_locked())
@@ -92,6 +104,11 @@ namespace hpx {
 
     void thread::swap(thread& rhs) noexcept
     {
+        if (this == &rhs)
+        {
+            return;
+        }
+
         std::scoped_lock<mutex_type> l(mtx_);
         std::scoped_lock<mutex_type> l2(rhs.mtx_);
 

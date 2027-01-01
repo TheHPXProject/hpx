@@ -14,8 +14,11 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
+#include <exception>
 #include <functional>
 #include <memory>
+#include <utility>
 
 using hpx::program_options::options_description;
 using hpx::program_options::variables_map;
@@ -333,6 +336,64 @@ void test_swap()
     t2.join();
 }
 
+void test_self_swap()
+{
+    set_description("test_self_swap");
+
+    hpx::thread empty;
+    empty.swap(empty);
+    HPX_TEST(!empty.joinable());
+    swap(empty, empty);
+    HPX_TEST(!empty.joinable());
+
+    hpx::thread t([] {});
+    hpx::thread::id const id = t.get_id();
+    HPX_TEST(t.joinable());
+    t.swap(t);
+    HPX_TEST(t.joinable());
+    HPX_TEST_EQ(t.get_id(), id);
+    swap(t, t);
+    HPX_TEST(t.joinable());
+    HPX_TEST_EQ(t.get_id(), id);
+    t.join();
+}
+
+void test_self_move_assign_not_joinable()
+{
+    set_description("test_self_move_assign_not_joinable");
+
+    hpx::thread empty;
+    hpx::thread* const self = &empty;
+    empty = std::move(*self);
+    HPX_TEST(!empty.joinable());
+
+    hpx::thread src([] {});
+    hpx::thread::id const id = src.get_id();
+    hpx::thread dst;
+    dst = std::move(src);
+    HPX_TEST(!src.joinable());
+    HPX_TEST(dst.joinable());
+    HPX_TEST_EQ(dst.get_id(), id);
+    dst.join();
+}
+
+// A joinable thread move-assigned to itself calls terminate(). This runs
+// last and leaves the process with the errors recorded so far.
+void test_self_move_assign_joinable_terminates()
+{
+    set_description("test_self_move_assign_joinable_terminates");
+
+    std::set_terminate([] { std::_Exit(hpx::util::report_errors()); });
+
+    hpx::thread t([] {});
+    HPX_TEST(t.joinable());
+
+    hpx::thread* const self = &t;
+    t = std::move(*self);
+
+    HPX_TEST(false);
+}
+
 void test_double_join()
 {
     set_description("test_double_join");
@@ -423,10 +484,13 @@ int hpx_main(variables_map&)
         test_thread_no_interrupt_if_interrupts_disabled_at_interruption_point();
         test_creation_through_reference_wrapper();
         test_swap();
+        test_self_swap();
+        test_self_move_assign_not_joinable();
         test_double_join();
         test_get_future_of_running_thread();
         test_get_future_dropped();
         test_get_future_of_exited_thread();
+        test_self_move_assign_joinable_terminates();
     }
 
     hpx::local::finalize();
