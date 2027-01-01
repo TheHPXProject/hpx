@@ -287,8 +287,9 @@
 //
 // - cost = spin_weight * sum_i spun_i * p_i, spun_i the periods spun
 //   through as the sentinel in step i (sentinel_spun), p_i the step's
-//   nominal period (2^i us, at most the worker's hpx.max_idle_backoff_time):
-//   the time the sentinel was awake, whether or not it found work;
+//   nominal period (2^i us, at most the worker's hpx.max_idle_backoff_time;
+//   for the last step, which also counts all later ones, that maximum): the
+//   time the sentinel was awake, whether or not it found work;
 // - saving = sum_i found_i * wake_cost, found_i the periods in which the
 //   sentinel found work in step i (sentinel_found_work), each a wake up a
 //   sleeping worker would have needed; wake_cost is that of the worker that
@@ -832,11 +833,18 @@ namespace hpx::threads::policies {
 
                 if (sentinel_tuned)
                 {
+                    // The last step counts the later ones as well, which
+                    // reach max_period: a spin there is charged that (with
+                    // the default 1000 us, the period of step 10 anyway).
                     std::uint32_t const spun = counters.get_step(
                         w, scheduler_step_counter::sentinel_spun, i);
+                    double const period =
+                        i + 1 == scheduler_tuning_counters::steps ?
+                        max_period :
+                        step_period(static_cast<std::uint32_t>(i), max_period);
                     sentinel_spun_us +=
                         static_cast<std::uint32_t>(spun - last_spun_[w][i]) *
-                        step_period(static_cast<std::uint32_t>(i), max_period);
+                        period;
                     sentinel_found += fresh_sentinel;
                     last_spun_[w][i] = spun;
                 }

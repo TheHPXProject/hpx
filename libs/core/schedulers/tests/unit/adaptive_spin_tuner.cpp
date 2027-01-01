@@ -555,14 +555,15 @@ void test_tune_sentinel()
 
     struct pool
     {
-        explicit pool(bool const tune_sentinel)
-          : t(update_period, 0.0f, 1.0f, std::chrono::milliseconds(0), false,
-                tune_sentinel)
+        explicit pool(bool const tune_sentinel, float const max_time = 1000.0f,
+            float const wake_cost = 0.0f)
+          : t(update_period, wake_cost, 1.0f, std::chrono::milliseconds(0),
+                false, tune_sentinel)
         {
             parameters.add("hpx.min_idle_backoff_time", 0.0f, 100000.0f, true,
                 configured_spin_time_default);
             parameters.add(
-                "hpx.max_idle_backoff_time", 1.0f, 100000.0f, true, 1000.0f);
+                "hpx.max_idle_backoff_time", 1.0f, 100000.0f, true, max_time);
             sentinel = parameters.add("hpx.scheduler_policy.idle_sentinel",
                 std::uint32_t(0), std::uint32_t(1), false, std::uint32_t(1));
             t.attach(parameters);
@@ -676,6 +677,23 @@ void test_tune_sentinel()
             }
             HPX_TEST_EQ(q.value(), 1u);
         }
+    }
+
+    // (e) the last step counts all later ones: a sentinel that finds work in
+    // every spin through it, with wake ups of 2000 us, pays with periods of
+    // at most 1000 us, but not with periods of 8000 us
+    {
+        constexpr std::uint32_t last_step =
+            policies::scheduler_tuning_counters::steps - 1;
+        pool short_periods(true, 1000.0f, 2000.0f);
+        pool long_periods(true, 8000.0f, 2000.0f);
+        for (std::uint32_t u = 0; u != tuner::sentinel_drop_after; ++u)
+        {
+            short_periods.update(last_step, 10, 10);
+            long_periods.update(last_step, 10, 10);
+        }
+        HPX_TEST_EQ(short_periods.value(), 1u);
+        HPX_TEST_EQ(long_periods.value(), 0u);
     }
 
     // a scheduler without the setting: the tuner leaves the pool alone
