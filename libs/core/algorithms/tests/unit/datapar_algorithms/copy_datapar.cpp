@@ -17,6 +17,12 @@
 #include "../algorithms/copy_tests.hpp"
 
 ////////////////////////////////////////////////////////////////////////////
+using simd_policy = decltype(hpx::execution::simd);
+static_assert(hpx::parallel::util::detail::copy_pack_size<simd_policy,
+                  std::int32_t*, std::uint32_t*>::value == 1);
+static_assert(hpx::parallel::util::detail::copy_pack_size<simd_policy, float*,
+                  std::int32_t*>::value == 1);
+
 template <typename IteratorTag>
 void test_copy()
 {

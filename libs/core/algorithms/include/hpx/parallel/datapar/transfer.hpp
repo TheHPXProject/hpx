@@ -36,13 +36,7 @@ namespace hpx::parallel::util {
                 call(InIter first, std::size_t count, OutIter dest)
             {
                 // Copy the elements individually when assignment converts them.
-                if constexpr (std::is_same_v<typename std::iterator_traits<
-                                                 InIter>::value_type,
-                                  typename std::iterator_traits<
-                                      OutIter>::value_type> &&
-                    iterators_datapar_compatible_v<InIter, OutIter, Backend> &&
-                    iterator_datapar_compatible_v<InIter, Backend> &&
-                    iterator_datapar_compatible_v<OutIter, Backend>)
+                if constexpr (packed_copy_eligible_v<InIter, OutIter, Backend>)
                 {
                     auto ret = datapar_transform_loop_n_ind<InIter,
                         traits::datapar_packs<0, Backend>>::call(first, count,
