@@ -14,6 +14,10 @@
 #include <cstddef>
 #include <vector>
 
+#if defined(HPX_HAVE_STATIC_LINKING)
+HPX_REGISTER_PARTITIONED_VECTOR(int)
+#endif
+
 template <typename ExPolicy>
 void test_copy_n(ExPolicy policy, std::vector<hpx::id_type> const& localities)
 {
