@@ -105,14 +105,14 @@ namespace hpx::parallel::detail {
         {
             hpx::wait_any_nothrow(pending);
 
-            std::vector<hpx::future<std::size_t>> finished;
-            std::vector<hpx::future<std::size_t>> running;
-            for (auto& operation : pending)
-            {
-                (operation.is_ready() ? finished : running)
-                    .push_back(HPX_MOVE(operation));
-            }
-            pending = HPX_MOVE(running);
+            // The operations that are still running have to stay in pending, also
+            // if an allocation fails: they use data of the caller.
+            auto const first_finished = std::partition(pending.begin(),
+                pending.end(), [](auto const& f) { return !f.is_ready(); });
+            std::vector<hpx::future<std::size_t>> finished(
+                std::make_move_iterator(first_finished),
+                std::make_move_iterator(pending.end()));
+            pending.erase(first_finished, pending.end());
             get_capture_results<ExPolicy>(HPX_MOVE(finished));
         }
     }
@@ -123,6 +123,7 @@ namespace hpx::parallel::detail {
     void run_set_intersection_window(F&& f)
     {
         std::vector<hpx::future<std::size_t>> pending;
+        pending.reserve(set_intersection_window);
         hpx::detail::try_catch_exception_ptr(
             [&] {
                 f(pending);
