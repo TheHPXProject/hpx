@@ -51,6 +51,16 @@ jobs:
         if ! git diff --exit-code > /tmp/modified_clang_format_files.txt; then
           echo "The following files are not properly clang-formatted:"
           cat /tmp/modified_clang_format_files.txt
+          git diff --name-only | while read -r file; do
+            echo "::error file=$file::This file is not properly clang-formatted"
+          done
+          {
+            echo "### Files that are not properly clang-formatted"
+            echo '````diff'
+            head -c 900000 /tmp/modified_clang_format_files.txt
+            echo
+            echo '````'
+          } >> "$GITHUB_STEP_SUMMARY"
           exit 1
         fi
 
@@ -58,8 +68,8 @@ jobs:
       if: success() || failure()
       uses: actions/upload-artifact@v7
       with:
-        name: modified-clang-format-files
         path: /tmp/modified_clang_format_files.txt
+        archive: false
 
   cmake-format:
     runs-on: ubuntu-latest
@@ -84,6 +94,16 @@ jobs:
         if ! git diff --exit-code > /tmp/modified_cmake_format_files.txt; then
           echo "The following files are not properly cmake-formatted:"
           cat /tmp/modified_cmake_format_files.txt
+          git diff --name-only | while read -r file; do
+            echo "::error file=$file::This file is not properly cmake-formatted"
+          done
+          {
+            echo "### Files that are not properly cmake-formatted"
+            echo '````diff'
+            head -c 900000 /tmp/modified_cmake_format_files.txt
+            echo
+            echo '````'
+          } >> "$GITHUB_STEP_SUMMARY"
           exit 1
         fi
 
@@ -91,8 +111,8 @@ jobs:
       if: success() || failure()
       uses: actions/upload-artifact@v7
       with:
-        name: modified-cmake-format-files
         path: /tmp/modified_cmake_format_files.txt
+        archive: false
 
     # cmake-format formats a function's keywords only if .cmake-format.py
     # lists them: all of HPX's functions have to be there
@@ -146,6 +166,13 @@ jobs:
           if [[ -s /tmp/spelling_suggestions.txt ]]; then
               echo "Spelling errors found:"
               cat /tmp/spelling_suggestions.txt
+              {
+                echo "### Spelling errors"
+                echo '````'
+                head -c 900000 /tmp/spelling_suggestions.txt
+                echo
+                echo '````'
+              } >> "$GITHUB_STEP_SUMMARY"
               exit 1
           fi
         else
@@ -156,8 +183,8 @@ jobs:
       if: success() || failure()
       uses: actions/upload-artifact@v7
       with:
-        name: spelling-suggestions
         path: /tmp/spelling_suggestions.txt
+        archive: false
 
   reuse-lint:
     runs-on: ubuntu-latest
@@ -177,5 +204,5 @@ jobs:
       if: success() || failure()
       uses: actions/upload-artifact@v7
       with:
-        name: reuse-lint-report
         path: /tmp/reuse_lint_report.txt
+        archive: false
