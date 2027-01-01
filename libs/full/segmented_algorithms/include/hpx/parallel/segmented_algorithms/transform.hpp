@@ -362,6 +362,9 @@ namespace hpx::parallel::detail {
                 hpx::util::unused_type, OutIterator>>
     {
         static constexpr bool copy_empty_chunks = false;
+        // the same algorithm for another type of output iterator
+        template <typename Iterator>
+        using rebind = captured_transform<Iterator, ConstInput1, ConstInput2>;
 
         using result_type = util::in_in_out_result<hpx::util::unused_type,
             hpx::util::unused_type, OutIterator>;
