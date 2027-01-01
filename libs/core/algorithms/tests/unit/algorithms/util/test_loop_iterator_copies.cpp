@@ -28,34 +28,37 @@
 
 std::atomic<std::size_t> copies(0);
 
-// Random access iterator sharing the ownership of the data it refers to, like
-// the iterators for the partitions of a partitioned_vector.
-struct owning_iterator
+// Iterator sharing the ownership of the data it refers to, like the iterators
+// for the partitions of a partitioned_vector.
+template <typename Concept>
+struct basic_owning_iterator
 {
+    using iterator_concept = Concept;
     using iterator_category = std::random_access_iterator_tag;
     using value_type = int;
     using difference_type = std::ptrdiff_t;
     using pointer = int*;
     using reference = int&;
 
-    owning_iterator() = default;
+    basic_owning_iterator() = default;
 
-    explicit owning_iterator(std::shared_ptr<std::vector<int>> const& data)
+    explicit basic_owning_iterator(
+        std::shared_ptr<std::vector<int>> const& data)
       : data_(data)
       , pos_(data->data())
     {
     }
 
-    owning_iterator(owning_iterator const& rhs)
+    basic_owning_iterator(basic_owning_iterator const& rhs)
       : data_(rhs.data_)
       , pos_(rhs.pos_)
     {
         ++copies;
     }
 
-    owning_iterator(owning_iterator&& rhs) = default;
+    basic_owning_iterator(basic_owning_iterator&& rhs) = default;
 
-    owning_iterator& operator=(owning_iterator const& rhs)
+    basic_owning_iterator& operator=(basic_owning_iterator const& rhs)
     {
         data_ = rhs.data_;
         pos_ = rhs.pos_;
@@ -63,9 +66,9 @@ struct owning_iterator
         return *this;
     }
 
-    owning_iterator& operator=(owning_iterator&& rhs) = default;
+    basic_owning_iterator& operator=(basic_owning_iterator&& rhs) = default;
 
-    ~owning_iterator() = default;
+    ~basic_owning_iterator() = default;
 
     reference operator*() const
     {
@@ -80,71 +83,71 @@ struct owning_iterator
         return pos_[n];
     }
 
-    owning_iterator& operator++()
+    basic_owning_iterator& operator++()
     {
         ++pos_;
         return *this;
     }
-    owning_iterator operator++(int)
+    basic_owning_iterator operator++(int)
     {
         auto result = *this;
         ++pos_;
         return result;
     }
-    owning_iterator& operator--()
+    basic_owning_iterator& operator--()
     {
         --pos_;
         return *this;
     }
-    owning_iterator operator--(int)
+    basic_owning_iterator operator--(int)
     {
         auto result = *this;
         --pos_;
         return result;
     }
-    owning_iterator& operator+=(difference_type n)
+    basic_owning_iterator& operator+=(difference_type n)
     {
         pos_ += n;
         return *this;
     }
-    owning_iterator& operator-=(difference_type n)
+    basic_owning_iterator& operator-=(difference_type n)
     {
         pos_ -= n;
         return *this;
     }
 
-    friend owning_iterator operator+(
-        owning_iterator const& it, difference_type n)
+    friend basic_owning_iterator operator+(
+        basic_owning_iterator const& it, difference_type n)
     {
         auto result = it;
         result += n;
         return result;
     }
-    friend owning_iterator operator+(
-        difference_type n, owning_iterator const& it)
+    friend basic_owning_iterator operator+(
+        difference_type n, basic_owning_iterator const& it)
     {
         return it + n;
     }
-    friend owning_iterator operator-(
-        owning_iterator const& it, difference_type n)
+    friend basic_owning_iterator operator-(
+        basic_owning_iterator const& it, difference_type n)
     {
         auto result = it;
         result -= n;
         return result;
     }
     friend difference_type operator-(
-        owning_iterator const& lhs, owning_iterator const& rhs)
+        basic_owning_iterator const& lhs, basic_owning_iterator const& rhs)
     {
         return lhs.pos_ - rhs.pos_;
     }
 
     friend bool operator==(
-        owning_iterator const& lhs, owning_iterator const& rhs)
+        basic_owning_iterator const& lhs, basic_owning_iterator const& rhs)
     {
         return lhs.pos_ == rhs.pos_;
     }
     friend auto operator<=>(
-        owning_iterator const& lhs, owning_iterator const& rhs)
+        basic_owning_iterator const& lhs, basic_owning_iterator const& rhs)
     {
         return lhs.pos_ <=> rhs.pos_;
     }
@@ -154,7 +157,15 @@ private:
     int* pos_ = nullptr;
 };
 
+using owning_iterator = basic_owning_iterator<std::random_access_iterator_tag>;
 static_assert(std::random_access_iterator<owning_iterator>);
+static_assert(!std::contiguous_iterator<owning_iterator>);
+
+// The iterators of a std::vector look like this in MSVC debug builds: they are
+// contiguous, but not trivially destructible.
+using contiguous_owning_iterator =
+    basic_owning_iterator<std::contiguous_iterator_tag>;
+static_assert(std::contiguous_iterator<contiguous_owning_iterator>);
 
 constexpr std::size_t size = 1000003;
 
@@ -261,6 +272,41 @@ void test_loops()
     data.check([](int) { return 1; });
 }
 
+// The loops that call the function with the elements use plain pointers for
+// contiguous iterators.
+void test_contiguous_loops()
+{
+    namespace util = hpx::parallel::util;
+    using policy = hpx::execution::sequenced_policy;
+
+    test_data data;
+    contiguous_owning_iterator const first(data.source);
+    contiguous_owning_iterator const dest(data.dest);
+
+    auto const sum = static_cast<long long>(size * (size - 1) / 2);
+
+    test_copies("loop_n_ind, contiguous", [&] {
+        long long result = 0;
+        util::loop_n_ind<policy>(first, size, [&](int v) { result += v; });
+        HPX_TEST_EQ(result, sum);
+    });
+
+    test_copies("loop_idx_n, contiguous", [&] {
+        std::size_t errors = 0;
+        util::loop_idx_n<policy>(0, first, size, [&](int v, std::size_t i) {
+            if (static_cast<std::size_t>(v) != i)
+                ++errors;
+        });
+        HPX_TEST_EQ(errors, static_cast<std::size_t>(0));
+    });
+
+    test_copies("transform_loop_n_ind, contiguous", [&] {
+        util::transform_loop_n_ind<policy>(
+            first, size, dest, [](int v) { return v + 1; });
+    });
+    data.check([](int i) { return i + 1; });
+}
+
 template <typename ExPolicy>
 void test_algorithms(std::string const& name, ExPolicy&& policy)
 {
@@ -299,6 +345,7 @@ void test_algorithms(std::string const& name, ExPolicy&& policy)
 int hpx_main()
 {
     test_loops();
+    test_contiguous_loops();
     test_algorithms("par", hpx::execution::par);
 
     return hpx::local::finalize();

@@ -34,9 +34,11 @@ namespace hpx::util {
     // Loops can address elements as it + 1, it + 2, etc. only if copying the
     // iterator is cheap. Copies of an iterator that owns something, like the
     // iterators referring to a partition of a partitioned_vector, update a
-    // reference count that is shared by all threads.
+    // reference count that is shared by all threads. Contiguous iterators can
+    // be replaced by pointers, see get_unwrapped.
     HPX_CXX_CORE_EXPORT template <typename Iter>
     inline constexpr bool has_cheap_offsets_v =
         std::random_access_iterator<Iter> &&
-        std::is_trivially_destructible_v<Iter>;
+        (std::is_trivially_destructible_v<Iter> ||
+            hpx::traits::is_contiguous_iterator_v<Iter>);
 }    // namespace hpx::util

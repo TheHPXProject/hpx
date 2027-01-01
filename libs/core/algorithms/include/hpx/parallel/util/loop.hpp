@@ -1263,7 +1263,8 @@ namespace hpx::parallel::util {
         // iterator, see has_cheap_offsets_v.
         HPX_CXX_CORE_EXPORT template <typename Iter>
         using loop_idx_n_category_t =
-            std::conditional_t<std::is_trivially_destructible_v<Iter>,
+            std::conditional_t<(std::is_trivially_destructible_v<Iter> ||
+                                   hpx::traits::is_contiguous_iterator_v<Iter>),
                 typename std::iterator_traits<Iter>::iterator_category,
                 std::forward_iterator_tag>;
 
