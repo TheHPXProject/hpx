@@ -52,6 +52,7 @@ set(tests
     partitioned_vector_fill_policy_overload
     partitioned_vector_find
     partitioned_vector_find2
+    partitioned_vector_find_end
     partitioned_vector_inclusive_scan
     partitioned_vector_inclusive_scan2
     partitioned_vector_inclusive_scan_mismatched

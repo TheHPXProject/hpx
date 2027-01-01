@@ -20,11 +20,13 @@ set(segmented_algorithms_headers
     hpx/parallel/segmented_algorithms/detail/is_partitioned.hpp
     hpx/parallel/segmented_algorithms/detail/reduce.hpp
     hpx/parallel/segmented_algorithms/detail/scan.hpp
+    hpx/parallel/segmented_algorithms/detail/subsequence.hpp
     hpx/parallel/segmented_algorithms/detail/transfer.hpp
     hpx/parallel/segmented_algorithms/equal.hpp
     hpx/parallel/segmented_algorithms/exclusive_scan.hpp
     hpx/parallel/segmented_algorithms/fill.hpp
     hpx/parallel/segmented_algorithms/find.hpp
+    hpx/parallel/segmented_algorithms/find_end.hpp
     hpx/parallel/segmented_algorithms/functional/segmented_iterator_helpers.hpp
     hpx/parallel/segmented_algorithms/for_each.hpp
     hpx/parallel/segmented_algorithms/generate.hpp
