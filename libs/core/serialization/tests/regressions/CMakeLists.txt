@@ -6,6 +6,7 @@
 
 set(tests
     buffer_overrun_2839
+    load_non_default_constructible
     non_default_constructible_5886
     not_bitwise_shared_ptr_serialization
     serialization_exception_ptr

@@ -48,8 +48,11 @@ namespace hpx::serialization::detail {
         else
         {
             using storage_type = hpx::aligned_storage_t<sizeof(T), alignof(T)>;
-            t.reset(reinterpret_cast<T*>(new storage_type));
-            load_construct_data(ar, t.get(), 0);
+            std::unique_ptr<storage_type> storage(new storage_type);
+            load_construct_data(ar, reinterpret_cast<T*>(storage.get()), 0);
+
+            // there is an object to delete only now
+            t.reset(reinterpret_cast<T*>(storage.release()));
         }
 
         if constexpr (hpx::traits::is_nonintrusive_polymorphic_v<T>)
