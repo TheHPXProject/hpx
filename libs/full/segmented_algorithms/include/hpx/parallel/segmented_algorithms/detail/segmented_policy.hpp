@@ -11,6 +11,7 @@
 #include <hpx/modules/executors.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <type_traits>
 #if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
 #include <execution>
 #endif
@@ -18,12 +19,22 @@
 
 namespace hpx::parallel::detail {
 
-    // Scheduler-executor policies compose through the algorithm's sender
-    // implementation. An executor tied to the caller cannot be sent to a
-    // partition owner.
+    template <typename Executor>
+    inline constexpr bool is_local_scheduler_executor_v = false;
+
+    template <typename Scheduler>
+    inline constexpr bool is_local_scheduler_executor_v<
+        hpx::execution::experimental::scheduler_executor<Scheduler>> = true;
+
+    // Both scheduler adapters must use generic dispatch: their scheduler
+    // can refer to the caller's thread pool. Only the explicit adapter
+    // changes the completion type of task policies from future to sender.
     template <typename Policy>
     concept segmented_execution_policy = hpx::execution_policy<Policy> &&
-        !hpx::execution_policy_has_scheduler_executor_v<Policy>;
+        !hpx::execution_policy_has_scheduler_executor_v<Policy> && !requires {
+            requires is_local_scheduler_executor_v<
+                typename std::decay_t<Policy>::executor_type>;
+        };
 
     template <segmented_execution_policy Policy>
     constexpr Policy normalize_segmented_policy(Policy policy)
