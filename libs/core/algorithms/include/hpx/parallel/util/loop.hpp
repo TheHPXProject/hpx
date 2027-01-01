@@ -1332,6 +1332,7 @@ namespace hpx::parallel::util {
                     return start;
                 }
 
+                std::size_t const count = num;
                 auto it = hpx::util::get_unwrapped(start);
 
                 while (num >= 4)    //-V112
@@ -1369,7 +1370,7 @@ namespace hpx::parallel::util {
                     break;
                 }
 
-                return std::next(start, num);
+                return std::next(start, count);
             }
 
             template <typename Iter, typename CancelToken, typename F>

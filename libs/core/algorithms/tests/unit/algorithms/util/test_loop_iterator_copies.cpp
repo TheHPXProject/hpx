@@ -240,10 +240,12 @@ void test_loops()
 
     test_copies("loop_idx_n", [&] {
         std::size_t errors = 0;
-        util::loop_idx_n<policy>(0, first, size, [&](int v, std::size_t i) {
-            if (static_cast<std::size_t>(v) != i)
-                ++errors;
-        });
+        auto const end =
+            util::loop_idx_n<policy>(0, first, size, [&](int v, std::size_t i) {
+                if (static_cast<std::size_t>(v) != i)
+                    ++errors;
+            });
+        HPX_TEST(end == last);
         HPX_TEST_EQ(errors, static_cast<std::size_t>(0));
     });
 
@@ -254,8 +256,10 @@ void test_loops()
     data.test_dest([](int i) { return i + 1; });
 
     test_copies("transform_loop_n_ind", [&] {
-        util::transform_loop_n_ind<policy>(
+        auto const end = util::transform_loop_n_ind<policy>(
             first, size, dest, [](int v) { return v + 2; });
+        HPX_TEST(end.first == last);
+        HPX_TEST(end.second == dest + size);
     });
     data.test_dest([](int i) { return i + 2; });
 
@@ -282,6 +286,7 @@ void test_contiguous_loops()
     test_data data;
     contiguous_owning_iterator const first(data.source);
     contiguous_owning_iterator const dest(data.dest);
+    contiguous_owning_iterator const last = first + size;
 
     auto const sum = static_cast<long long>(size * (size - 1) / 2);
 
@@ -293,16 +298,20 @@ void test_contiguous_loops()
 
     test_copies("loop_idx_n, contiguous", [&] {
         std::size_t errors = 0;
-        util::loop_idx_n<policy>(0, first, size, [&](int v, std::size_t i) {
-            if (static_cast<std::size_t>(v) != i)
-                ++errors;
-        });
+        auto const end =
+            util::loop_idx_n<policy>(0, first, size, [&](int v, std::size_t i) {
+                if (static_cast<std::size_t>(v) != i)
+                    ++errors;
+            });
+        HPX_TEST(end == last);
         HPX_TEST_EQ(errors, static_cast<std::size_t>(0));
     });
 
     test_copies("transform_loop_n_ind, contiguous", [&] {
-        util::transform_loop_n_ind<policy>(
+        auto const end = util::transform_loop_n_ind<policy>(
             first, size, dest, [](int v) { return v + 1; });
+        HPX_TEST(end.first == last);
+        HPX_TEST(end.second == dest + size);
     });
     data.test_dest([](int i) { return i + 1; });
 }

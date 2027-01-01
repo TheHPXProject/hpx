@@ -616,6 +616,7 @@ namespace hpx::parallel::util {
                     return {start, out};
                 }
 
+                std::size_t const count = num;
                 auto it = hpx::util::get_unwrapped(start);
                 auto dest = hpx::util::get_unwrapped(out);
 
@@ -653,11 +654,11 @@ namespace hpx::parallel::util {
 
                 if constexpr (!std::input_iterator<OutIter>)
                 {
-                    return {std::next(start, num), dest};
+                    return {std::next(start, count), dest};
                 }
                 else
                 {
-                    return {std::next(start, num), std::next(out, num)};
+                    return {std::next(start, count), std::next(out, count)};
                 }
             }
         };
