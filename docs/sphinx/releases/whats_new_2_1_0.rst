@@ -20,6 +20,12 @@ Their ``hpx::ranges`` counterparts accept iterator/sentinel pairs or ranges,
 with optional comparators and projections. The range overloads return a
 ``std::ranges::dangling`` result for non-borrowed temporary ranges.
 
+``hpx::is_heap_until`` accepts segmented iterators into distributed
+``hpx::partitioned_vector`` instances. Its classic and iterator-based ranges
+overloads check heap relationships across partition boundaries and return the
+first violating child. Input is read in bounded blocks; parallel policies
+overlap a limited number of those blocks.
+
 Modules in other repositories
 =============================
 
