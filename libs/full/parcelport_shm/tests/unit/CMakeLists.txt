@@ -6,9 +6,10 @@
 
 set(tests slot_directory shm_no_room shm_simultaneous_starts)
 
-# the localities of shm_no_room talk over TCP, those of shm_simultaneous_starts
-# are started by the test itself
-set(shm_no_room_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2 PARCELPORTS tcp)
+# the localities of shm_no_room are started with shm enabled (hpxrun.py -p shm)
+# and go on over TCP, those of shm_simultaneous_starts are started by the test
+# itself
+set(shm_no_room_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2 PARCELPORTS shm)
 set(shm_simultaneous_starts_PARAMETERS TIMEOUT 900)
 
 foreach(test ${tests})
