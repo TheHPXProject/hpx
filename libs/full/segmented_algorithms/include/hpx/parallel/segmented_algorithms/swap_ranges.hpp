@@ -51,9 +51,19 @@ namespace hpx::parallel::detail {
             {0, {id1, first1, last1}}};
         std::vector<indexed_partition_range<Local2>> ranges2{
             {0, {id2, first2, last2}}};
+        auto first_capture =
+            capture_async<value1, Local1>(id1, HPX_MOVE(ranges1));
+        auto second_capture = hpx::detail::try_catch_exception_ptr(
+            [&] {
+                return capture_async<value2, Local2>(id2, HPX_MOVE(ranges2));
+            },
+            [&](std::exception_ptr ep)
+                -> hpx::future<collected_partition_values<value2>> {
+                first_capture.wait();
+                std::rethrow_exception(HPX_MOVE(ep));
+            });
         auto values = get_capture_results<ExPolicy>(
-            capture_async<value1, Local1>(id1, HPX_MOVE(ranges1)),
-            capture_async<value2, Local2>(id2, HPX_MOVE(ranges2)));
+            HPX_MOVE(first_capture), HPX_MOVE(second_capture));
 
         // Apply the same iter_swap customization as the local path before
         // writing the exchanged values back to their owning partitions.
@@ -76,7 +86,8 @@ namespace hpx::parallel::detail {
     }
 
     /// Split both segmented ranges at partition boundaries and exchange the
-    /// resulting chunks. Parallel policies overlap up to four exchanges.
+    /// resulting chunks. Parallel policies overlap up to four exchanges,
+    /// except for packed bool storage, which is serialized.
     template <typename ExPolicy, typename SegIter1, typename SegIter2>
     util::detail::algorithm_result_t<ExPolicy,
         util::in_in_result<SegIter1, SegIter2>>
@@ -89,6 +100,10 @@ namespace hpx::parallel::detail {
         using local2 = typename traits2::local_iterator;
         using value1 = typename std::iterator_traits<local1>::value_type;
         using value2 = typename std::iterator_traits<local2>::value_type;
+        // Different vector<bool> elements may share one storage word.
+        constexpr std::size_t max_parallel_operations =
+            std::is_same_v<value1, bool> || std::is_same_v<value2, bool> ? 1 :
+                                                                           4;
         using result_type = util::in_in_result<SegIter1, SegIter2>;
         using result = util::detail::algorithm_result<ExPolicy, result_type>;
 
@@ -116,8 +131,8 @@ namespace hpx::parallel::detail {
         // Each chain runs one exchange at a time, limiting the number of
         // simultaneously captured buffers even for very large ranges.
         std::vector<hpx::shared_future<void>> operations;
-        operations.reserve(4);
-        for (std::size_t i = 0; i != 4; ++i)
+        operations.reserve(max_parallel_operations);
+        for (std::size_t i = 0; i != max_parallel_operations; ++i)
         {
             operations.push_back(hpx::make_ready_future());
         }
@@ -167,7 +182,8 @@ namespace hpx::parallel::detail {
                     }
                     else
                     {
-                        auto& chain = operations[next_operation++ % 4];
+                        auto& chain = operations[next_operation++ %
+                            max_parallel_operations];
                         chain =
                             chain.then([id1, id2, input1, chunk_end1, input2](
                                            hpx::shared_future<void> previous) {

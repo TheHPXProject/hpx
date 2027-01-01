@@ -70,6 +70,7 @@ struct throwing_swap_record
 HPX_REGISTER_PARTITIONED_VECTOR(swap_record)
 HPX_REGISTER_PARTITIONED_VECTOR(no_swap_record)
 HPX_REGISTER_PARTITIONED_VECTOR(throwing_swap_record)
+HPX_REGISTER_PARTITIONED_VECTOR(bool)
 
 #if defined(HPX_HAVE_STATIC_LINKING)
 HPX_REGISTER_PARTITIONED_VECTOR(int)
@@ -241,6 +242,28 @@ void test_throwing_swap(std::vector<hpx::id_type> const& localities)
         hpx::exception_list);
 }
 
+void test_packed_bool_chunks(std::vector<hpx::id_type> const& localities)
+{
+    hpx::partitioned_vector<bool> left(
+        128, hpx::explicit_container_layout({128}, {localities.front()}));
+    hpx::partitioned_vector<bool> right(128,
+        hpx::explicit_container_layout(
+            {3, 125}, {localities.back(), localities.front()}));
+    for (std::size_t i = 0; i != 128; ++i)
+    {
+        left[i] = i % 2 == 0;
+        right[i] = i % 3 == 0;
+    }
+
+    HPX_TEST(hpx::swap_ranges(hpx::execution::par, left.begin(), left.end(),
+                 right.begin()) == right.end());
+    for (std::size_t i = 0; i != 128; ++i)
+    {
+        HPX_TEST_EQ(static_cast<bool>(left[i]), i % 3 == 0);
+        HPX_TEST_EQ(static_cast<bool>(right[i]), i % 2 == 0);
+    }
+}
+
 int main()
 {
     auto const localities = hpx::find_all_localities();
@@ -253,6 +276,7 @@ int main()
     test_custom_swap(localities);
     test_deleted_swap(localities);
     test_throwing_swap(localities);
+    test_packed_bool_chunks(localities);
 
     return hpx::util::report_errors();
 }
