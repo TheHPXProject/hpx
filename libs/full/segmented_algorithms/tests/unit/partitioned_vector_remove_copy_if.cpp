@@ -83,5 +83,13 @@ int main()
             std::ptrdiff_t length) {
             verify_range(run, values, offset, length);
         });
+    auto const owners = hpx::find_all_localities();
+    hpx::partitioned_vector<int> input(4, 3, hpx::container_layout(2, owners));
+    input[2] = 2;
+    hpx::partitioned_vector<int> out(4, -1, hpx::container_layout(2, owners));
+    auto end = hpx::copy_if(hpx::execution::par, input.cbegin(), input.cend(),
+        out.begin(), divisible_by{3});
+    HPX_TEST(end == out.begin() + 3);
+    selection_tests::check_values(out, {3, 3, 3, -1});
     return hpx::util::report_errors();
 }

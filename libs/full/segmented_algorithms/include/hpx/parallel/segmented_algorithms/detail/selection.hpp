@@ -66,6 +66,26 @@ namespace hpx::parallel::detail {
         }
     }
 
+    // The colocated continuation must be default constructible on receipt.
+    // Vector serialization uses the element's construction hooks.
+    template <typename Pred>
+    struct transported_selection_predicate
+    {
+        std::vector<Pred> predicate;
+
+        template <typename T>
+        decltype(auto) operator()(T&& value)
+        {
+            return HPX_INVOKE(predicate.front(), HPX_FORWARD(T, value));
+        }
+
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned)
+        {
+            ar & predicate;
+        }
+    };
+
     // Consume a window in input order only after every read in it has
     // completed. In-place compaction can then write behind the read frontier.
     template <typename ExPolicy, typename I, typename Collect, typename Pred,
@@ -82,6 +102,16 @@ namespace hpx::parallel::detail {
         using difference_type = std::iter_difference_t<input_iterator>;
         constexpr auto chunk_size = static_cast<difference_type>(
             max_capture_batch_elements<value_type, value_type>());
+        auto&& remote_pred = [&]() -> decltype(auto) {
+            if constexpr (std::is_default_constructible_v<Pred>)
+                return (pred);
+            else
+            {
+                transported_selection_predicate<Pred> wrapped;
+                wrapped.predicate.emplace_back(HPX_MOVE(pred));
+                return wrapped;
+            }
+        }();
         constexpr std::size_t window =
             hpx::is_sequenced_execution_policy_v<ExPolicy> ? 1 : 8;
 
@@ -107,9 +137,9 @@ namespace hpx::parallel::detail {
                     {
                         auto next = std::ranges::next(input, chunk_size, end);
                         pending.emplace_back();
-                        pending.back() =
-                            dispatch_async(source::get_id(segment), collect,
-                                policy, std::true_type{}, input, next, pred);
+                        pending.back() = dispatch_async(source::get_id(segment),
+                            collect, policy, std::true_type{}, input, next,
+                            remote_pred);
                         input = next;
                         if (pending.size() == window)
                             flush();

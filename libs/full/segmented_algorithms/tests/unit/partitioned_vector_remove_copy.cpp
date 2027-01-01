@@ -17,10 +17,44 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace {
+    struct number_to_remove
+    {
+        explicit number_to_remove(int n)
+          : value(n)
+        {
+        }
+        int value;
+
+        friend bool operator==(int, number_to_remove&) = delete;
+        friend bool operator==(int x, number_to_remove const& number)
+        {
+            return x == number.value;
+        }
+
+        template <typename Archive>
+        void serialize(Archive&, unsigned)
+        {
+        }
+    };
+
+    template <typename Archive>
+    void save_construct_data(Archive& ar, number_to_remove const* p, unsigned)
+    {
+        ar << p->value;
+    }
+
+    template <typename Archive>
+    void load_construct_data(Archive& ar, number_to_remove* p, unsigned)
+    {
+        int value;
+        ar >> value;
+        std::construct_at(p, value);
+    }
 
     template <typename Run>
     void verify_range(Run run, std::vector<int> const& values,
@@ -70,5 +104,22 @@ int main()
         words.cbegin(), words.cend(), output.begin(), std::string("abc"));
     HPX_TEST(end == output.begin() + 1);
     HPX_TEST_EQ(static_cast<std::string>(output[0]), std::string("keep"));
+    output[0] = std::string("untouched");
+    end = hpx::remove_copy(hpx::execution::par(hpx::execution::task),
+        words.cbegin(), words.cend(), output.begin(), words[0])
+              .get();
+    HPX_TEST(end == output.begin() + 1);
+    HPX_TEST_EQ(static_cast<std::string>(output[0]), std::string("keep"));
+    HPX_TEST_EQ(static_cast<std::string>(output[1]), std::string("untouched"));
+    hpx::partitioned_vector<int> numbers(
+        4, 1, hpx::container_layout(2, localities));
+    numbers[1] = 2;
+    numbers[3] = 3;
+    hpx::partitioned_vector<int> kept(
+        4, -1, hpx::container_layout(2, localities));
+    auto kept_end = hpx::remove_copy(hpx::execution::par, numbers.cbegin(),
+        numbers.cend(), kept.begin(), number_to_remove{1});
+    HPX_TEST(kept_end == kept.begin() + 2);
+    selection_tests::check_values(kept, {2, 3, -1, -1});
     return hpx::util::report_errors();
 }
