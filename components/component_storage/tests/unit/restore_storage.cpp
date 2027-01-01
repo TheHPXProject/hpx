@@ -255,7 +255,7 @@ void wait_until_stored(component_storage const& storage, std::size_t expected)
             HPX_TEST(false);
             return;
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
 }
 

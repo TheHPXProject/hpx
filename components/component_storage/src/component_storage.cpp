@@ -177,34 +177,19 @@ namespace hpx { namespace components {
                 // A component saved with several of the checkpoints keeps the
                 // id of the first storage. The others are deleted with the
                 // ids that are dropped here.
-                std::exception_ptr alloc_error;
                 for (std::size_t i = 0; i != allocated.size(); ++i)
                 {
-                    try
+                    server::restored_ids ids = allocated[i].get();
+                    std::vector<naming::gid_type> keys;
+                    keys.reserve(ids.size());
+                    for (auto const& [saved, id] : ids)
                     {
-                        server::restored_ids ids = allocated[i].get();
-                        std::vector<naming::gid_type> keys;
-                        keys.reserve(ids.size());
-                        for (auto const& [saved, id] : ids)
-                        {
-                            (void) saved;
-                            keys.push_back(
-                                naming::detail::get_stripped_gid(id.get_gid()));
-                        }
-                        active.push_back({storages[i], HPX_MOVE(keys)});
-                        result.merge(HPX_MOVE(ids));
+                        (void) saved;
+                        keys.push_back(
+                            naming::detail::get_stripped_gid(id.get_gid()));
                     }
-                    catch (...)
-                    {
-                        if (!alloc_error)
-                        {
-                            alloc_error = std::current_exception();
-                        }
-                    }
-                }
-                if (alloc_error)
-                {
-                    std::rethrow_exception(alloc_error);
+                    active.push_back({storages[i], HPX_MOVE(keys)});
+                    result.merge(HPX_MOVE(ids));
                 }
 
                 for (auto const& [saved, id] : translations)
