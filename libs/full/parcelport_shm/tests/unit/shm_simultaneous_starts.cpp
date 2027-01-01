@@ -14,10 +14,11 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_HAVE_PARCELPORT_SHM)
+#include "shm_parcel_counts.hpp"
+
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_init.hpp>
 #include <hpx/modules/format.hpp>
-#include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/testing.hpp>
 
@@ -48,32 +49,6 @@ namespace {
     // set in the environment of the localities this program starts
     constexpr char const* locality_variable = "HPX_SHM_SIMULTANEOUS_STARTS";
 
-#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
-    // the parcels this locality has sent over shm: with them counted, the
-    // test sees that its parcels didn't go over TCP
-    std::int64_t shm_parcels_sent()
-    {
-        return hpx::parcelset::get_parcel_handler().get_parcel_send_count(
-            "shm", false);
-    }
-
-    // A send is counted once it has been published: its answer may arrive
-    // first. Waits up to 10 s for the count.
-    bool shm_parcels_sent_reach(std::int64_t const count)
-    {
-        auto const until =
-            std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (shm_parcels_sent() < count)
-        {
-            if (std::chrono::steady_clock::now() > until)
-            {
-                return false;
-            }
-            hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        return true;
-    }
-#endif
 }    // namespace
 
 std::uint32_t where()
@@ -91,17 +66,13 @@ int hpx_main()
 
     std::vector<hpx::id_type> const others = hpx::find_remote_localities();
     HPX_TEST_EQ(others.size(), static_cast<std::size_t>(1));
-#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
     std::int64_t const sent_before = shm_parcels_sent();
-#endif
     std::ranges::for_each(others, [](hpx::id_type const& other) {
         HPX_TEST_EQ(hpx::async<where_action>(other).get(),
             hpx::naming::get_locality_id_from_id(other));
     });
-#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
     HPX_TEST(shm_parcels_sent_reach(
         sent_before + static_cast<std::int64_t>(others.size())));
-#endif
     return hpx::finalize();
 }
 

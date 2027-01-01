@@ -31,6 +31,7 @@
 
 #if defined(HPX_HAVE_PARCELPORT_SHM)
 #include "shm_leaving_peer.hpp"
+#include "shm_parcel_counts.hpp"
 
 #include <hpx/hpx.hpp>
 #include <hpx/hpx_init.hpp>
@@ -296,33 +297,6 @@ namespace {
             << std::flush;
     }
 
-#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
-    // the parcels this locality has sent over shm: with them counted, the
-    // test sees that its parcels didn't go over TCP
-    std::int64_t shm_parcels_sent()
-    {
-        return hpx::parcelset::get_parcel_handler().get_parcel_send_count(
-            "shm", false);
-    }
-
-    // A send is counted once it has been published: its answer may arrive
-    // first. Waits up to 10 s for the count.
-    bool shm_parcels_sent_reach(std::int64_t const count)
-    {
-        auto const until =
-            std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        while (shm_parcels_sent() < count)
-        {
-            if (std::chrono::steady_clock::now() > until)
-            {
-                return false;
-            }
-            hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        return true;
-    }
-#endif
-
     // Sends messages of several sizes to the worker, all at the same time,
     // which it checks and answers; checks the answers.
     void send_and_check_answers(worker const& w)
@@ -336,9 +310,7 @@ namespace {
                     100 + i, answer_sizes[i % std::size(answer_sizes)]);
             });
 
-#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
         std::int64_t const sent_before = shm_parcels_sent();
-#endif
         std::vector<hpx::future<std::vector<unsigned char>>> answers;
         std::ranges::transform(messages, std::back_inserter(answers),
             [&](std::pair<std::size_t, std::size_t> const& m) {
@@ -353,11 +325,9 @@ namespace {
             return;
         }
         answers = all.get();
-#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
         // the messages to the worker in the slot used before went over shm
         HPX_TEST(shm_parcels_sent_reach(
             sent_before + static_cast<std::int64_t>(messages.size())));
-#endif
 
         // the difference type of iota over std::size_t may be wider
         auto const right = static_cast<std::size_t>(std::ranges::count_if(

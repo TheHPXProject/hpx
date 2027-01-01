@@ -219,6 +219,14 @@ namespace hpx::parcelset::policies::shm {
     // lock held.
     void slot_directory::open_locked()
     {
+        // closes the directory (which gives the lock back, once taken)
+        auto const fail = [&](hpx::error const error, std::string const& what) {
+            ::close(fd_);
+            fd_ = -1;
+            HPX_THROW_EXCEPTION(
+                error, "shm::slot_directory::open_locked", "{}", what);
+        };
+
         for (;;)
         {
             fd_ = ::shm_open(prefix_.c_str(), O_RDWR | O_CREAT, 0600);
@@ -230,13 +238,12 @@ namespace hpx::parcelset::policies::shm {
             }
             if (!is_private(fd_))
             {
-                ::close(fd_);
-                fd_ = -1;
-                HPX_THROW_EXCEPTION(hpx::error::network_error,
-                    "shm::slot_directory::open_locked",
-                    "the directory {} belongs to another user or others can "
-                    "open it: remove it if no program of this user runs",
-                    prefix_);
+                fail(hpx::error::network_error,
+                    hpx::util::format(
+                        "the directory {} belongs to another user or others "
+                        "can open it: remove it if no program of this user "
+                        "runs",
+                        prefix_));
             }
             while (::flock(fd_, LOCK_EX) != 0 && errno == EINTR)
             {
@@ -246,23 +253,15 @@ namespace hpx::parcelset::policies::shm {
             {
                 break;
             }
-            ::close(fd_);    // gives the lock back
-            fd_ = -1;
             if (error != ENOENT)
             {
-                HPX_THROW_EXCEPTION(hpx::error::network_error,
-                    "shm::slot_directory::open_locked",
-                    "can't open the directory {} again: {}", prefix_,
-                    std::strerror(error));
+                fail(hpx::error::network_error,
+                    hpx::util::format("can't open the directory {} again: {}",
+                        prefix_, std::strerror(error)));
             }
-        }
-
-        auto const fail = [&](hpx::error const error, std::string const& what) {
-            ::close(fd_);    // gives the lock back
+            ::close(fd_);    // gives the lock back, and tries again
             fd_ = -1;
-            HPX_THROW_EXCEPTION(
-                error, "shm::slot_directory::open_locked", "{}", what);
-        };
+        }
 
         struct stat st = {};
         if (::fstat(fd_, &st) != 0)
