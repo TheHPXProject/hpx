@@ -1282,7 +1282,8 @@ Segmented algorithms on partitioned vectors
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Include ``<hpx/modules/segmented_algorithms.hpp>`` to use these overloads.
-Task policies return a future for the result.
+Task policies return futures. A task policy bound to a scheduler executor
+returns a sender.
 
 * ``hpx::inplace_merge`` stably merges two adjacent sorted subranges. Within
   a single partition it merges directly. Across partitions it uses merge-path
