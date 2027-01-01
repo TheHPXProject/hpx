@@ -1288,6 +1288,10 @@ Task policies return a future for the result.
   A parallel policy can use multiple workers within a partition. The output
   preserves input order and may use a different partition layout. When both
   partitions share an owner, the selected elements are copied on that owner.
+  Otherwise the input owner sends matching values directly to the output
+  owner. For parallel policies the caller plans output spans from the match
+  counts, then schedules up to eight chunks at a time across input owners.
+  Owners keep the masks for partially matched chunks until their copy step.
 
 .. _partitioned_vector_views:
 

@@ -99,7 +99,7 @@ struct fail_on_three
 };
 
 // Count any payload routed through the caller while both partitions
-// are remote. The predicate mask can still cross the locality boundary.
+// are remote, whether they share an owner or use different owners.
 struct owner_local_value
 {
     static inline std::atomic<std::size_t> payload_visits{0};
@@ -127,12 +127,13 @@ HPX_IS_NOT_BITWISE_SERIALIZABLE(owner_local_value)
 static_assert(!hpx::traits::is_bitwise_serializable_v<owner_local_value>);
 HPX_REGISTER_PARTITIONED_VECTOR(owner_local_value)
 
-void test_owner_local_write(hpx::id_type const& owner)
+void test_payload_routing(
+    hpx::id_type const& owner, hpx::id_type const& destination)
 {
     hpx::partitioned_vector<owner_local_value> input(
         3, hpx::explicit_container_layout({3}, {owner}));
-    hpx::partitioned_vector<int> output(
-        3, 0, hpx::explicit_container_layout({1, 2}, {owner, owner}));
+    hpx::partitioned_vector<int> output(3, 0,
+        hpx::explicit_container_layout({1, 2}, {destination, destination}));
     // A vector routed through this locality must exercise the counter.
     std::vector<char> buffer;
     {
@@ -232,7 +233,26 @@ int main()
 #endif
 
     if (a != b)
-        test_owner_local_write(b);
+        test_payload_routing(b, b);
+    if (localities.size() > 2)
+        test_payload_routing(b, localities[1]);
+
+    // Multiple windows with alternating destinations. A chunk contains
+    // both matches and misses; round-robin writes must preserve input order.
+    hpx::partitioned_vector<int> interleaved(
+        64, hpx::explicit_container_layout({32, 32}, {a, b}));
+    hpx::partitioned_vector<int> compacted(
+        64, -1, hpx::explicit_container_layout({13, 51}, {b, a}));
+    for (std::size_t i = 0; i != interleaved.size(); ++i)
+        interleaved[i] = static_cast<int>(i);
+    auto compact_end = hpx::parallel::detail::run_copy_if(hpx::execution::par,
+        interleaved.cbegin(), interleaved.cend(), compacted.begin(), odd{}, 2);
+    HPX_TEST(compact_end == compacted.begin() + 32);
+    for (std::size_t i = 0; i != compacted.size(); ++i)
+    {
+        int const expected = i < 32 ? static_cast<int>(2 * i + 1) : -1;
+        HPX_TEST_EQ(static_cast<int>(compacted[i]), expected);
+    }
 
     // More source partitions than a single window; two output elements
     // at the end must remain untouched.
