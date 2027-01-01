@@ -1282,7 +1282,8 @@ Segmented algorithms on partitioned vectors
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Include ``<hpx/modules/segmented_algorithms.hpp>`` to use these overloads.
-Task policies return a future for the result.
+Task policies return futures. A task policy bound to a scheduler executor
+returns a sender.
 
 * ``hpx::starts_with`` compares the second range with the prefix of the
   first. An empty second range matches, and a longer second range does not.
