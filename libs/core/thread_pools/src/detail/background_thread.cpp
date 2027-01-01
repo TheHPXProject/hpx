@@ -175,7 +175,13 @@ namespace hpx::threads::detail {
         bool store_state(thread_state& newstate) noexcept
         {
             disable_restore();
-            if (thread_->restore_state(prev_state_, orig_state_))
+
+            // From here on another worker may resume the thread. Release
+            // everything this worker has written while it executed the thread,
+            // above all the thread's saved context and its stack. This pairs
+            // with the acquire of whoever reads the new state.
+            if (thread_->restore_state(prev_state_, orig_state_,
+                    std::memory_order_relaxed, std::memory_order_release))
             {
                 newstate = prev_state_;
                 return true;
