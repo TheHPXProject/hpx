@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <vector>
 
 #if defined(HPX_HAVE_STATIC_LINKING)
@@ -66,11 +67,15 @@ namespace {
             second.begin(), second.end(), output.begin());
         if constexpr (hpx::is_async_execution_policy_v<ExPolicy>)
         {
-            HPX_TEST(end.get() == output.begin() + expected.size());
+            HPX_TEST(end.get() ==
+                std::next(output.begin(),
+                    static_cast<std::ptrdiff_t>(expected.size())));
         }
         else
         {
-            HPX_TEST(end == output.begin() + expected.size());
+            HPX_TEST(end ==
+                std::next(output.begin(),
+                    static_cast<std::ptrdiff_t>(expected.size())));
         }
         check_result(output, expected);
 
