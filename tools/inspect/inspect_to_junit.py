@@ -29,18 +29,26 @@ error_item = namedtuple('error_item', 'filename message')
 
 
 def parse_inspect8_log(fh):
-    line_pattern = re.compile(r'(.+?): (\*[^*]+\*.*)')
-    split_pattern = re.compile(r', (?=\*)')
+    line_break = '<br>&nbsp;&nbsp;&nbsp; '
+    line_pattern = re.compile(r'(.+?):(?: |' + line_break + r')(.+)')
+    split_pattern = re.compile(r', (?=\*)|' + line_break)
     link_pattern = re.compile(r'</?a\b[^>]*>')
 
     errors = []
-
+    in_details = False
     for line in fh:
+        if line.startswith('<pre>'):
+            in_details = True
+        elif line.startswith('</pre>'):
+            in_details = False
+
         # Inspect links both check names and line numbers in HTML reports.
         m = line_pattern.match(link_pattern.sub('', line))
-        if m:
+        # Only the file list can contain diagnostics without a *check* name.
+        if m and (in_details or re.match(r'\*[^*]+\*', m.group(2))):
             for message in split_pattern.split(m.group(2)):
-                errors.append(error_item(filename=m.group(1), message=message))
+                errors.append(error_item(filename=m.group(1),
+                                         message=message.strip()))
 
     return errors
 
