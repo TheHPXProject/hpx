@@ -49,9 +49,6 @@ configure_extra_options+=" -DHPX_WITH_DATAPAR_BACKEND=STD_EXPERIMENTAL_SIMD"
 configure_extra_options+=" -DHPX_LIKWID_WITH_LIKWID=ON"
 configure_extra_options+=" -DHPX_WITH_PARCELPORT_OPENSHMEM=ON"
 
-# The pwrapi library still needs to be set up properly on rostam
-# configure_extra_options+=" -DHPX_WITH_POWER_COUNTER=ON"
-
 configure_extra_options+=" -DHPX_THREAD_SUPPORT_WITH_THREAD_SCHEDULE_HINT_RUNS_AS_CHILD=ON"
 
 # also enable additional handshaking in MPI parcelport

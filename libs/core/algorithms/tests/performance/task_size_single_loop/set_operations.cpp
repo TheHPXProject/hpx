@@ -45,6 +45,16 @@ namespace single_loop {
                     hpx::set_symmetric_difference(policy, d.b.begin(), middle,
                         middle, d.b.end(), d.c.begin());
                 }),
+            // (an iteration is an element of the first range)
+            make_loop("includes",
+                {.reads = input::sorted_halves, .elements_per_iteration = 2},
+                [](auto const& policy, data& d) {
+                    auto const middle = d.b.begin() +
+                        static_cast<std::ptrdiff_t>(d.b.size() / 2);
+                    bool const volatile included = hpx::includes(policy,
+                        d.b.begin(), middle, d.some_b.begin(), d.some_b.end());
+                    (void) included;
+                }),
         };
     }
 }    // namespace single_loop

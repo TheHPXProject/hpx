@@ -5,18 +5,13 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/config.hpp>
-#include <hpx/modules/actions.hpp>
-#include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/lock_registration.hpp>
 #include <hpx/modules/logging.hpp>
-#include <hpx/modules/performance_counters.hpp>
-#include <hpx/modules/runtime_components.hpp>
-#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/topology.hpp>
 
-#include <hpx/components/performance_counters/sensors/power_sensor.hpp>
+#include <hpx/components/performance_counters/sensors/sensor_reader.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -31,13 +26,6 @@
 #include <string>
 #include <system_error>
 #include <thread>
-#include <utility>
-
-using power_sensor_type = hpx::components::component<
-    hpx::performance_counters::sensors::server::power_sensor>;
-
-HPX_REGISTER_DERIVED_COMPONENT_FACTORY_DYNAMIC(
-    power_sensor_type, power_sensor, "base_performance_counter")
 
 namespace hpx::performance_counters::sensors {
 
@@ -203,33 +191,7 @@ namespace hpx::performance_counters::sensors {
 
         LPCS_(warning).format("{} isn't read any more: {}", state_->path,
             value ? "impossible value " + std::to_string(*value) + " uW" :
-                    std::string("no value in time"));
+                    std::string("no value, or not in time"));
         return std::nullopt;
     }
 }    // namespace hpx::performance_counters::sensors
-
-namespace hpx::performance_counters::sensors::server {
-
-    power_sensor::power_sensor(counter_info const& info,
-        std::string const& path, std::optional<std::int64_t> limit)
-      : base_performance_counter<power_sensor>(info)
-      , reader_(std::in_place, path, limit)
-    {
-    }
-
-    counter_value power_sensor::get_counter_value(bool /* reset */)
-    {
-        std::optional<std::int64_t> const power =
-            reader_ ? reader_->current_value() : std::nullopt;
-
-        // An older value isn't repeated if there is none: it would look like
-        // a measurement.
-        counter_value value;
-        value.value_ = power.value_or(0);
-        value.status_ =
-            power ? counter_status::new_data : counter_status::invalid_data;
-        value.time_ = static_cast<std::int64_t>(hpx::get_system_uptime());
-        value.count_ = ++invocation_count_;
-        return value;
-    }
-}    // namespace hpx::performance_counters::sensors::server

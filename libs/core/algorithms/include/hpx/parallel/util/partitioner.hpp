@@ -836,17 +836,7 @@ namespace hpx::parallel::util::detail {
             }
             catch (...)
             {
-                if constexpr (std::is_base_of_v<
-                                  detail::terminate_on_local_exceptions,
-                                  Handler>)
-                {
-                    Handler::call(std::current_exception());
-                }
-                else
-                {
-                    return hpx::make_exceptional_future<R>(
-                        std::current_exception());
-                }
+                return handle_exception(std::current_exception());
             }
         }
 
@@ -873,17 +863,7 @@ namespace hpx::parallel::util::detail {
             }
             catch (...)
             {
-                if constexpr (std::is_base_of_v<
-                                  detail::terminate_on_local_exceptions,
-                                  Handler>)
-                {
-                    Handler::call(std::current_exception());
-                }
-                else
-                {
-                    return hpx::make_exceptional_future<R>(
-                        std::current_exception());
-                }
+                return handle_exception(std::current_exception());
             }
         }
 
@@ -912,21 +892,26 @@ namespace hpx::parallel::util::detail {
             }
             catch (...)
             {
-                if constexpr (std::is_base_of_v<
-                                  detail::terminate_on_local_exceptions,
-                                  Handler>)
-                {
-                    Handler::call(std::current_exception());
-                }
-                else
-                {
-                    return hpx::make_exceptional_future<R>(
-                        std::current_exception());
-                }
+                return handle_exception(std::current_exception());
             }
         }
 
     private:
+        // The function of the user may have thrown before any task was started,
+        // for instance while the size of the chunks was measured.
+        static hpx::future<R> handle_exception(std::exception_ptr const& e)
+        {
+            try
+            {
+                handle_local_exceptions::call(e);
+            }
+            catch (...)
+            {
+                return hpx::make_exceptional_future<R>(
+                    std::current_exception());
+            }
+        }
+
         template <typename Items1, typename Items2, typename F>
         static hpx::future<R> reduce(
             std::shared_ptr<scoped_executor_parameters>&& scoped_params,

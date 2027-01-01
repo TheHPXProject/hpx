@@ -254,6 +254,19 @@ namespace hpx::experimental::iteration_factors {
     HPX_CXX_CORE_EXPORT inline constexpr iteration_cost set_operation{
         .bytes_factor = detail::factor_or("set_operation", {9, 1})};
 
+    // 6, per element of the first range: includes compares it with the next
+    // element of the second one, mostly twice, to find out whether they are
+    // equal.
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost includes{
+        .bytes_factor = detail::factor_or("includes", {6, 1})};
+
+    // 12, per node: make_heap compares the children of a node with each other
+    // and the larger one with the node, and moves it up if it is larger. Both
+    // branches mispredict on unordered data, and the loop goes on with the
+    // child it has moved.
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost make_heap{
+        .bytes_factor = detail::factor_or("make_heap", {12, 1})};
+
     // 6, per element read: minmax_element compares two elements with each
     // other and then the smaller with the minimum and the larger with the
     // maximum. Three comparisons for two elements, the first a branch that

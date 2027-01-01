@@ -161,6 +161,31 @@ namespace hpx::tracy {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void frame_mark(
         char const* name = nullptr) noexcept;
 
+    // A timeline of its own for a device, what Tracy calls a GPU context. The
+    // times are nanoseconds of std::chrono::steady_clock, converted by the
+    // caller from the device's clock. Zones must come in the order of their
+    // times, and from one thread at a time.
+    HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT device_timeline
+    {
+        explicit device_timeline(char const* name) noexcept;
+
+        device_timeline(device_timeline const&) = delete;
+        device_timeline(device_timeline&&) = delete;
+        device_timeline& operator=(device_timeline const&) = delete;
+        device_timeline& operator=(device_timeline&&) = delete;
+
+        // Tracy can't end a context, it stays in the recording
+        ~device_timeline() = default;
+
+        void zone(
+            char const* name, std::uint64_t begin, std::uint64_t end) noexcept;
+
+    private:
+        // only pairs an event with its time, so it may start again at 0
+        std::uint16_t next_query = 0;
+        std::uint8_t context;
+    };
+
 }    // namespace hpx::tracy
 
 #endif

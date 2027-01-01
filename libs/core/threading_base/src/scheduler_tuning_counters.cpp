@@ -60,6 +60,7 @@ namespace hpx::threads::policies {
                 "woken_up",
                 "sentinel_found_work",
                 "rounds_found_work",
+                "sentinel_spun",
             }};
 
         static_assert(step_counter_names.back() != nullptr);

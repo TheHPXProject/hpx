@@ -238,10 +238,17 @@ namespace hpx::parallel {
             constexpr bool has_scheduler_executor =
                 hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
 
+            using value_type =
+                typename std::iterator_traits<FwdIter>::value_type;
+
             if constexpr (!has_scheduler_executor)
             {
-                if (count == 0)
+                // (there is nothing to do for elements whose default
+                // initialization does nothing)
+                if (std::is_trivially_default_constructible_v<value_type> ||
+                    count == 0)
                 {
+                    std::advance(first, count);
                     return util::detail::algorithm_result<ExPolicy,
                         FwdIter>::get(HPX_MOVE(first));
                 }
@@ -249,7 +256,11 @@ namespace hpx::parallel {
 
             using partition_result_type = std::pair<FwdIter, FwdIter>;
 
-            return util::partitioner_with_cleanup<ExPolicy, FwdIter,
+            constexpr bool needs_cleanup =
+                util::constructing_needs_cleanup_v<FwdIter,
+                    std::is_nothrow_default_constructible_v<value_type>>;
+
+            return util::construct_partitioner<needs_cleanup, ExPolicy, FwdIter,
                 partition_result_type>::
                 call(
                     HPX_FORWARD(ExPolicy, policy), first, count,
@@ -257,7 +268,7 @@ namespace hpx::parallel {
                         -> partition_result_type {
                         return std::make_pair(it,
                             sequential_uninitialized_default_construct_n(
-                                HPX_FORWARD(ExPolicy, policy), it, part_size));
+                                policy, it, part_size));
                     },
                     // finalize, called once if no error occurred
                     [first, count](auto&&... data) mutable -> FwdIter {

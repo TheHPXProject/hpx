@@ -320,7 +320,13 @@ within a round of the spin instead of after a wake up, which takes a few
 microseconds on Linux and a millisecond or more on Windows. The sentinel isn't
 counted as a spinning worker thread when deciding whom to wake up (see
 :ref:`thread_scheduler_wake_up`). It keeps one processing unit busy while the
-pool is idle.
+pool is idle, which with several processes on a node is one processing unit
+per process. With the ``local-priority-tuned-fifo`` scheduler
+``hpx.scheduler_policy.idle_sentinel=0`` turns the sentinel off, so that all
+idle worker threads sleep, and the ``adaptive-spin`` tuner turns it off and on
+by what it costs and saves if
+``hpx.scheduler_tuner.adaptive-spin.tune_sentinel`` is ``1`` (see
+:ref:`ini_hpx_scheduler_policy` and :ref:`ini_hpx_scheduler_tuner`).
 
 Creating new work wakes the sleeping worker threads; the local priority queue
 scheduler wakes at most one of them for a nano or small task (see
@@ -481,10 +487,6 @@ these modes has no effect there.
      * on
      * Worker threads lower their operating system thread priority when they
        start.
-   * * ``delay_exit`` (``0x4``)
-     * on
-     * During shutdown, worker threads keep looking for work for a while before
-       they exit.
    * * ``fast_idle_mode`` (``0x8``)
      * off (always on for the work-requesting schedulers)
      * Idle workers steal staged tasks right away, without the early minima,

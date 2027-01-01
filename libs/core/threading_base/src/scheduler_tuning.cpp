@@ -320,6 +320,8 @@ namespace hpx::threads::policies {
         //                its counts are halved (0: halved at every update)
         //   tune_rounds_scale  1 to choose hpx.idle_backoff_rounds_scale too
         //                (0: leave it as configured)
+        //   tune_sentinel  1 to choose hpx.scheduler_policy.idle_sentinel
+        //                too (0: leave it as configured)
         std::unique_ptr<scheduler_tuner_part> make_adaptive_spin_part(
             scheduler_tuner_context const& context)
         {
@@ -335,7 +337,10 @@ namespace hpx::threads::policies {
                 read_max_age(context.get_entry("adaptive-spin.max_age", "0")),
                 read_switch(
                     context.get_entry("adaptive-spin.tune_rounds_scale", "0"),
-                    "adaptive-spin.tune_rounds_scale"));
+                    "adaptive-spin.tune_rounds_scale"),
+                read_switch(
+                    context.get_entry("adaptive-spin.tune_sentinel", "0"),
+                    "adaptive-spin.tune_sentinel"));
         }
 
         // The "polling-rule" part, configured with

@@ -62,6 +62,7 @@ namespace single_loop {
                 {"adjacent_find", factors::adjacent_find, {"adjacent_find"}},
                 {"is_partitioned", factors::is_partitioned, {"is_partitioned"}},
                 {"is_heap", factors::is_heap, {"is_heap"}},
+                {"make_heap", factors::make_heap, {"make_heap"}},
                 {"replace", factors::replace, {"replace", "replace_coin"}},
                 {"reduce", factors::reduce<double>, {"reduce_plus"}},
                 {"copy_if", factors::copy_if, {"copy_if", "copy_if_coin"}},
@@ -73,6 +74,7 @@ namespace single_loop {
                 {"set_operation", factors::set_operation,
                     {"set_union", "set_intersection", "set_difference",
                         "set_symmetric_difference"}},
+                {"includes", factors::includes, {"includes"}},
                 {"minmax_element", factors::minmax_element,
                     {"min_element", "max_element", "minmax_element"}},
 #if defined(HPX_HAVE_DATAPAR)
