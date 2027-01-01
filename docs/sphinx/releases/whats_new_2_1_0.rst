@@ -11,6 +11,17 @@
 |hpx| V2.1.0 (TBD)
 ==================
 
+Segmented set intersection
+==========================
+
+``hpx::set_intersection`` and ``hpx::ranges::set_intersection`` now accept
+segmented iterators from distributed containers such as
+``hpx::partitioned_vector``. The first implementation transfers bounded
+blocks between localities and compares them serially on the calling locality.
+Parallel policies do not parallelize the comparison. The destination needs
+space for at least the smaller input range, and partial output remains if an
+error occurs after writing begins (:hpx-issue:`1338`).
+
 Heap algorithms
 ===============
 
