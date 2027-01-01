@@ -11,6 +11,15 @@
 |hpx| V2.1.0 (TBD)
 ==================
 
+Segmented copy_n
+================
+
+``hpx::copy_n`` now copies between segmented iterators, including
+``hpx::partitioned_vector`` iterators, when the source and destination have
+different partition boundaries. The sequenced and parallel execution policies,
+their task variants, and the overload without an execution policy are supported
+(:hpx-issue:`1338`).
+
 Heap algorithms
 ===============
 

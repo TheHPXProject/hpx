@@ -348,4 +348,48 @@ namespace hpx::segmented {
                     typename iterator_traits2::local_iterator>>(),
                 HPX_FORWARD(ExPolicy, policy), first, last, dest, is_seq{}));
     }
+
+    /// Copy the first \a count elements from a segmented input range to a
+    /// segmented output range.
+    HPX_CXX_EXPORT template <typename SegIter, typename Size, typename OutIter>
+        requires(hpx::traits::is_iterator_v<SegIter> &&
+            hpx::traits::is_segmented_iterator_v<SegIter> &&
+            hpx::traits::is_iterator_v<OutIter> &&
+            hpx::traits::is_segmented_iterator_v<OutIter> &&
+            std::is_integral_v<Size>)
+    OutIter hpx_invoke(hpx::copy_n_t, SegIter first, Size count, OutIter dest)
+    {
+        if (hpx::parallel::detail::is_negative(count) || count == 0)
+        {
+            return dest;
+        }
+
+        SegIter last = first;
+        std::advance(last, count);
+        return hpx::copy(first, last, dest);
+    }
+
+    /// Copy the first \a count elements from a segmented input range to a
+    /// segmented output range using the given execution \a policy.
+    HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter, typename Size,
+        typename OutIter>
+        requires(hpx::execution_policy<ExPolicy> &&
+            hpx::segmented_iterator<SegIter> &&
+            hpx::segmented_iterator<OutIter> && std::is_integral_v<Size>)
+    hpx::parallel::util::detail::algorithm_result_t<ExPolicy, OutIter>
+    hpx_invoke(hpx::copy_n_t, ExPolicy&& policy, SegIter first, Size count,
+        OutIter dest)
+    {
+        if (hpx::parallel::detail::is_negative(count) || count == 0)
+        {
+            using result =
+                hpx::parallel::util::detail::algorithm_result<ExPolicy,
+                    OutIter>;
+            return result::get(HPX_MOVE(dest));
+        }
+
+        SegIter last = first;
+        std::advance(last, count);
+        return hpx::copy(HPX_FORWARD(ExPolicy, policy), first, last, dest);
+    }
 }    // namespace hpx::segmented
