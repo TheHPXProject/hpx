@@ -38,9 +38,18 @@ namespace hpx::serialization {
             if (size == 0)
                 return;
 
-            vs.resize(size);
+            // The size comes from the message and may be wrong. If each element
+            // needs data, loading one more than there are bytes left fails
+            // before the vector is resized to it. The elements may need no
+            // data at all, so a larger size is not an error.
+            size_type const bytes_left = ar.bytes_left();
+            vs.resize(size > bytes_left ? bytes_left + 1 : size);
             for (size_type i = 0; i != size; ++i)
             {
+                if (i == vs.size())
+                {
+                    vs.resize(size);
+                }
                 ar >> v;
                 vs[i] = v;
             }
@@ -71,6 +80,8 @@ namespace hpx::serialization {
                 return;
             }
 
+            // the size comes from the message, it may be wrong
+            ar.check_bytes_left(size, sizeof(value_type));
             v.resize(size);
             load_binary(ar, detail::array_of_fundamental_type_v<T>,
                 v.device_data(), v.size() * sizeof(value_type));

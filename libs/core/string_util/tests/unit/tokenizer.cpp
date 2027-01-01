@@ -29,6 +29,10 @@ int main()
         char_separator<char> sep("-;|");
         Tok t(test_string, sep);
         HPX_TEST(std::equal(t.begin(), t.end(), answer));
+
+        tokenizer const ptr_tokens(
+            test_string.data(), test_string.data() + test_string.size(), sep);
+        HPX_TEST(std::ranges::equal(ptr_tokens, answer));
     }
 
     {
@@ -77,6 +81,10 @@ int main()
         offset_separator func(offsets.begin(), offsets.end());
         Tok t(test_string, func);
         HPX_TEST(std::equal(t.begin(), t.end(), answer));
+
+        tokenizer const ptr_tokens(
+            test_string.data(), test_string.data() + test_string.size(), func);
+        HPX_TEST(std::ranges::equal(ptr_tokens, answer));
     }
 
     // Use token_iterator_generator

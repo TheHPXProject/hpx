@@ -943,9 +943,9 @@ namespace hpx::p2300_stop_token {
           : callback_(HPX_FORWARD(CB, cb))
           , source_(const_cast<in_place_stop_source*>(st.source_))
         {
-            if (source_ != nullptr)
+            if (source_ != nullptr && !source_->register_callback(this))
             {
-                source_->register_callback(this);
+                source_ = nullptr;
             }
         }
 
@@ -960,7 +960,10 @@ namespace hpx::p2300_stop_token {
             if (source_ != nullptr)
             {
                 st.source_ = nullptr;
-                source_->register_callback(this);
+                if (!source_->register_callback(this))
+                {
+                    source_ = nullptr;
+                }
             }
         }
 

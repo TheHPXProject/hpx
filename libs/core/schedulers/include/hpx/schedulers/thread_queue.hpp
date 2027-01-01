@@ -1785,8 +1785,9 @@ namespace hpx::threads::policies {
         bool may_have_dirty_stacks_ = false;
 
 #ifdef HPX_HAVE_THREAD_CREATION_AND_CLEANUP_RATES
-        std::uint64_t add_new_time_;
-        std::uint64_t cleanup_terminated_time_;
+        // read and reset by other threads without holding the queue's lock
+        std::atomic<std::uint64_t> add_new_time_;
+        std::atomic<std::uint64_t> cleanup_terminated_time_;
 #endif
 
 #ifdef HPX_HAVE_THREAD_STEALING_COUNTS

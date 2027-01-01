@@ -836,8 +836,7 @@ namespace hpx::parallel::util::detail {
             }
             catch (...)
             {
-                return hpx::make_exceptional_future<R>(
-                    std::current_exception());
+                return handle_exception(std::current_exception());
             }
         }
 
@@ -864,8 +863,7 @@ namespace hpx::parallel::util::detail {
             }
             catch (...)
             {
-                return hpx::make_exceptional_future<R>(
-                    std::current_exception());
+                return handle_exception(std::current_exception());
             }
         }
 
@@ -894,12 +892,26 @@ namespace hpx::parallel::util::detail {
             }
             catch (...)
             {
+                return handle_exception(std::current_exception());
+            }
+        }
+
+    private:
+        // The function of the user may have thrown before any task was started,
+        // for instance while the size of the chunks was measured.
+        static hpx::future<R> handle_exception(std::exception_ptr const& e)
+        {
+            try
+            {
+                handle_local_exceptions::call(e);
+            }
+            catch (...)
+            {
                 return hpx::make_exceptional_future<R>(
                     std::current_exception());
             }
         }
 
-    private:
         template <typename Items1, typename Items2, typename F>
         static hpx::future<R> reduce(
             std::shared_ptr<scoped_executor_parameters>&& scoped_params,
@@ -936,8 +948,18 @@ namespace hpx::parallel::util::detail {
 
                     handle_local_exceptions::call(r);
 
-                    return hpx::util::void_guard<R>(),
-                           invoke_with_results(f, HPX_FORWARD(decltype(r), r));
+                    // combining the results of the tasks may call functions
+                    // of the user as well
+                    try
+                    {
+                        return hpx::util::void_guard<R>(),
+                               invoke_with_results(
+                                   f, HPX_FORWARD(decltype(r), r));
+                    }
+                    catch (...)
+                    {
+                        handle_local_exceptions::call(std::current_exception());
+                    }
                 },
                 HPX_FORWARD(Items, workitems));
 #endif

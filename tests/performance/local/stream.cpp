@@ -29,9 +29,8 @@
 #include <hpx/modules/compute.hpp>
 #include <hpx/modules/compute_local.hpp>
 #include <hpx/modules/errors.hpp>
-#include <hpx/modules/threading_base.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/type_support.hpp>
-#include <hpx/thread.hpp>
 #include <hpx/version.hpp>
 
 #include <cstddef>
@@ -47,13 +46,6 @@
 
 bool csv = false;
 bool header = false;
-
-///////////////////////////////////////////////////////////////////////////////
-hpx::threads::topology& retrieve_topology()
-{
-    static hpx::threads::topology& topo = hpx::threads::create_topology();
-    return topo;
-}
 
 ///////////////////////////////////////////////////////////////////////////////
 double mysecond()
@@ -465,6 +457,7 @@ std::vector<std::vector<double>> run_benchmark(std::size_t warmup_iterations,
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
+    std::size_t const num_threads = hpx::resource::get_num_threads("default");
     std::size_t vector_size = vm["vector_size"].as<std::size_t>();
     std::size_t offset = vm["offset"].as<std::size_t>();
     std::size_t iterations = vm["iterations"].as<std::size_t>();
@@ -560,8 +553,8 @@ int hpx_main(hpx::program_options::variables_map& vm)
             << " The *best* time for each kernel (excluding the first iteration)\n"
             << " will be used to compute the reported bandwidth.\n"
             << "-------------------------------------------------------------\n"
-            << "Number of Threads requested = "
-                << hpx::get_os_thread_count() << "\n"
+            << "Number of Threads in default pool = "
+                << num_threads << "\n"
             << "Chunking policy requested: " << chunker << "\n"
             << "Executor requested: " << executor << "\n"
             << "SIMD (par_simd) requested: " << (simd ? "yes" : "no") << "\n"
@@ -757,7 +750,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
             "suspending_fork_join_executor",
             "shared_suspending_fork_join_executor"};
         hpx::util::format_to(std::cout, "{}{},{},{},", simd ? "par_simd_" : "",
-            executors[executor], hpx::get_os_thread_count(), vector_size);
+            executors[executor], num_threads, vector_size);
     }
     else
     {
@@ -837,16 +830,6 @@ int main(int argc, char* argv[])
             "executor to use (0-8) (default: 2, parallel_executor)")
         ;
     // clang-format on
-
-    // parse command line here to extract the necessary settings for HPX
-    parsed_options opts = command_line_parser(argc, argv)
-                              .allow_unregistered()
-                              .options(cmdline)
-                              .style(command_line_style::unix_style)
-                              .run();
-
-    variables_map vm;
-    store(opts, vm);
 
     std::vector<std::string> cfg = {
         "hpx.numa_sensitive=2"    // no-cross NUMA stealing
