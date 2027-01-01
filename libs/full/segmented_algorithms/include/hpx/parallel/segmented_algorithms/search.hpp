@@ -8,17 +8,20 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/algorithms.hpp>
+#include <hpx/parallel/segmented_algorithms/detail/segmented_policy.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/subsequence.hpp>
 
 namespace hpx::segmented {
-    HPX_CXX_EXPORT template <hpx::execution_policy Policy,
+    HPX_CXX_EXPORT template <
+        hpx::parallel::detail::segmented_execution_policy Policy,
         hpx::segmented_iterator Iter, hpx::segmented_iterator Needle,
         typename Pred = hpx::parallel::detail::equal_to>
     auto hpx_invoke(hpx::search_t, Policy policy, Iter first, Iter last,
         Needle s_first, Needle s_last, Pred pred = {})
     {
         return hpx::parallel::detail::segmented_subsequence<false>(
-            HPX_MOVE(policy), first, last, s_first, s_last, HPX_MOVE(pred));
+            parallel::detail::normalize_segmented_policy(HPX_MOVE(policy)),
+            first, last, s_first, s_last, HPX_MOVE(pred));
     }
 
     HPX_CXX_EXPORT template <hpx::segmented_iterator Iter,
