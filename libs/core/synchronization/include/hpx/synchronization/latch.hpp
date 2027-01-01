@@ -118,11 +118,20 @@ namespace hpx {
             }
         }
 
-        /// Returns:        With very low probability false. Otherwise,
-        ///                 counter == 0.
+        /// Returns:        With very low probability false (for example,
+        ///                 briefly while count_down() is completing
+        ///                 notification after counter_ reaches 0). Otherwise,
+        ///                 counter == 0. Callers should not treat a false
+        ///                 return value as guaranteeing that not all threads
+        ///                 have arrived.
         bool try_wait() const noexcept
         {
-            return counter_.load(std::memory_order_acquire) == 0;
+            if (counter_.load(std::memory_order_acquire) != 0)
+            {
+                return false;
+            }
+            std::unique_lock l(mtx_.data_, std::try_to_lock);
+            return l.owns_lock() && notified_;
         }
 
         /// If counter_ is 0, returns immediately. Otherwise, blocks the
@@ -295,7 +304,13 @@ namespace hpx::lcos::local {
             hpx::latch::arrive_and_wait();
         }
 
-        /// Returns: counter_ == 0. Does not block.
+        /// Returns:        true if counter_ == 0 and count_down() has set
+        ///                 notified_ and released the internal mutex; may
+        ///                 spuriously return false for a moment after
+        ///                 counter_ reaches 0 while count_down() is updating
+        ///                 the latch state. Callers should not treat false as
+        ///                 guaranteeing that not all threads have arrived.
+        ///                 Does not block.
         ///
         /// \throws Nothing.
         ///

@@ -8,6 +8,7 @@
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
 #include <hpx/hpx_init.hpp>
 #include <hpx/include/lcos.hpp>
+#include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <cstddef>
@@ -57,7 +58,7 @@ int hpx_main()
         // Wait for all localities to reach this point.
         l.arrive_and_wait();
 
-        HPX_TEST(l.is_ready());
+        hpx::util::yield_while([&l]() { return !l.is_ready(); });
     }
 
     // count_down/wait
@@ -69,13 +70,13 @@ int hpx_main()
         if (hpx::get_locality_id() == 0)
         {
             l.arrive_and_wait();
-            HPX_TEST(l.try_wait());
+            hpx::util::yield_while([&l]() { return !l.try_wait(); });
         }
         else
         {
             l.count_down(1);
             l.wait();
-            HPX_TEST(l.try_wait());
+            hpx::util::yield_while([&l]() { return !l.try_wait(); });
         }
     }
 
