@@ -151,8 +151,8 @@ void test_rotate_copy_without_policy(
         input[i] = static_cast<int>(i + 1);
     }
 
-    auto check = [&](std::size_t first, std::size_t middle, std::size_t last,
-                     std::vector<int> const& expected) {
+    auto verify_case = [&](std::size_t first, std::size_t middle,
+                           std::size_t last, std::vector<int> const& expected) {
         for (std::size_t i = 0; i != output.size(); ++i)
         {
             output[i] = -1;
@@ -168,10 +168,10 @@ void test_rotate_copy_without_policy(
         }
     };
 
-    check(1, 4, 7, {-1, 5, 6, 7, 2, 3, 4, -1, -1});
-    check(1, 1, 7, {-1, 2, 3, 4, 5, 6, 7, -1, -1});
-    check(1, 7, 7, {-1, 2, 3, 4, 5, 6, 7, -1, -1});
-    check(4, 4, 4, {-1, -1, -1, -1, -1, -1, -1, -1, -1});
+    verify_case(1, 4, 7, {-1, 5, 6, 7, 2, 3, 4, -1, -1});
+    verify_case(1, 1, 7, {-1, 2, 3, 4, 5, 6, 7, -1, -1});
+    verify_case(1, 7, 7, {-1, 2, 3, 4, 5, 6, 7, -1, -1});
+    verify_case(4, 4, 4, {-1, -1, -1, -1, -1, -1, -1, -1, -1});
 }
 
 void test_first_copy_error_reaches_future(
