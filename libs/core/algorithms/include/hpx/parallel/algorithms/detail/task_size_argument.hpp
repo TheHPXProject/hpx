@@ -172,6 +172,30 @@ namespace hpx::parallel::detail {
         return iteration;
     }
 
+    // The size of an iteration that does what count iterations of the given size
+    // do, one after the other. An unknown or large size stays as it is.
+    HPX_CXX_CORE_EXPORT [[nodiscard]] constexpr hpx::threads::task_size_and_time
+    task_size_of_iterations(
+        hpx::threads::task_size_and_time size, std::size_t const count) noexcept
+    {
+        using hpx::chrono::detail::saturating_product;
+
+        if (size.time.count() > 0)
+        {
+            size.time = saturating_product(size.time, count);
+            size.operations = saturating_product(size.operations, count);
+            size.bytes *= count;
+            size.footprint *= count;
+            size.size = hpx::threads::task_size_of_duration(size.time);
+        }
+        else if (size.size != hpx::threads::task_size::unknown &&
+            size.size != hpx::threads::task_size::large)
+        {
+            size.size = hpx::threads::bulk_task_size(size.size, count);
+        }
+        return size;
+    }
+
     // The size of an iteration that does nothing but call f with arguments of
     // the types Args, in a loop with the cost cost: that of the call, whose
     // bytes and operations are f's own, unless the cost gives the time.

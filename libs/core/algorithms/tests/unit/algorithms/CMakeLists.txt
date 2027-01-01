@@ -88,6 +88,7 @@ set(tests
     iterator_customizations
     lexicographical_compare
     make_heap
+    make_heap_bands
     max_element
     merge
     merge_move_iterator
