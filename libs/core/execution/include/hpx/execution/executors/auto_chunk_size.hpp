@@ -123,19 +123,26 @@ namespace hpx::execution::experimental {
             // return chunk size which will create the required amount of work
             if (iteration_duration)
             {
-                auto const duration =
-                    iteration_duration.as_picoseconds().count();
-                auto const target = hpx::chrono::steady_duration(min_time_)
-                                        .as_picoseconds()
-                                        .count();
+                using floating_picoseconds =
+                    std::chrono::duration<long double, std::pico>;
+                auto const duration_ps = iteration_duration.as_picoseconds();
+                long double duration =
+                    static_cast<long double>(duration_ps.count());
+                if (duration_ps == (hpx::chrono::picoseconds::max) ())
+                {
+                    duration = floating_picoseconds(iteration_duration.value())
+                                   .count();
+                }
+                long double const target =
+                    floating_picoseconds(min_time_).count();
                 if (duration <= 0 || target < duration)
                 {
                     return (count + cores - 1) / cores;
                 }
                 auto const chunk_size = target / duration;
-                return static_cast<std::size_t>(
-                    (std::min) (static_cast<std::uint64_t>(count),
-                        static_cast<std::uint64_t>(chunk_size)));
+                return chunk_size >= static_cast<long double>(count) ?
+                    count :
+                    static_cast<std::size_t>(chunk_size);
             }
             return (count + cores - 1) / cores;
         }

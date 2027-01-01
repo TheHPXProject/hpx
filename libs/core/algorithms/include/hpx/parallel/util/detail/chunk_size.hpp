@@ -710,18 +710,12 @@ namespace hpx::parallel::util::detail {
             {
                 if (iteration_duration)
                 {
-                    // A one-group estimate is too small to amortize merge's
-                    // diagonal searches. Use one chunk per core instead.
-                    if (chunk_size == 1)
-                    {
-                        chunk_size = (groups + cores - 1) / cores;
-                    }
-
                     // A merge chunk locates both bounds with two binary
-                    // searches. Give its merge work at least four times the
-                    // searches' worst-case comparison count.
-                    auto const min_chunk_size = (std::min) (groups,
-                        std::size_t(16) * std::bit_width(groups));
+                    // searches. Avoid more than one chunk per core when
+                    // this search would otherwise dominate the merge work.
+                    auto const min_chunk_size =
+                        (std::min) ((groups + cores - 1) / cores,
+                            std::size_t(16) * std::bit_width(groups));
                     chunk_size = (std::max) (chunk_size, min_chunk_size);
                 }
             }

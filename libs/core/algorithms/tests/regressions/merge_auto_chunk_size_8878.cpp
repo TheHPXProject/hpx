@@ -60,6 +60,8 @@ void test_merge_chunk_count()
     vec result(a.size() + b.size());
     std::iota(a.begin(), a.end(), 0);
     std::iota(b.begin(), b.end(), 50000);
+    vec expected(result.size());
+    std::merge(a.begin(), a.end(), b.begin(), b.end(), expected.begin());
 
     auto const chunk_count = [&](auto parameters, auto comp,
                                  bool expect_multiple,
@@ -67,11 +69,12 @@ void test_merge_chunk_count()
         chunk_observer observer;
         auto params =
             exp::join_executor_parameters(parameters, std::ref(observer));
+        std::fill(result.begin(), result.end(), -1);
         hpx::merge(ex::par.with(params), a.begin(), a.end(), b.begin(), b.end(),
             result.begin(), comp);
 
         HPX_TEST_LT(std::size_t(0), observer.chunk_size_);
-        HPX_TEST(std::is_sorted(result.begin(), result.end()));
+        HPX_TEST(result == expected);
         if (observer.chunk_size_ == 0)
         {
             return std::size_t(0);
@@ -106,6 +109,32 @@ void test_merge_chunk_count()
     chunk_count(exp::auto_chunk_size(), hpx::large_task(less), false, true);
     chunk_count(
         exp::persistent_auto_chunk_size(), hpx::large_task(less), false, true);
+
+    // With four cores, the search bound must not reduce 100 elements to a
+    // single chunk when an expensive comparator asks for one per core.
+    vec small_a(50);
+    vec small_b(50);
+    vec small_result(100, -1);
+    vec small_expected(100);
+    std::iota(small_a.begin(), small_a.end(), 0);
+    std::iota(small_b.begin(), small_b.end(), 50);
+    std::merge(small_a.begin(), small_a.end(), small_b.begin(), small_b.end(),
+        small_expected.begin());
+    chunk_observer small_observer;
+    auto small_params = exp::join_executor_parameters(
+        exp::auto_chunk_size(), std::ref(small_observer));
+    hpx::merge(ex::par.with(small_params), small_a.begin(), small_a.end(),
+        small_b.begin(), small_b.end(), small_result.begin(),
+        hpx::large_task(less));
+    HPX_TEST(small_result == small_expected);
+    HPX_TEST_NEQ(std::size_t(0), small_observer.chunk_size_);
+    if (small_observer.chunk_size_ != 0)
+    {
+        auto const small_chunks =
+            (small_observer.count_ + small_observer.chunk_size_ - 1) /
+            small_observer.chunk_size_;
+        HPX_TEST_EQ(small_chunks, small_observer.cores_);
+    }
 
     auto const medium_auto = chunk_count(
         exp::auto_chunk_size(), hpx::medium_task(less), true, false);
@@ -154,6 +183,15 @@ void test_estimate_exceeds_target()
     HPX_TEST_EQ(two_microsecond_persistent.get_chunk_size(
                     exec, hpx::chrono::picoseconds(500), 4, 100000),
         std::size_t(4000));
+    auto const long_target_auto = exp::auto_chunk_size(std::chrono::days(200));
+    auto const long_target_persistent = exp::persistent_auto_chunk_size(
+        std::chrono::seconds(1), std::chrono::days(200));
+    HPX_TEST_EQ(long_target_auto.get_chunk_size(
+                    exec, std::chrono::seconds(1), 4, 20000000),
+        std::size_t(17280000));
+    HPX_TEST_EQ(long_target_persistent.get_chunk_size(
+                    exec, std::chrono::seconds(1), 4, 20000000),
+        std::size_t(17280000));
     HPX_TEST_EQ(
         auto_params.get_chunk_size(exec, hpx::chrono::null_duration, 4, 100000),
         std::size_t(25000));
