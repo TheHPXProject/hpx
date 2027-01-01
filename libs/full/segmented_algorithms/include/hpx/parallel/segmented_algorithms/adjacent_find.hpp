@@ -334,7 +334,7 @@ namespace hpx::segmented {
         if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
                           ExPolicy>)
         {
-            return hpx::parallel::detail::async_sequenced(hpx::adjacent_find,
+            return hpx::parallel::detail::async_segmented(hpx::adjacent_find,
                 policy, first, last, HPX_FORWARD(Pred, pred));
         }
         else

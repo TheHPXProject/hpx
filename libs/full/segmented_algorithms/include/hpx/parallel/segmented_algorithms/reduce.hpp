@@ -242,7 +242,7 @@ namespace hpx ::segmented {
         if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
                           ExPolicy>)
         {
-            return hpx::parallel::detail::async_sequenced(hpx::reduce, policy,
+            return hpx::parallel::detail::async_segmented(hpx::reduce, policy,
                 first, last, HPX_MOVE(init), HPX_FORWARD(F, f));
         }
         else

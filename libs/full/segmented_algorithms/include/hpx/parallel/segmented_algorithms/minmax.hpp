@@ -466,7 +466,7 @@ namespace hpx::segmented {
         if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
                           ExPolicy>)
         {
-            return hpx::parallel::detail::async_sequenced(
+            return hpx::parallel::detail::async_segmented(
                 hpx::min_element, policy, first, last, HPX_FORWARD(F, f));
         }
         else
@@ -527,7 +527,7 @@ namespace hpx::segmented {
         if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
                           ExPolicy>)
         {
-            return hpx::parallel::detail::async_sequenced(
+            return hpx::parallel::detail::async_segmented(
                 hpx::max_element, policy, first, last, HPX_FORWARD(F, f));
         }
         else
@@ -591,7 +591,7 @@ namespace hpx::segmented {
         if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
                           ExPolicy>)
         {
-            return hpx::parallel::detail::async_sequenced(
+            return hpx::parallel::detail::async_segmented(
                 hpx::minmax_element, policy, first, last, HPX_FORWARD(F, f));
         }
         else

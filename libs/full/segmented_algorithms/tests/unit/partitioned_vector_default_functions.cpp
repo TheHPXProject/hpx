@@ -212,6 +212,11 @@ namespace {
                 policy..., first, last, dest.begin());
         }) == dest.end());
         HPX_TEST(collect(dest) == expected);
+
+        // in place, which runs sequentially on the calling locality
+        HPX_TEST(get(hpx::adjacent_difference(
+                     policy..., first, last, v.begin())) == last);
+        HPX_TEST(collect(v) == expected);
     }
 
     // Exceptions have to be reported by the future, not by the call.
@@ -264,6 +269,9 @@ namespace {
             [&] { return hpx::reduce(policy, first, last); });
         test_exception("adjacent_difference, " + name, [&] {
             return hpx::adjacent_difference(policy, first, last, dest.begin());
+        });
+        test_exception("adjacent_difference in place, " + name, [&] {
+            return hpx::adjacent_difference(policy, first, last, v.begin());
         });
     }
 }    // namespace

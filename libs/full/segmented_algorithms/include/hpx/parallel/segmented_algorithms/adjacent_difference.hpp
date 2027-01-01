@@ -299,9 +299,19 @@ namespace hpx::parallel::detail {
         {
             if (first == dest)
             {
-                return segmented_adjacent_difference(HPX_FORWARD(Algo, algo),
-                    policy, first, last, dest, HPX_FORWARD(Op, op),
-                    std::true_type{});
+                // in place, everything runs sequentially on this locality
+                if constexpr (hpx::is_async_execution_policy_v<
+                                  std::decay_t<ExPolicy>>)
+                {
+                    return async_segmented(hpx::adjacent_difference, policy,
+                        first, last, dest, HPX_FORWARD(Op, op));
+                }
+                else
+                {
+                    return segmented_adjacent_difference(
+                        HPX_FORWARD(Algo, algo), policy, first, last, dest,
+                        HPX_FORWARD(Op, op), std::true_type{});
+                }
             }
         }
 
@@ -522,7 +532,7 @@ namespace hpx::segmented {
         if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
                           ExPolicy>)
         {
-            return hpx::parallel::detail::async_sequenced(
+            return hpx::parallel::detail::async_segmented(
                 hpx::adjacent_difference, policy, first, last, dest,
                 HPX_FORWARD(Op, op));
         }

@@ -348,8 +348,9 @@ namespace hpx::parallel::detail {
         hpx::is_sequenced_execution_policy_v<std::decay_t<ExPolicy>> &&
         hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>;
 
+    // Runs the algorithm as a task, with the same policy without the task part.
     HPX_CXX_EXPORT template <typename Algo, typename ExPolicy, typename... Args>
-    auto async_sequenced(Algo algo, ExPolicy const& policy, Args&&... args)
+    auto async_segmented(Algo algo, ExPolicy const& policy, Args&&... args)
     {
         return hpx::async(
             [algo, policy = hpx::execution::experimental::to_non_task(policy),
