@@ -39,7 +39,8 @@ namespace hpx::parallel::detail {
     {
         using target = hpx::traits::segmented_iterator_traits<O>;
         using output_iterator = typename target::local_iterator;
-        auto remaining = selected.size() - skip;
+        auto const batch_size = selected.size();
+        auto remaining = batch_size - skip;
         auto it = selected.begin() + static_cast<std::ptrdiff_t>(skip);
         while (remaining != 0)
         {
@@ -52,7 +53,7 @@ namespace hpx::parallel::detail {
                 std::distance(output, target::end(segment)));
             auto const length = (std::min) (remaining, space);
             auto next = it + static_cast<std::ptrdiff_t>(length);
-            bool const whole_batch = length == selected.size();
+            bool const whole_batch = length == batch_size;
             std::vector<T> values =
                 whole_batch ? HPX_MOVE(selected) : std::vector<T>(it, next);
             dispatch(target::get_id(segment),

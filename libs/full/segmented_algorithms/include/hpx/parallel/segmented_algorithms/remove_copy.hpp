@@ -12,18 +12,26 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <type_traits>
 #include <utility>
+#include <vector>
 #endif
 
 namespace hpx::parallel::detail {
     template <typename T>
     struct keep_unless_equal
     {
-        T value;
+        // Vector deserialization uses the stored value's construction hooks.
+        std::conditional_t<std::is_default_constructible_v<T>, T,
+            std::vector<T>>
+            value;
         template <typename U>
         bool operator()(U&& element)
         {
-            return !(element == value);
+            if constexpr (std::is_default_constructible_v<T>)
+                return !(element == value);
+            else
+                return !(element == value.front());
         }
         template <typename Archive>
         void serialize(Archive& ar, unsigned)
@@ -34,7 +42,11 @@ namespace hpx::parallel::detail {
     template <typename T>
     auto keep_unequal_to(T const& value)
     {
-        return keep_unless_equal<T>{value};
+        using value_type = hpx::traits::proxy_value_t<T>;
+        if constexpr (std::is_default_constructible_v<value_type>)
+            return keep_unless_equal<value_type>{value};
+        else
+            return keep_unless_equal<value_type>{{value}};
     }
 
     template <typename T, std::size_t N>
