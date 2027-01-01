@@ -209,6 +209,36 @@ namespace {
         HPX_TEST(collect_values(output) ==
             std::vector<int>({-1, 0, 2, 3, 9, -1, -1, -1}));
     }
+
+    void run_large_equal_group(std::vector<hpx::id_type> const& localities)
+    {
+        constexpr std::size_t first_size = 16400;
+        constexpr std::size_t second_size = 8200;
+        hpx::partitioned_vector<int> first(first_size, 7,
+            hpx::explicit_container_layout({8180, 8200, 20},
+                {localities[0], localities[1], localities[0]}));
+        hpx::partitioned_vector<int> second(second_size, 7,
+            hpx::explicit_container_layout({4096, 4096, 8},
+                {localities[1], localities[0], localities[1]}));
+        hpx::partitioned_vector<int> output(first_size + second_size, -1,
+            hpx::explicit_container_layout({1, 8190, 4100, 12309},
+                {localities[1], localities[0], localities[1], localities[0]}));
+
+        auto end =
+            hpx::set_symmetric_difference(hpx::execution::par, first.begin(),
+                first.end(), second.begin(), second.end(), output.begin());
+        HPX_TEST(end ==
+            std::next(
+                output.begin(), static_cast<std::ptrdiff_t>(second_size)));
+
+        auto values = collect_values(output);
+        auto const middle =
+            std::next(values.begin(), static_cast<std::ptrdiff_t>(second_size));
+        HPX_TEST(std::all_of(
+            values.begin(), middle, [](int value) { return value == 7; }));
+        HPX_TEST(std::all_of(
+            middle, values.end(), [](int value) { return value == -1; }));
+    }
 }    // namespace
 
 int main()
@@ -239,5 +269,6 @@ int main()
     run_ranges_case(localities);
     run_exception_case(localities);
     run_subrange_case(localities);
+    run_large_equal_group(localities);
     return hpx::util::report_errors();
 }
