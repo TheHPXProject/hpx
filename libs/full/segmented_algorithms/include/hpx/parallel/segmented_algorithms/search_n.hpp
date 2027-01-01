@@ -50,9 +50,7 @@ namespace hpx::parallel::detail {
             equal_run_summary result;
             for (; first != last; ++first)
             {
-                auto const match =
-                    HPX_INVOKE(pred, HPX_INVOKE(proj, *first), value);
-                if (match)
+                if (HPX_INVOKE(pred, HPX_INVOKE(proj, *first), value))
                 {
                     if (result.length == result.prefix)
                         ++result.prefix;

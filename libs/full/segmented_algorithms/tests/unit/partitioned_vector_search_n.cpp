@@ -42,6 +42,24 @@ struct fail
     }
 };
 
+struct equal_result
+{
+    bool value;
+
+    operator bool() &&
+    {
+        return value;
+    }
+};
+
+struct proxy_equal
+{
+    equal_result operator()(int a, int b) const
+    {
+        return {a == b};
+    }
+};
+
 struct remote_equal
 {
     bool operator()(int a, int b) const
@@ -70,6 +88,7 @@ int main()
     auto b = input.cbegin(), e = input.cend();
     using namespace hpx::execution;
     HPX_TEST(hpx::search_n(b, e, 5, 1) == b + 2);
+    HPX_TEST(hpx::search_n(b, e, 5, 1, proxy_equal{}) == b + 2);
     HPX_TEST(hpx::search_n(seq, b + 3, e, 5, 1) == b + 8);
     HPX_TEST(hpx::search_n(par, b + 3, e - 3, 6, 1) == e - 3);
     HPX_TEST(hpx::search_n(seq(task), b, e, 0, 5).get() == b);
