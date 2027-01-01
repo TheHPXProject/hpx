@@ -730,7 +730,7 @@ namespace hpx::threads::detail {
         }
 
         // A thread created from outside the workers of this pool can arrive
-        // while the last worker leaves (see begin_outside_creation); an HPX
+        // while the workers leave (see begin_outside_creation); an HPX
         // thread of this pool keeps its worker in the scheduling loop
         bool const from_outside =
             !(threads::get_self_ptr() && hpx::this_thread::get_pool() == this);
@@ -786,7 +786,7 @@ namespace hpx::threads::detail {
         }
 
         // A thread created from outside the workers of this pool can arrive
-        // while the last worker leaves (see begin_outside_creation); an HPX
+        // while the workers leave (see begin_outside_creation); an HPX
         // thread of this pool keeps its worker in the scheduling loop
         bool const from_outside =
             !(threads::get_self_ptr() && hpx::this_thread::get_pool() == this);

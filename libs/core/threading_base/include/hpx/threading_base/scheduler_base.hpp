@@ -682,24 +682,43 @@ namespace hpx::threads::policies {
         void increment_background_thread_count() noexcept;
         void decrement_background_thread_count() noexcept;
 
-        // Count the workers in the scheduling loop. A worker leaves the loop
-        // once its own queues are empty, but HPX threads running on other
-        // workers can still schedule work on them. The last worker to leave
-        // checks all queues: leave_scheduling_loop returns false if work is
-        // left, and the worker has to take it over. abandon_scheduling_loop is
-        // for a worker that exits the loop without leaving it (on an error): it
-        // is no longer counted and checks nothing.
+        // The workers of a pool leave the scheduling loop together, once no
+        // HPX thread is left: as long as there is one, it may schedule work on
+        // the queues of any worker, or wait for work there.
+        //
+        // A worker whose state tells it to stop, and that sees no thread on any
+        // queue, calls wait_for_leaving, stays in the loop, and must not touch
+        // any queue or create threads before it has called resume_work. The
+        // last one to wait finds all others waiting, so nobody creates or moves
+        // threads while it counts them again. If none is left, may_leave
+        // returns true from then on. Otherwise wait_for_leaving returns false,
+        // and this worker has to go on.
+        //
+        // abandon_scheduling_loop is for a worker that exits the loop in any
+        // other way (on an error).
         void enter_scheduling_loop() noexcept;
-        [[nodiscard]] bool leave_scheduling_loop();
+        [[nodiscard]] bool wait_for_leaving();
+        void resume_work() noexcept;
+        [[nodiscard]] bool may_leave() const noexcept
+        {
+            return (workers_in_loop_.load(std::memory_order_acquire) &
+                       all_may_leave) != 0;
+        }
+
+        // Called now and then by a waiting worker: does what the last one
+        // does, if that one was not able to (see abandon_scheduling_loop).
+        // Returns false if this worker has to go on.
+        [[nodiscard]] bool check_waiting_workers();
+
         void abandon_scheduling_loop() noexcept;
 
         // A thread created from outside the workers (by an OS thread that is
         // not a worker, such as a parcelport's, or by an HPX thread of another
-        // pool) can arrive while the last worker leaves. The pool brackets such
-        // a creation with these: begin_outside_creation returns false if the
-        // pool is stopping and no worker is left to run the new thread, and the
-        // last worker to leave waits for the creations that have begun, so that
-        // it sees their threads.
+        // pool) can arrive while the workers leave. The pool brackets such a
+        // creation with these: begin_outside_creation returns false if no
+        // worker is left to run the new thread, and the worker that counts the
+        // threads left waits for the creations that have begun, so that it
+        // sees their threads.
         [[nodiscard]] bool begin_outside_creation() noexcept;
         void end_outside_creation() noexcept;
 
@@ -1162,14 +1181,27 @@ namespace hpx::threads::policies {
 
         std::atomic<std::int64_t> background_thread_count_;
 
-        // see leave_scheduling_loop and begin_outside_creation: the workers
-        // in the scheduling loop in the low 32 bits, the creations from
-        // outside the workers that have begun in the high 32 bits, so that
-        // all changes of both are in one modification order
+        // See wait_for_leaving and begin_outside_creation. All of these are in
+        // one word, so that their changes are in one modification order:
+        //
+        // - the number of workers in the scheduling loop that don't wait for
+        //   leaving it (16 bits)
+        // - whether all workers may leave (1 bit)
+        // - the creations from outside the workers that have begun (23 bits)
+        // - a count that changes whenever a waiting worker goes on or a
+        //   creation from outside ends, i.e. when there may be new threads (24
+        //   bits, it may wrap around)
+        //
+        // Workers change it when they enter or leave the loop and, while the
+        // pool is stopping, when they see that no thread is left or that there
+        // are threads again, but never for each thread they run.
+        static constexpr std::uint64_t workers_in_loop_mask = 0xffff;
+        static constexpr std::uint64_t all_may_leave = std::uint64_t(1) << 16;
         static constexpr std::uint64_t outside_creation_unit = std::uint64_t(1)
-            << 32;
-        static constexpr std::uint64_t workers_in_loop_mask =
-            outside_creation_unit - 1;
+            << 17;
+        static constexpr std::uint64_t change_unit = std::uint64_t(1) << 40;
+        static constexpr std::uint64_t outside_creations_mask =
+            change_unit - outside_creation_unit;
         std::atomic<std::uint64_t> workers_in_loop_{0};
 
         // Which workers may poll the network, and the polling role (see

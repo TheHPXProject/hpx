@@ -487,10 +487,6 @@ these modes has no effect there.
      * on
      * Worker threads lower their operating system thread priority when they
        start.
-   * * ``delay_exit`` (``0x4``)
-     * on
-     * During shutdown, worker threads keep looking for work for a while before
-       they exit.
    * * ``fast_idle_mode`` (``0x8``)
      * off (always on for the work-requesting schedulers)
      * Idle workers steal staged tasks right away, without the early minima,
