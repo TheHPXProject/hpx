@@ -6,6 +6,7 @@
 
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
+#include <hpx/execution.hpp>
 #include <hpx/hpx_main.hpp>
 #include <hpx/include/partitioned_vector.hpp>
 #include <hpx/include/partitioned_vector_predef.hpp>
@@ -16,6 +17,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
+#include <execution>
+#endif
 #include <numeric>
 #include <stdexcept>
 #include <utility>
@@ -94,6 +98,29 @@ int main()
 
     hpx::partitioned_vector<int> v(
         16, 1, hpx::container_layout(4, hpx::find_all_localities()));
+#if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
+    check(
+        [](auto first, auto middle, auto last) {
+            hpx::inplace_merge(
+                std::execution::seq, first, middle, last, descending_key{});
+        },
+        data, 1, 6, 11);
+#endif
+
+    namespace ex = hpx::execution::experimental;
+    auto scheduler = ex::explicit_scheduler_executor(
+        ex::thread_pool_policy_scheduler(hpx::launch::async));
+    v[7] = 2;
+    auto sender = hpx::inplace_merge(
+        par(task).on(scheduler), v.begin(), v.begin() + 8, v.end());
+    static_assert(ex::is_sender_v<decltype(sender)>);
+    HPX_TEST_EQ(static_cast<int>(v[7]), 2);
+    HPX_TEST(hpx::this_thread::experimental::sync_wait(std::move(sender))
+            .has_value());
+
+    HPX_TEST_EQ(static_cast<int>(v[7]), 1);
+    HPX_TEST_EQ(static_cast<int>(v[15]), 2);
+
     hpx::inplace_merge(seq(task), v.begin(), v.begin(), v.end()).get();
     hpx::inplace_merge(par, v.begin(), v.begin() + 8, v.end());
     auto failed = hpx::inplace_merge(

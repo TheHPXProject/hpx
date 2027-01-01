@@ -13,6 +13,7 @@
 #include <hpx/modules/runtime_distributed.hpp>
 
 #include <hpx/parallel/segmented_algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/segmented_algorithms/detail/segmented_policy.hpp>
 #include <hpx/parallel/segmented_algorithms/sort.hpp>
 
 #include <cstddef>
@@ -100,23 +101,46 @@ namespace hpx::segmented {
         hpx::segmented_iterator Iter,
         typename Comp = hpx::parallel::detail::less>
         requires std::random_access_iterator<Iter>
-    hpx::parallel::util::detail::algorithm_result_t<Policy> hpx_invoke(
-        hpx::inplace_merge_t, Policy policy, Iter first, Iter middle, Iter last,
-        Comp comp = {})
+    auto hpx_invoke(hpx::inplace_merge_t, Policy policy, Iter first,
+        Iter middle, Iter last, Comp comp = {})
     {
         using result = hpx::parallel::util::detail::algorithm_result<Policy>;
-        if (first == middle || middle == last)
-            return result::get();
-
-        auto work = [policy = hpx::execution::experimental::to_non_task(policy),
-                        first, middle, last, comp = HPX_MOVE(comp)]() mutable {
-            hpx::parallel::detail::segmented_inplace_merge(
-                policy, first, middle, last, HPX_MOVE(comp));
+        auto work = [first, middle, last, comp = HPX_MOVE(comp)](
+                        auto owner_policy) mutable {
+            if (first != middle && middle != last)
+            {
+                hpx::parallel::detail::segmented_inplace_merge(
+                    hpx::execution::experimental::to_non_task(owner_policy),
+                    first, middle, last, HPX_MOVE(comp));
+            }
         };
-        if constexpr (hpx::is_async_execution_policy_v<Policy>)
-            return hpx::async(HPX_MOVE(work));
+
+        if constexpr (hpx::execution_policy_has_scheduler_executor_v<Policy>)
+        {
+            // Start the coordinator on the caller's scheduler. Remote owners
+            // need a locality-independent executor for the same policy kind.
+            auto owner_policy = [&]() {
+                if constexpr (hpx::is_sequenced_execution_policy_v<Policy>)
+                    return policy.on(hpx::execution::seq.executor());
+                else
+                    return policy.on(hpx::execution::par.executor());
+            }();
+            return result::get(hpx::parallel::execution::async_execute(
+                policy.executor(), HPX_MOVE(work), HPX_MOVE(owner_policy)));
+        }
         else
-            work();
+        {
+            if (first == middle || middle == last)
+                return result::get();
+            auto owner_policy =
+                hpx::parallel::detail::normalize_segmented_policy(
+                    HPX_MOVE(policy));
+            if constexpr (hpx::is_async_execution_policy_v<Policy>)
+                return hpx::parallel::execution::async_execute(
+                    owner_policy.executor(), HPX_MOVE(work), owner_policy);
+            else
+                work(HPX_MOVE(owner_policy));
+        }
     }
 
     /// Stably merge two adjacent sorted segmented ranges in sequence.
