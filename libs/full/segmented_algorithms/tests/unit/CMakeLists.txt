@@ -22,6 +22,7 @@ set(tests
     partitioned_vector_generate
     partitioned_vector_handle_values
     partitioned_vector_iter
+    partitioned_vector_lexicographical_compare
     partitioned_vector_max_element1
     partitioned_vector_max_element2
     partitioned_vector_merge
