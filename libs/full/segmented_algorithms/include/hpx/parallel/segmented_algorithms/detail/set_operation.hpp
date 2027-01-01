@@ -13,6 +13,7 @@
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/async_colocated.hpp>
 #include <hpx/modules/async_distributed.hpp>
+#include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/runtime_local.hpp>
@@ -268,33 +269,34 @@ namespace hpx::parallel::detail {
         pending.reserve((std::min) (ranges.size(), sample_count));
         std::size_t range_offset = 0;
         std::size_t next_sample = 0;
-        try
-        {
-            for (auto const& range : ranges)
-            {
-                auto const size = static_cast<std::size_t>(
-                    std::distance(range.first, range.last));
-                std::vector<indexed_partition_range<local_iterator>> samples;
-                while (next_sample < range_offset + size)
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                for (auto const& range : ranges)
                 {
-                    auto const offset = next_sample - range_offset;
-                    auto at = std::next(
-                        range.first, static_cast<std::ptrdiff_t>(offset));
-                    samples.push_back({samples.size(),
-                        {range.partition_id, at, std::next(at)}});
-                    next_sample += step;
+                    auto const size = static_cast<std::size_t>(
+                        std::distance(range.first, range.last));
+                    std::vector<indexed_partition_range<local_iterator>>
+                        samples;
+                    while (next_sample < range_offset + size)
+                    {
+                        auto const offset = next_sample - range_offset;
+                        auto at = std::next(
+                            range.first, static_cast<std::ptrdiff_t>(offset));
+                        samples.push_back({samples.size(),
+                            {range.partition_id, at, std::next(at)}});
+                        next_sample += step;
+                    }
+                    if (!samples.empty())
+                        pending.push_back(
+                            capture_async<value_type, local_iterator>(
+                                range.partition_id, HPX_MOVE(samples)));
+                    range_offset += size;
                 }
-                if (!samples.empty())
-                    pending.push_back(capture_async<value_type, local_iterator>(
-                        range.partition_id, HPX_MOVE(samples)));
-                range_offset += size;
-            }
-        }
-        catch (...)
-        {
-            wait_for_started(pending);
-            throw;
-        }
+            },
+            [&](std::exception_ptr ep) {
+                wait_for_started(pending);
+                std::rethrow_exception(HPX_MOVE(ep));
+            });
 
         auto captured = get_capture_results<ExPolicy>(HPX_MOVE(pending));
         std::vector<value_type> keys;
@@ -356,18 +358,17 @@ namespace hpx::parallel::detail {
             segmented_set_lower_bound_action<Local, Key, Comp, Proj, KeyProj>;
         std::vector<hpx::future<std::vector<std::size_t>>> pending;
         pending.reserve(ranges.size());
-        try
-        {
-            for (auto const& range : ranges)
-                pending.push_back(
-                    hpx::async(action{}, hpx::colocated(range.partition_id),
-                        range, keys, comp, proj, key_proj));
-        }
-        catch (...)
-        {
-            wait_for_started(pending);
-            throw;
-        }
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                for (auto const& range : ranges)
+                    pending.push_back(
+                        hpx::async(action{}, hpx::colocated(range.partition_id),
+                            range, keys, comp, proj, key_proj));
+            },
+            [&](std::exception_ptr ep) {
+                wait_for_started(pending);
+                std::rethrow_exception(HPX_MOVE(ep));
+            });
         auto local = get_capture_results<ExPolicy>(HPX_MOVE(pending));
         std::vector<std::size_t> positions(keys.size(), 0);
         for (auto const& part : local)
@@ -682,23 +683,22 @@ namespace hpx::parallel::detail {
             pending.clear();
             pending.reserve(window);
         };
-        try
-        {
-            for (auto const& piece : pieces)
-            {
-                pending.push_back(hpx::async(count_action{}, piece.locality,
-                    piece.input1, piece.input2, comp, proj1, proj2));
-                if (pending.size() == window)
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                for (auto const& piece : pieces)
+                {
+                    pending.push_back(hpx::async(count_action{}, piece.locality,
+                        piece.input1, piece.input2, comp, proj1, proj2));
+                    if (pending.size() == window)
+                        finish_counts();
+                }
+                if (!pending.empty())
                     finish_counts();
-            }
-            if (!pending.empty())
-                finish_counts();
-        }
-        catch (...)
-        {
-            wait_for_started(pending);
-            throw;
-        }
+            },
+            [&](std::exception_ptr ep) {
+                wait_for_started(pending);
+                std::rethrow_exception(HPX_MOVE(ep));
+            });
 
         pending.clear();
         std::size_t total = 0;
@@ -713,39 +713,38 @@ namespace hpx::parallel::detail {
             pending.reserve(window);
             expected_write_counts.clear();
         };
-        try
-        {
-            for (std::size_t i = 0; i != pieces.size(); ++i)
-            {
-                if (counts[i] == 0)
-                    continue;
-                auto targets = make_partition_ranges(
-                    dest + static_cast<std::ptrdiff_t>(total),
-                    dest + static_cast<std::ptrdiff_t>(total + counts[i]));
-                total += counts[i];
-                pending.push_back(hpx::async(write_action{}, pieces[i].locality,
-                    pieces[i].input1, pieces[i].input2, HPX_MOVE(targets), comp,
-                    proj1, proj2));
-                expected_write_counts.push_back(counts[i]);
-                if constexpr (std::is_same_v<typename std::iterator_traits<
-                                                 Iter3>::value_type,
-                                  bool>)
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                for (std::size_t i = 0; i != pieces.size(); ++i)
                 {
-                    finish_writes();
+                    if (counts[i] == 0)
+                        continue;
+                    auto targets = make_partition_ranges(
+                        dest + static_cast<std::ptrdiff_t>(total),
+                        dest + static_cast<std::ptrdiff_t>(total + counts[i]));
+                    total += counts[i];
+                    pending.push_back(hpx::async(write_action{},
+                        pieces[i].locality, pieces[i].input1, pieces[i].input2,
+                        HPX_MOVE(targets), comp, proj1, proj2));
+                    expected_write_counts.push_back(counts[i]);
+                    if constexpr (std::is_same_v<typename std::iterator_traits<
+                                                     Iter3>::value_type,
+                                      bool>)
+                    {
+                        finish_writes();
+                    }
+                    else if (pending.size() == window)
+                    {
+                        finish_writes();
+                    }
                 }
-                else if (pending.size() == window)
-                {
+                if (!pending.empty())
                     finish_writes();
-                }
-            }
-            if (!pending.empty())
-                finish_writes();
-        }
-        catch (...)
-        {
-            wait_for_started(pending);
-            throw;
-        }
+            },
+            [&](std::exception_ptr ep) {
+                wait_for_started(pending);
+                std::rethrow_exception(HPX_MOVE(ep));
+            });
         return {last1, last2, dest + static_cast<std::ptrdiff_t>(total)};
     }
 
