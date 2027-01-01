@@ -160,9 +160,11 @@ namespace hpx::execution::experimental {
                         iteration_duration.value());
                 auto const duration =
                     (std::max) (std::chrono::nanoseconds::rep(1), ns.count());
-                auto const chunk_size =
-                    (std::max) (std::chrono::nanoseconds::rep(1),
-                        min_time_.count() / duration);
+                if (duration > min_time_.count())
+                {
+                    return (count + cores - 1) / cores;
+                }
+                auto const chunk_size = min_time_.count() / duration;
                 return static_cast<std::size_t>(
                     (std::min) (static_cast<std::uint64_t>(count),
                         static_cast<std::uint64_t>(chunk_size)));

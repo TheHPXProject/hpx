@@ -11,10 +11,12 @@
 
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
+#include <hpx/functional.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <functional>
@@ -59,12 +61,14 @@ void test_merge_chunk_count()
     std::iota(a.begin(), a.end(), 0);
     std::iota(b.begin(), b.end(), 50000);
 
-    auto const chunk_count = [&](auto parameters, bool expect_multiple) {
+    auto const chunk_count = [&](auto parameters, auto comp,
+                                 bool expect_multiple,
+                                 bool expect_at_most_one_per_core) {
         chunk_observer observer;
         auto params =
             exp::join_executor_parameters(parameters, std::ref(observer));
         hpx::merge(ex::par.with(params), a.begin(), a.end(), b.begin(), b.end(),
-            result.begin());
+            result.begin(), comp);
 
         HPX_TEST_LT(std::size_t(0), observer.chunk_size_);
         HPX_TEST(std::is_sorted(result.begin(), result.end()));
@@ -78,21 +82,41 @@ void test_merge_chunk_count()
         {
             HPX_TEST_LT(observer.cores_, chunks);
         }
+        if (expect_at_most_one_per_core)
+        {
+            HPX_TEST_LTE(chunks, observer.cores_);
+        }
         return chunks;
     };
 
-    auto const short_auto =
-        chunk_count(exp::auto_chunk_size(std::chrono::microseconds(1)), true);
-    auto const long_auto =
-        chunk_count(exp::auto_chunk_size(std::chrono::seconds(1)), false);
+    auto const less = std::less<int>{};
+    auto const short_auto = chunk_count(
+        exp::auto_chunk_size(std::chrono::microseconds(1)), less, true, false);
+    auto const long_auto = chunk_count(
+        exp::auto_chunk_size(std::chrono::seconds(1)), less, false, false);
     auto const short_persistent = chunk_count(
         exp::persistent_auto_chunk_size(
             std::chrono::nanoseconds(10), std::chrono::microseconds(1)),
-        true);
+        less, true, false);
     auto const long_persistent =
         chunk_count(exp::persistent_auto_chunk_size(
                         std::chrono::nanoseconds(10), std::chrono::seconds(1)),
-            false);
+            less, false, false);
+
+    chunk_count(exp::auto_chunk_size(), hpx::large_task(less), false, true);
+    chunk_count(
+        exp::persistent_auto_chunk_size(), hpx::large_task(less), false, true);
+
+    auto const medium_auto = chunk_count(
+        exp::auto_chunk_size(), hpx::medium_task(less), true, false);
+    auto const medium_persistent = chunk_count(
+        exp::persistent_auto_chunk_size(), hpx::medium_task(less), true, false);
+    auto const min_search_chunk =
+        std::size_t(16) * std::bit_width(a.size() + b.size());
+    auto const max_search_chunks =
+        (a.size() + b.size() + min_search_chunk - 1) / min_search_chunk;
+    HPX_TEST_LTE(medium_auto, max_search_chunks);
+    HPX_TEST_LTE(medium_persistent, max_search_chunks);
 
     HPX_TEST_LT(long_auto, short_auto);
     HPX_TEST_LT(long_persistent, short_persistent);
@@ -110,10 +134,10 @@ void test_estimate_exceeds_target()
 
     HPX_TEST_EQ(auto_params.get_chunk_size(
                     exec, std::chrono::nanoseconds(1000), 4, 100000),
-        std::size_t(1));
+        std::size_t(25000));
     HPX_TEST_EQ(persistent_params.get_chunk_size(
                     exec, std::chrono::nanoseconds(1000), 4, 100000),
-        std::size_t(1));
+        std::size_t(25000));
     HPX_TEST_EQ(
         auto_params.get_chunk_size(exec, hpx::chrono::null_duration, 4, 100000),
         std::size_t(25000));

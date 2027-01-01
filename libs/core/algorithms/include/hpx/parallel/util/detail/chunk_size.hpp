@@ -24,6 +24,7 @@
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <concepts>
 #include <optional>
@@ -710,6 +711,19 @@ namespace hpx::parallel::util::detail {
             chunk_size = hpx::execution::experimental::get_chunk_size(
                 policy.parameters(), policy.executor(), iteration_duration,
                 cores, groups);
+
+            if constexpr (EstimateIfNoTest)
+            {
+                if (iteration_duration)
+                {
+                    // A merge chunk locates both bounds with two binary
+                    // searches. Give its merge work at least four times the
+                    // searches' worst-case comparison count.
+                    auto const min_chunk_size = (std::min) (groups,
+                        std::size_t(16) * std::bit_width(groups));
+                    chunk_size = (std::max) (chunk_size, min_chunk_size);
+                }
+            }
 
             // make sure, chunk size and max_chunks are consistent
             adjust_chunk_size_and_max_chunks(
