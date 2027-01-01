@@ -42,6 +42,7 @@ Main |hpx| modules
    /libs/full/parcelport_lcw/docs/index.rst
    /libs/full/parcelport_mailbox/docs/index.rst
    /libs/full/parcelport_mpi/docs/index.rst
+   /libs/full/parcelport_shm/docs/index.rst
    /libs/full/parcelport_tcp/docs/index.rst
    /libs/full/parcelset/docs/index.rst
    /libs/full/parcelset_base/docs/index.rst

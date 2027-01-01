@@ -1637,6 +1637,20 @@ if(HPX_WITH_NETWORKING)
   endif()
 
   hpx_option(
+    HPX_WITH_PARCELPORT_SHM
+    BOOL
+    "Enable the shared-memory parcelport for the localities on one node (Linux only)."
+    OFF
+    CATEGORY "Parcelport"
+  )
+  if(HPX_WITH_PARCELPORT_SHM)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      hpx_error("HPX_WITH_PARCELPORT_SHM=ON is supported on Linux only")
+    endif()
+    hpx_add_config_define(HPX_HAVE_PARCELPORT_SHM)
+  endif()
+
+  hpx_option(
     HPX_WITH_PARCELPORT_TCP BOOL "Enable the TCP based parcelport." ON
     CATEGORY "Parcelport"
   )
