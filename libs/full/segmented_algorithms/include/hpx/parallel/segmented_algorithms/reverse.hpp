@@ -87,11 +87,20 @@ namespace hpx::parallel::detail {
             {0, {left_id, left, left_end}}};
         std::vector<indexed_partition_range<LocalIter>> right_ranges{
             {0, {right_id, right, right_end}}};
-        auto captured =
-            get_capture_results<ExPolicy>(capture_async<value_type, LocalIter>(
-                                              left_id, HPX_MOVE(left_ranges)),
-                capture_async<value_type, LocalIter>(
-                    right_id, HPX_MOVE(right_ranges)));
+        auto left_capture = capture_async<value_type, LocalIter>(
+            left_id, HPX_MOVE(left_ranges));
+        auto right_capture = hpx::detail::try_catch_exception_ptr(
+            [&] {
+                return capture_async<value_type, LocalIter>(
+                    right_id, HPX_MOVE(right_ranges));
+            },
+            [&](std::exception_ptr ep)
+                -> hpx::future<collected_partition_values<value_type>> {
+                left_capture.wait();
+                std::rethrow_exception(HPX_MOVE(ep));
+            });
+        auto captured = get_capture_results<ExPolicy>(
+            HPX_MOVE(left_capture), HPX_MOVE(right_capture));
 
         // Exchange values through iter_swap, including an ADL swap supplied
         // by the value type, before writing either partition back.
@@ -107,6 +116,7 @@ namespace hpx::parallel::detail {
 
     /// Reverse a segmented range by pairing chunks from its two ends. At
     /// most four chunk exchanges and their bounded capture buffers are live.
+    /// Shared-storage output elements are exchanged one chunk at a time.
     template <typename ExPolicy, typename SegIter>
     void segmented_reverse(ExPolicy const& policy, SegIter first, SegIter last)
     {
@@ -114,6 +124,11 @@ namespace hpx::parallel::detail {
         using local_iterator = typename traits::local_iterator;
         using value_type =
             typename std::iterator_traits<local_iterator>::value_type;
+        constexpr std::size_t max_pending =
+            has_shared_elements_v<local_iterator> ||
+                std::is_same_v<value_type, bool> ?
+            1 :
+            4;
 
         std::size_t remaining =
             static_cast<std::size_t>(std::distance(first, last)) / 2;
@@ -123,7 +138,7 @@ namespace hpx::parallel::detail {
         auto left_segment = traits::segment(first);
         local_iterator left = traits::local(first);
         std::vector<hpx::future<void>> pending;
-        pending.reserve(4);
+        pending.reserve(max_pending);
 
         auto wait_pending = [&] {
             if (pending.empty())
@@ -189,7 +204,7 @@ namespace hpx::parallel::detail {
                                     left_chunk_end, right_id,
                                     right_chunk_begin);
                             }));
-                        if (pending.size() == 4)
+                        if (pending.size() == max_pending)
                             wait_pending();
                     }
 

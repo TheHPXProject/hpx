@@ -48,6 +48,7 @@ struct tracked_swap
 };
 
 HPX_REGISTER_PARTITIONED_VECTOR(tracked_swap)
+HPX_REGISTER_PARTITIONED_VECTOR(bool)
 #if defined(HPX_HAVE_STATIC_LINKING)
 HPX_REGISTER_PARTITIONED_VECTOR(int)
 #endif
@@ -177,6 +178,19 @@ int main()
     {
         HPX_TEST_EQ(output[i].value, 5 - static_cast<int>(i));
         HPX_TEST(output[i].swapped);
+    }
+
+    hpx::partitioned_vector<bool> packed(6, false,
+        hpx::explicit_container_layout(
+            {4, 1, 1}, {localities[0], localities[1], localities[0]}));
+    bool const packed_input[]{true, false, true, false, false, false};
+    for (int run = 0; run != 8; ++run)
+    {
+        for (std::size_t i = 0; i != 6; ++i)
+            packed[i] = packed_input[i];
+        hpx::reverse(hpx::execution::par, packed.begin(), packed.end());
+        for (std::size_t i = 0; i != 6; ++i)
+            HPX_TEST_EQ(static_cast<bool>(packed[i]), packed_input[5 - i]);
     }
 
     return hpx::util::report_errors();
