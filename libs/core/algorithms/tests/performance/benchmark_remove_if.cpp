@@ -110,6 +110,8 @@ void run_benchmark(std::size_t vector_size, int test_count,
 
     auto org_first = std::begin(org_v);
     auto org_last = std::end(org_v);
+    // The default harness restores the input before starting the timer.
+    // Nanobench includes restoration in the measured interval.
     auto const restore_input = [&] {
         hpx::copy(par, org_first, org_last, first);
     };
