@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2027 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -260,7 +260,11 @@ namespace hpx::util::detail {
                 schedule_thread(l);    // wait and repeat
             }
 
-            if (!result)
+            // The function doesn't want to be called again, which ends the timer.
+            // If it was started again while the function ran, and not stopped
+            // since, that start stays valid: its caller was told that the
+            // function will be called.
+            if (!result && !is_started_)
                 is_terminated_ = true;
         }
         catch (hpx::exception const& e)
