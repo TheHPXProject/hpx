@@ -8,6 +8,8 @@
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <iostream>
 #include <iterator>
@@ -128,9 +130,47 @@ void test_copy_if_async(ExPolicy&& p)
     HPX_TEST_EQ(count, d.size());
 }
 
+void test_copy_if_calls_twice()
+{
+    auto const policy = hpx::execution::par.with(
+        hpx::execution::experimental::static_chunk_size(256));
+    std::vector<int> input(4096);
+    std::iota(input.begin(), input.end(), 0);
+    std::vector<int> output(input.size(), -1);
+    std::vector<int> expected(output);
+    auto const is_match = [](int i) { return (i % 3) == 0; };
+    auto const expected_end =
+        std::copy_if(input.begin(), input.end(), expected.begin(), is_match);
+    auto const matches = std::distance(expected.begin(), expected_end);
+
+    std::atomic<std::size_t> calls{0};
+    auto once_pred = [&](int i) {
+        calls.fetch_add(1, std::memory_order_relaxed);
+        return is_match(i);
+    };
+    auto const r1 = hpx::copy_if(
+        policy, input.begin(), input.end(), output.begin(), once_pred);
+    HPX_TEST(output == expected);
+    HPX_TEST_EQ(std::distance(output.begin(), r1), matches);
+    HPX_TEST_EQ(calls.load(), input.size());
+
+    std::fill(output.begin(), output.end(), -1);
+    calls.store(0, std::memory_order_relaxed);
+    auto twice_pred = hpx::simd_safe_function([&](int i) {
+        calls.fetch_add(1, std::memory_order_relaxed);
+        return is_match(i);
+    });
+    auto const r2 = hpx::copy_if(
+        policy, input.begin(), input.end(), output.begin(), twice_pred);
+    HPX_TEST(output == expected);
+    HPX_TEST_EQ(std::distance(output.begin(), r2), matches);
+    HPX_TEST_EQ(calls.load(), 2 * input.size());
+}
+
 void test_copy_if()
 {
     test_copy_if_seq();
+    test_copy_if_calls_twice();
 
     test_copy_if(hpx::execution::seq);
     test_copy_if(hpx::execution::par);
