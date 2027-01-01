@@ -224,9 +224,19 @@ namespace hpx::threads::policies {
             // spin_as_sentinel). So one idle worker stays awake: a new thread
             // is found within a round instead of after a wake up, which takes a
             // few microseconds on Linux and up to the resolution of the timer,
-            // a millisecond or more, on Windows.
+            // a millisecond or more, on Windows. With tunable rules the pool
+            // may have turned this off (rule 9,
+            // hpx.scheduler_policy.idle_sentinel), so the worker goes to
+            // sleep; the fixed rules always look for the sentinel.
+            bool may_become_sentinel = true;
+            if constexpr (Rules::tunes_idle)
+            {
+                may_become_sentinel = rules.idle_sentinel();
+            }
+
             std::size_t no_sentinel = 0;
-            if (sentinel_.data_.worker.compare_exchange_strong(
+            if (may_become_sentinel &&
+                sentinel_.data_.worker.compare_exchange_strong(
                     no_sentinel, num_thread + 1, std::memory_order_relaxed))
             {
                 l.unlock();

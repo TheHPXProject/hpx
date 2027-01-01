@@ -460,8 +460,9 @@ namespace hpx::threads::policies {
 
         /// The idle callback of a scheduler that has scheduling rules of its
         /// own (see local_priority_queue_scheduler): if Rules::tunes_idle,
-        /// rules 6 to 8 come from rules, otherwise from idle_step_for and
-        /// free_pass_after_wake, as in idle_callback. Defined in
+        /// rules 6 to 9 come from rules, otherwise from idle_step_for and
+        /// free_pass_after_wake, as in idle_callback (rule 9 always holds
+        /// there). Defined in
         /// detail/idle_callback.hpp, instantiated for fixed_scheduling_rules in
         /// scheduler_base.cpp and for tuned_scheduling_rules in
         /// scheduler_base_tuned.cpp.

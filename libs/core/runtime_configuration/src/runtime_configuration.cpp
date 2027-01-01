@@ -330,6 +330,7 @@ namespace hpx::util {
             "${HPX_SCHEDULER_POLICY_WAKE_ONE_UNLESS_PLACED_BY_CALLER:1}",
             "free_pass_after_wake = "
             "${HPX_SCHEDULER_POLICY_FREE_PASS_AFTER_WAKE:1}",
+            "idle_sentinel = ${HPX_SCHEDULER_POLICY_IDLE_SENTINEL:1}",
 
             // the entries of the tuner parts (see hpx.scheduler_tuner and
             // hpx::threads::policies::scheduler_tuner_part): the ms between
@@ -353,8 +354,9 @@ namespace hpx::util {
             // to wake up a sleeping worker (empty: the configured spin time),
             // the weight of a us of spinning against one of waking up, the ms
             // a worker collects new idle periods at most before its counts
-            // are halved (0: at every update), and whether it chooses
-            // hpx.idle_backoff_rounds_scale too
+            // are halved (0: at every update), whether it chooses
+            // hpx.idle_backoff_rounds_scale too, and whether it chooses
+            // hpx.scheduler_policy.idle_sentinel
             "[hpx.scheduler_tuner.adaptive-spin]",
             "wake_cost = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_WAKE_COST}",
             "spin_weight = "
@@ -363,6 +365,8 @@ namespace hpx::util {
             "max_age = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_MAX_AGE:0}",
             "tune_rounds_scale = "
             "${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_TUNE_ROUNDS_SCALE:0}",
+            "tune_sentinel = "
+            "${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_TUNE_SENTINEL:0}",
 
             // the entries of "polling-rule" (see
             // hpx::threads::policies::polling_rule_tuner): the ms between its
