@@ -7,7 +7,14 @@
 
 name: Windows CI (Debug, VS2022 toolset) with HWLoc fetch
 
-on: [pull_request]
+on:
+  pull_request:
+    # changes of the documentation alone: its build, inspect and the
+    # formatting checks run without this filter
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.rst'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
