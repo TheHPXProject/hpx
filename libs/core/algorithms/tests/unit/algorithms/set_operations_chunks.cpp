@@ -22,6 +22,7 @@
 #include <iostream>
 #include <iterator>
 #include <random>
+#include <ranges>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -272,6 +273,36 @@ void test_parameters(Executor const& exec)
     HPX_TEST_EQ(calls.load(), std::size_t(2));
 }
 
+// Inputs that return their elements by value: the results can't refer to those.
+template <typename Policy>
+void test_values(Policy const& policy)
+{
+    std::vector<int> const a = make_input<int>(20011, 5000);
+    std::vector<int> const b = make_input<int>(15013, 5000);
+    auto const view1 = a | std::views::transform(make_value<std::string>);
+    auto const view2 = b | std::views::transform(make_value<std::string>);
+
+    auto const test = [&](auto const& parallel, auto const& standard) {
+        std::vector<std::string> expected;
+        standard(view1.begin(), view1.end(), view2.begin(), view2.end(),
+            std::back_inserter(expected));
+
+        std::vector<std::string> result(a.size() + b.size());
+        result.erase(parallel(policy, view1.begin(), view1.end(), view2.begin(),
+                         view2.end(), result.begin()),
+            result.end());
+        HPX_TEST(result == expected);
+    };
+
+    test(hpx::set_union, [](auto... args) { std::set_union(args...); });
+    test(hpx::set_intersection,
+        [](auto... args) { std::set_intersection(args...); });
+    test(hpx::set_difference,
+        [](auto... args) { std::set_difference(args...); });
+    test(hpx::set_symmetric_difference,
+        [](auto... args) { std::set_symmetric_difference(args...); });
+}
+
 template <typename Executor>
 void test_executor(Executor const& exec)
 {
@@ -287,6 +318,7 @@ void test_executor(Executor const& exec)
     test_inputs<int>(policy.with(ex::num_cores(2)));
     test_includes_requirements(policy);
     test_includes_requirements(policy.with(ex::static_chunk_size(97)));
+    test_values(policy.with(ex::static_chunk_size(97)));
 
     if (hpx::get_num_worker_threads() > 1)
     {

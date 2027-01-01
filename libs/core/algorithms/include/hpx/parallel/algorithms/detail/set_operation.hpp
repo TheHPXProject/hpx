@@ -36,7 +36,19 @@ namespace hpx::parallel::detail {
     /// \cond NOINTERNAL
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename FwdIter>
+    // The iterator refers to objects that stay where they are, it doesn't return
+    // values or proxies.
+    HPX_CXX_CORE_EXPORT template <typename Iter>
+    inline constexpr bool refers_to_objects_v =
+        std::is_lvalue_reference_v<hpx::traits::iter_reference_t<Iter>> &&
+        std::is_same_v<std::remove_cvref_t<hpx::traits::iter_reference_t<Iter>>,
+            hpx::traits::iter_value_t<Iter>>;
+
+    // The buffer keeps references to elements that are expensive to copy. Those
+    // have to refer to the elements of the inputs themselves, and the
+    // destination has to take them.
+    HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2,
+        typename FwdIter>
     struct set_operations_buffer
     {
         template <typename T>
@@ -70,8 +82,15 @@ namespace hpx::parallel::detail {
         };
 
         using value_type = typename std::iterator_traits<FwdIter>::value_type;
-        using type = std::conditional_t<std::is_scalar_v<value_type>,
-            value_type, rewritable_ref<value_type>>;
+
+        static constexpr bool keeps_references =
+            !std::is_scalar_v<value_type> && refers_to_objects_v<Iter1> &&
+            refers_to_objects_v<Iter2> && refers_to_objects_v<FwdIter> &&
+            std::is_same_v<hpx::traits::iter_value_t<Iter1>, value_type> &&
+            std::is_same_v<hpx::traits::iter_value_t<Iter2>, value_type>;
+
+        using type = std::conditional_t<keeps_references,
+            rewritable_ref<value_type>, value_type>;
     };
 
     // The elements one chunk of a set operation has produced.
@@ -98,7 +117,8 @@ namespace hpx::parallel::detail {
         typename Proj2>
     struct set_operation_chunk
     {
-        using buffer_type = typename set_operations_buffer<Iter3>::type;
+        using buffer_type =
+            typename set_operations_buffer<Iter1, Iter2, Iter3>::type;
         using position = std::pair<std::size_t, std::size_t>;
 
         Iter1 first1;
@@ -192,14 +212,12 @@ namespace hpx::parallel::detail {
 
     // Copies the results of the chunks that start with one of the iterations
     // [*it, *it + count) from the buffer.
-    HPX_CXX_CORE_EXPORT template <typename Iter3>
+    HPX_CXX_CORE_EXPORT template <typename Iter3, typename Buffer>
     struct set_results_copy
     {
-        using buffer_type = typename set_operations_buffer<Iter3>::type;
-
         // the chunks that have produced any elements, in order
         std::vector<set_chunk_data> const& results;
-        buffer_type const* buffer;
+        Buffer const* buffer;
         Iter3 dest;
 
         void operator()(hpx::util::counting_iterator<std::size_t> const it,
@@ -214,7 +232,7 @@ namespace hpx::parallel::detail {
             };
             std::for_each(first_result(*it), first_result(*it + count),
                 [this](set_chunk_data const& data) {
-                    buffer_type const* const begin = buffer + data.start;
+                    Buffer const* const begin = buffer + data.start;
                     std::copy(
                         begin, begin + data.len, std::next(dest, data.target));
                 });
@@ -230,7 +248,8 @@ namespace hpx::parallel::detail {
         bool Parallel, typename Iter1, typename Iter2, typename Iter3>
     struct set_operation_results
     {
-        using buffer_type = typename set_operations_buffer<Iter3>::type;
+        using buffer_type =
+            typename set_operations_buffer<Iter1, Iter2, Iter3>::type;
 
         HPX_NO_UNIQUE_ADDRESS Executor exec;
         HPX_NO_UNIQUE_ADDRESS Parameters params;
@@ -263,7 +282,7 @@ namespace hpx::parallel::detail {
             {
                 hpx::util::counting_iterator<std::size_t> const first(
                     std::size_t(0));
-                set_results_copy<Iter3> const copy_results{
+                set_results_copy<Iter3, buffer_type> const copy_results{
                     results, buffer.get(), dest};
 
                 if constexpr (Parallel)
@@ -300,7 +319,8 @@ namespace hpx::parallel::detail {
         Proj2&& proj2)
     {
         using result_type = util::in_in_out_result<Iter1, Iter2, Iter3>;
-        using buffer_type = typename set_operations_buffer<Iter3>::type;
+        using buffer_type =
+            typename set_operations_buffer<Iter1, Iter2, Iter3>::type;
 
         // Scheduler-executor (S/R) policies copy sequentially: the parallel
         // path would instantiate index_queue_jobs_state whose D0/D1 destructors
