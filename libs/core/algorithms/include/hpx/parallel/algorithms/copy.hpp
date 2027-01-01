@@ -323,8 +323,10 @@ namespace hpx {
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/copy_if.hpp>
+#include <hpx/parallel/algorithms/detail/count.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/partition_copy.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/detail/transfer.hpp>
@@ -581,7 +583,17 @@ namespace hpx::parallel {
 
                 difference_type count = detail::distance(first, last);
 
-                std::shared_ptr<bool[]> flags(new bool[count]);
+                using projected_type =
+                    std::remove_cvref_t<std::invoke_result_t<Proj&,
+                        std::iter_reference_t<FwdIter1>>>;
+                constexpr bool calls_twice =
+                    partition_copy_calls_twice_v<Pred, Proj, projected_type>;
+
+                std::shared_ptr<bool[]> flags;
+                if constexpr (!calls_twice)
+                {
+                    flags.reset(new bool[count]);
+                }
 
                 // For forward outputs, step 1 supplies a match count and
                 // step 2 advances the previous output position by that count.
@@ -624,9 +636,38 @@ namespace hpx::parallel {
                         sequential_copy_if_t<policy_kind_t<ExPolicy>>, FwdIter1,
                         Pred, Proj>,
                     pred, first);
+                using part_iterator =
+                    std::conditional_t<calls_twice, FwdIter1, zip_iterator>;
+                auto f3 = [dest, flags, pred, proj](part_iterator part_begin,
+                              std::size_t part_size, scan_result val) mutable {
+                    HPX_UNUSED(flags);
+                    HPX_UNUSED(pred);
+                    HPX_UNUSED(proj);
+                    if constexpr (random_access)
+                        std::advance(dest, val);
+                    else
+                        dest = val.out;
+                    if constexpr (calls_twice)
+                    {
+                        sequential_copy_if<element_wise_policy_t<ExPolicy>>(
+                            part_begin, std::next(part_begin, part_size), dest,
+                            pred, proj);
+                    }
+                    else
+                    {
+                        util::const_loop_n<element_wise_policy_t<ExPolicy>>(
+                            part_begin, part_size,
+                            [&dest](zip_iterator
+                                    it) mutable HPX_LAMBDA_FORCEINLINE {
+                                if (get<1>(*it))
+                                    *dest++ = get<0>(*it);
+                            });
+                    }
+                };
+
                 auto f1 = [pred = HPX_FORWARD(Pred, pred),
                               proj = HPX_FORWARD(decltype(proj), proj)](
-                              zip_iterator part_begin, std::size_t part_size,
+                              part_iterator part_begin, std::size_t part_size,
                               auto const&... start)
                     requires(sizeof...(start) == 0 ||
                         !std::random_access_iterator<FwdIter3>)
@@ -634,7 +675,12 @@ namespace hpx::parallel {
                     if constexpr (sizeof...(start) != 0)
                     {
                         // A single chunk can copy directly to the output.
-                        auto const in = get<0>(part_begin.get_iterator_tuple());
+                        auto const in = [&]() {
+                            if constexpr (calls_twice)
+                                return part_begin;
+                            else
+                                return get<0>(part_begin.get_iterator_tuple());
+                        }();
                         output_position const initial(start...);
                         return output_position{0,
                             sequential_copy_if<ExPolicy>(in,
@@ -642,27 +688,17 @@ namespace hpx::parallel {
                                 proj)
                                 .out};
                     }
+                    else if constexpr (calls_twice)
+                    {
+                        return scan_result{
+                            static_cast<std::size_t>(sequential_count<ExPolicy>(
+                                part_begin, part_size, pred, proj))};
+                    }
                     else
                     {
                         return scan_result{sequential_copy_if<ExPolicy>(
                             part_begin, part_size, pred, proj)};
                     }
-                };
-
-                auto f3 = [dest, flags](zip_iterator part_begin,
-                              std::size_t part_size, scan_result val) mutable {
-                    HPX_UNUSED(flags);
-                    if constexpr (random_access)
-                        std::advance(dest, val);
-                    else
-                        dest = val.out;
-                    util::const_loop_n<element_wise_policy_t<ExPolicy>>(
-                        part_begin, part_size,
-                        [&dest](
-                            zip_iterator it) mutable HPX_LAMBDA_FORCEINLINE {
-                            if (get<1>(*it))
-                                *dest++ = get<0>(*it);
-                        });
                 };
 
                 auto f4 = [first, count, dest, flags](
@@ -686,9 +722,16 @@ namespace hpx::parallel {
                         HPX_MOVE(first), HPX_MOVE(dest)};
                 };
 
+                auto make_part_begin = [&]() -> part_iterator {
+                    if constexpr (calls_twice)
+                        return first;
+                    else
+                        return zip_iterator(first, flags.get());
+                };
+
                 return result::get(scan_partitioner_type::call(
-                    HPX_FORWARD(ExPolicy, policy),
-                    zip_iterator(first, flags.get()), count, init,
+                    HPX_FORWARD(ExPolicy, policy), make_part_begin(), count,
+                    init,
                     // step 1 performs first part of scan algorithm
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size1),
                     // step 2 propagates the partition results from left

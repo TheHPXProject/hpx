@@ -75,6 +75,30 @@ void test_copy_if_output_traversal()
     auto const single_chunk =
         par.with(hpx::execution::experimental::static_chunk_size(4096));
     check_copy(single_chunk, static_cast<std::size_t>(matches));
+
+    std::atomic<std::size_t> calls{0};
+    auto once_pred = [&](int i) {
+        calls.fetch_add(1, std::memory_order_relaxed);
+        return pred(i);
+    };
+    std::fill(output.begin(), output.end(), -1);
+    auto const r1 = hpx::copy_if(policy, input.begin(), input.end(),
+        counting_output_iterator(output.begin()), once_pred);
+    HPX_TEST(output == expected);
+    HPX_TEST_EQ(std::distance(output.begin(), r1.base()), matches);
+    HPX_TEST_EQ(calls.load(), input.size());
+
+    calls.store(0, std::memory_order_relaxed);
+    auto twice_pred = hpx::simd_safe_function([&](int i) {
+        calls.fetch_add(1, std::memory_order_relaxed);
+        return pred(i);
+    });
+    std::fill(output.begin(), output.end(), -1);
+    auto const r2 = hpx::copy_if(policy, input.begin(), input.end(),
+        counting_output_iterator(output.begin()), twice_pred);
+    HPX_TEST(output == expected);
+    HPX_TEST_EQ(std::distance(output.begin(), r2.base()), matches);
+    HPX_TEST_EQ(calls.load(), 2 * input.size());
 }
 
 void test_copy_if_seq()
