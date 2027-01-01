@@ -469,7 +469,8 @@ namespace hpx::parallel::util {
             Iter it, std::size_t count, F&& f)
         {
             using pred = std::integral_constant<bool,
-                std::random_access_iterator<Iter> || std::is_integral_v<Iter>>;
+                hpx::util::has_cheap_offsets_v<Iter> ||
+                    std::is_integral_v<Iter>>;
 
             return detail::loop_n_helper<false>::call(
                 it, count, HPX_FORWARD(F, f), pred());
@@ -480,7 +481,8 @@ namespace hpx::parallel::util {
             Iter it, std::size_t count, CancelToken& tok, F&& f)
         {
             using pred = std::integral_constant<bool,
-                std::random_access_iterator<Iter> || std::is_integral_v<Iter>>;
+                hpx::util::has_cheap_offsets_v<Iter> ||
+                    std::is_integral_v<Iter>>;
 
             return detail::loop_n_helper<false>::call(
                 it, count, tok, HPX_FORWARD(F, f), pred());
@@ -519,7 +521,8 @@ namespace hpx::parallel::util {
             Iter it, std::size_t count, F&& f)
         {
             using pred = std::integral_constant<bool,
-                std::random_access_iterator<Iter> || std::is_integral_v<Iter>>;
+                hpx::util::has_cheap_offsets_v<Iter> ||
+                    std::is_integral_v<Iter>>;
 
             return detail::loop_n_helper<true>::call(
                 it, count, HPX_FORWARD(F, f), pred());
@@ -530,7 +533,8 @@ namespace hpx::parallel::util {
             Iter it, std::size_t count, CancelToken& tok, F&& f)
         {
             using pred = std::integral_constant<bool,
-                std::random_access_iterator<Iter> || std::is_integral_v<Iter>>;
+                hpx::util::has_cheap_offsets_v<Iter> ||
+                    std::is_integral_v<Iter>>;
 
             return detail::loop_n_helper<true>::call(
                 it, count, tok, HPX_FORWARD(F, f), pred());
@@ -682,7 +686,8 @@ namespace hpx::parallel::util {
             Iter it, std::size_t count, F&& f)
         {
             using pred = std::integral_constant<bool,
-                std::random_access_iterator<Iter> || std::is_integral_v<Iter>>;
+                hpx::util::has_cheap_offsets_v<Iter> ||
+                    std::is_integral_v<Iter>>;
 
             return detail::loop_n_ind_helper::call(
                 it, count, HPX_FORWARD(F, f), pred());
@@ -693,7 +698,8 @@ namespace hpx::parallel::util {
             Iter it, std::size_t count, CancelToken& tok, F&& f)
         {
             using pred = std::integral_constant<bool,
-                std::random_access_iterator<Iter> || std::is_integral_v<Iter>>;
+                hpx::util::has_cheap_offsets_v<Iter> ||
+                    std::is_integral_v<Iter>>;
 
             return detail::loop_n_ind_helper::call(
                 it, count, tok, HPX_FORWARD(F, f), pred());
@@ -1253,6 +1259,14 @@ namespace hpx::parallel::util {
     ///////////////////////////////////////////////////////////////////////////
     namespace detail {
 
+        // The random access version of loop_idx_n relies on cheap copies of the
+        // iterator, see has_cheap_offsets_v.
+        HPX_CXX_CORE_EXPORT template <typename Iter>
+        using loop_idx_n_category_t =
+            std::conditional_t<std::is_trivially_destructible_v<Iter>,
+                typename std::iterator_traits<Iter>::iterator_category,
+                std::forward_iterator_tag>;
+
         // Helper class to repeatedly call a function a given number of times
         // starting from a given iterator position.
         HPX_CXX_CORE_EXPORT template <typename IterCat>
@@ -1379,7 +1393,7 @@ namespace hpx::parallel::util {
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Iter invoke_default(
             std::size_t base_idx, Iter it, std::size_t count, F&& f)
         {
-            using cat = std::iterator_traits<Iter>::iterator_category;
+            using cat = detail::loop_idx_n_category_t<Iter>;
             return detail::loop_idx_n<cat>::call(
                 base_idx, it, count, HPX_FORWARD(F, f));
         }
@@ -1389,7 +1403,7 @@ namespace hpx::parallel::util {
             std::size_t base_idx, Iter it, std::size_t count, CancelToken& tok,
             F&& f)
         {
-            using cat = std::iterator_traits<Iter>::iterator_category;
+            using cat = detail::loop_idx_n_category_t<Iter>;
             return detail::loop_idx_n<cat>::call(
                 base_idx, it, count, tok, HPX_FORWARD(F, f));
         }
@@ -1430,7 +1444,7 @@ namespace hpx::parallel::util {
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr Iter invoke_default(
             std::size_t base_idx, Iter it, std::size_t count, F&& f)
         {
-            using cat = std::iterator_traits<Iter>::iterator_category;
+            using cat = detail::loop_idx_n_category_t<Iter>;
             return detail::loop_idx_n<cat>::call(
                 base_idx, it, count, HPX_FORWARD(F, f));
         }
@@ -1440,7 +1454,7 @@ namespace hpx::parallel::util {
             std::size_t base_idx, Iter it, std::size_t count, CancelToken& tok,
             F&& f)
         {
-            using cat = std::iterator_traits<Iter>::iterator_category;
+            using cat = detail::loop_idx_n_category_t<Iter>;
             return detail::loop_idx_n<cat>::call(
                 base_idx, it, count, tok, HPX_FORWARD(F, f));
         }

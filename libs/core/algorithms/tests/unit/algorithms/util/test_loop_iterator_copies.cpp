@@ -1,0 +1,313 @@
+//  Copyright (c) 2027 Harshit Saini
+//
+//  SPDX-License-Identifier: BSL-1.0
+//  Distributed under the Boost Software License, Version 1.0. (See accompanying
+//  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+// The loops must not copy an iterator for every element: copying one that
+// shares the ownership of its data updates a reference count that all threads
+// use.
+
+#include <hpx/algorithm.hpp>
+#include <hpx/init.hpp>
+#include <hpx/modules/algorithms.hpp>
+#include <hpx/modules/iterator_support.hpp>
+#include <hpx/modules/testing.hpp>
+
+#include <atomic>
+#include <compare>
+#include <cstddef>
+#include <functional>
+#include <iostream>
+#include <iterator>
+#include <memory>
+#include <numeric>
+#include <string>
+#include <utility>
+#include <vector>
+
+std::atomic<std::size_t> copies(0);
+
+// Random access iterator sharing the ownership of the data it refers to, like
+// the iterators for the partitions of a partitioned_vector.
+struct owning_iterator
+{
+    using iterator_category = std::random_access_iterator_tag;
+    using value_type = int;
+    using difference_type = std::ptrdiff_t;
+    using pointer = int*;
+    using reference = int&;
+
+    owning_iterator() = default;
+
+    explicit owning_iterator(std::shared_ptr<std::vector<int>> const& data)
+      : data_(data)
+      , pos_(data->data())
+    {
+    }
+
+    owning_iterator(owning_iterator const& rhs)
+      : data_(rhs.data_)
+      , pos_(rhs.pos_)
+    {
+        ++copies;
+    }
+
+    owning_iterator(owning_iterator&& rhs) = default;
+
+    owning_iterator& operator=(owning_iterator const& rhs)
+    {
+        data_ = rhs.data_;
+        pos_ = rhs.pos_;
+        ++copies;
+        return *this;
+    }
+
+    owning_iterator& operator=(owning_iterator&& rhs) = default;
+
+    ~owning_iterator() = default;
+
+    reference operator*() const
+    {
+        return *pos_;
+    }
+    pointer operator->() const
+    {
+        return pos_;
+    }
+    reference operator[](difference_type n) const
+    {
+        return pos_[n];
+    }
+
+    owning_iterator& operator++()
+    {
+        ++pos_;
+        return *this;
+    }
+    owning_iterator operator++(int)
+    {
+        auto result = *this;
+        ++pos_;
+        return result;
+    }
+    owning_iterator& operator--()
+    {
+        --pos_;
+        return *this;
+    }
+    owning_iterator operator--(int)
+    {
+        auto result = *this;
+        --pos_;
+        return result;
+    }
+    owning_iterator& operator+=(difference_type n)
+    {
+        pos_ += n;
+        return *this;
+    }
+    owning_iterator& operator-=(difference_type n)
+    {
+        pos_ -= n;
+        return *this;
+    }
+
+    friend owning_iterator operator+(
+        owning_iterator const& it, difference_type n)
+    {
+        auto result = it;
+        result += n;
+        return result;
+    }
+    friend owning_iterator operator+(
+        difference_type n, owning_iterator const& it)
+    {
+        return it + n;
+    }
+    friend owning_iterator operator-(
+        owning_iterator const& it, difference_type n)
+    {
+        auto result = it;
+        result -= n;
+        return result;
+    }
+    friend difference_type operator-(
+        owning_iterator const& lhs, owning_iterator const& rhs)
+    {
+        return lhs.pos_ - rhs.pos_;
+    }
+
+    friend bool operator==(
+        owning_iterator const& lhs, owning_iterator const& rhs)
+    {
+        return lhs.pos_ == rhs.pos_;
+    }
+    friend auto operator<=>(
+        owning_iterator const& lhs, owning_iterator const& rhs)
+    {
+        return lhs.pos_ <=> rhs.pos_;
+    }
+
+private:
+    std::shared_ptr<std::vector<int>> data_;
+    int* pos_ = nullptr;
+};
+
+static_assert(std::random_access_iterator<owning_iterator>);
+
+constexpr std::size_t size = 1000003;
+
+// The number of copies may depend on the number of chunks, but not on the
+// number of elements.
+template <typename F>
+void test_copies(std::string const& name, F&& f)
+{
+    copies = 0;
+    f();
+
+    std::size_t const count = copies;
+    HPX_TEST_LT(count, size / 10);
+
+    std::cout << name << ": " << count << " iterator copies for " << size
+              << " elements\n";
+}
+
+struct test_data
+{
+    test_data()
+      : source(std::make_shared<std::vector<int>>(size))
+      , dest(std::make_shared<std::vector<int>>(size))
+    {
+        std::iota(source->begin(), source->end(), 0);
+    }
+
+    // dest[i] == f(i) for all elements
+    template <typename F>
+    void check(F&& f) const
+    {
+        std::size_t errors = 0;
+        for (std::size_t i = 0; i != size; ++i)
+        {
+            if ((*dest)[i] != f(static_cast<int>(i)))
+                ++errors;
+        }
+        HPX_TEST_EQ(errors, static_cast<std::size_t>(0));
+    }
+
+    std::shared_ptr<std::vector<int>> source;
+    std::shared_ptr<std::vector<int>> dest;
+};
+
+void test_loops()
+{
+    namespace util = hpx::parallel::util;
+    using policy = hpx::execution::sequenced_policy;
+
+    test_data data;
+    owning_iterator const first(data.source);
+    owning_iterator const dest(data.dest);
+    owning_iterator const last = first + size;
+
+    auto const sum = static_cast<long long>(size * (size - 1) / 2);
+
+    test_copies("loop_n", [&] {
+        long long result = 0;
+        auto const end = util::loop_n<policy>(
+            first, size, [&](auto const& it) { result += *it; });
+        HPX_TEST(end == last);
+        HPX_TEST_EQ(result, sum);
+    });
+
+    test_copies("loop_n_ind", [&] {
+        long long result = 0;
+        auto const end =
+            util::loop_n_ind<policy>(first, size, [&](int v) { result += v; });
+        HPX_TEST(end == last);
+        HPX_TEST_EQ(result, sum);
+    });
+
+    test_copies("loop_idx_n", [&] {
+        std::size_t errors = 0;
+        util::loop_idx_n<policy>(0, first, size, [&](int v, std::size_t i) {
+            if (static_cast<std::size_t>(v) != i)
+                ++errors;
+        });
+        HPX_TEST_EQ(errors, static_cast<std::size_t>(0));
+    });
+
+    test_copies("transform_loop_n", [&] {
+        util::transform_loop_n<policy>(
+            first, size, dest, [](auto const& it) { return *it + 1; });
+    });
+    data.check([](int i) { return i + 1; });
+
+    test_copies("transform_loop_n_ind", [&] {
+        util::transform_loop_n_ind<policy>(
+            first, size, dest, [](int v) { return v + 2; });
+    });
+    data.check([](int i) { return i + 2; });
+
+    test_copies("transform_binary_loop_n", [&] {
+        util::transform_binary_loop_n<policy>(first, size, first, dest,
+            [](auto const& it1, auto const& it2) { return *it1 - *it2; });
+    });
+    data.check([](int) { return 0; });
+
+    test_copies("transform_binary_loop_ind_n", [&] {
+        util::transform_binary_loop_ind_n<policy>(first, size, first, dest,
+            [](int v1, int v2) { return v1 - v2 + 1; });
+    });
+    data.check([](int) { return 1; });
+}
+
+template <typename ExPolicy>
+void test_algorithms(std::string const& name, ExPolicy&& policy)
+{
+    test_data data;
+    owning_iterator const first(data.source);
+    owning_iterator const dest(data.dest);
+    owning_iterator const last = first + size;
+
+    auto const is_odd = [](int v) { return v % 2 != 0; };
+
+    test_copies("count_if, " + name, [&] {
+        HPX_TEST_EQ(hpx::count_if(policy, first, last, is_odd),
+            static_cast<std::ptrdiff_t>(size / 2));
+    });
+
+    test_copies("transform, " + name, [&] {
+        hpx::transform(policy, first, last, dest, [](int v) { return v + 1; });
+    });
+    data.check([](int i) { return i + 1; });
+
+    test_copies("replace_copy_if, " + name,
+        [&] { hpx::replace_copy_if(policy, first, last, dest, is_odd, -1); });
+    data.check([&](int i) { return is_odd(i) ? -1 : i; });
+
+    test_copies("replace_copy, " + name,
+        [&] { hpx::replace_copy(policy, first, last, dest, 7, -1); });
+    data.check([](int i) { return i == 7 ? -1 : i; });
+
+    test_copies("is_sorted, " + name,
+        [&] { HPX_TEST(hpx::is_sorted(policy, first, last)); });
+
+    test_copies("is_sorted_until, " + name,
+        [&] { HPX_TEST(hpx::is_sorted_until(policy, first, last) == last); });
+}
+
+int hpx_main()
+{
+    test_loops();
+    test_algorithms("par", hpx::execution::par);
+
+    return hpx::local::finalize();
+}
+
+int main(int argc, char* argv[])
+{
+    HPX_TEST_EQ_MSG(hpx::local::init(hpx_main, argc, argv), 0,
+        "HPX main exited with non-zero status");
+
+    return hpx::util::report_errors();
+}

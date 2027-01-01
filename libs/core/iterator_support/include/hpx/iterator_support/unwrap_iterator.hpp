@@ -10,7 +10,9 @@
 #include <hpx/modules/type_support.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <iterator>
 #include <memory>
+#include <type_traits>
 #endif
 
 namespace hpx::util {
@@ -28,4 +30,13 @@ namespace hpx::util {
             return it;
         }
     }
+
+    // Loops can address elements as it + 1, it + 2, etc. only if copying the
+    // iterator is cheap. Copies of an iterator that owns something, like the
+    // iterators referring to a partition of a partitioned_vector, update a
+    // reference count that is shared by all threads.
+    HPX_CXX_CORE_EXPORT template <typename Iter>
+    inline constexpr bool has_cheap_offsets_v =
+        std::random_access_iterator<Iter> &&
+        std::is_trivially_destructible_v<Iter>;
 }    // namespace hpx::util

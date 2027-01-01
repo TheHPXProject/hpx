@@ -474,12 +474,12 @@ namespace hpx::parallel::util {
                     num & static_cast<std::size_t>(-4));    // -V112
 
                 for (std::size_t i = 0; i < count;
-                    (void) ++it, i += 4)    // -V112
+                    (void) ++it, ++dest, i += 4)    // -V112
                 {
-                    *dest++ = HPX_INVOKE(f, it);
-                    *dest++ = HPX_INVOKE(f, ++it);
-                    *dest++ = HPX_INVOKE(f, ++it);
-                    *dest++ = HPX_INVOKE(f, ++it);
+                    *dest = HPX_INVOKE(f, it);
+                    *++dest = HPX_INVOKE(f, ++it);
+                    *++dest = HPX_INVOKE(f, ++it);
+                    *++dest = HPX_INVOKE(f, ++it);
                 }
 
                 for (/**/; count < num; (void) ++count, ++it, ++dest)
@@ -546,7 +546,8 @@ namespace hpx::parallel::util {
             HPX_FORCEINLINE static constexpr std::pair<Iter, OutIter>
             invoke_default(Iter it, std::size_t count, OutIter dest, F&& f)
         {
-            using pred = std::bool_constant<std::random_access_iterator<Iter>>;
+            using pred =
+                std::bool_constant<hpx::util::has_cheap_offsets_v<Iter>>;
 
             return detail::transform_loop_n<Iter>::call(
                 it, count, dest, HPX_FORWARD(F, f), pred());
@@ -588,12 +589,12 @@ namespace hpx::parallel::util {
                     num & static_cast<std::size_t>(-4));    // -V112
 
                 for (std::size_t i = 0; i < count;
-                    (void) ++it, i += 4)    // -V112
+                    (void) ++it, ++dest, i += 4)    // -V112
                 {
-                    *dest++ = HPX_INVOKE(f, *it);
-                    *dest++ = HPX_INVOKE(f, *++it);
-                    *dest++ = HPX_INVOKE(f, *++it);
-                    *dest++ = HPX_INVOKE(f, *++it);
+                    *dest = HPX_INVOKE(f, *it);
+                    *++dest = HPX_INVOKE(f, *++it);
+                    *++dest = HPX_INVOKE(f, *++it);
+                    *++dest = HPX_INVOKE(f, *++it);
                 }
 
                 for (/**/; count < num; (void) ++count, ++it, ++dest)
@@ -672,7 +673,8 @@ namespace hpx::parallel::util {
             HPX_FORCEINLINE static constexpr std::pair<Iter, OutIter>
             invoke_default(Iter it, std::size_t count, OutIter dest, F&& f)
         {
-            using pred = std::bool_constant<std::random_access_iterator<Iter>>;
+            using pred =
+                std::bool_constant<hpx::util::has_cheap_offsets_v<Iter>>;
 
             return detail::transform_loop_n_ind<Iter>::call(
                 it, count, dest, HPX_FORWARD(F, f), pred());
@@ -711,12 +713,12 @@ namespace hpx::parallel::util {
                     num & static_cast<std::size_t>(-4));    // -V112
 
                 for (std::size_t i = 0; i < count;
-                    (void) ++first1, ++first2, i += 4)    // -V112
+                    (void) ++first1, ++first2, ++dest, i += 4)    // -V112
                 {
-                    *dest++ = HPX_INVOKE(f, first1, first2);
-                    *dest++ = HPX_INVOKE(f, ++first1, ++first2);
-                    *dest++ = HPX_INVOKE(f, ++first1, ++first2);
-                    *dest++ = HPX_INVOKE(f, ++first1, ++first2);
+                    *dest = HPX_INVOKE(f, first1, first2);
+                    *++dest = HPX_INVOKE(f, ++first1, ++first2);
+                    *++dest = HPX_INVOKE(f, ++first1, ++first2);
+                    *++dest = HPX_INVOKE(f, ++first1, ++first2);
                 }
 
                 for (/**/; count < num;
@@ -781,12 +783,12 @@ namespace hpx::parallel::util {
                     num & static_cast<std::size_t>(-4));    // -V112
 
                 for (std::size_t i = 0; i < count;
-                    (void) ++first1, ++first2, i += 4)    // -V112
+                    (void) ++first1, ++first2, ++dest, i += 4)    // -V112
                 {
-                    *dest++ = HPX_INVOKE(f, *first1, *first2);
-                    *dest++ = HPX_INVOKE(f, *++first1, *++first2);
-                    *dest++ = HPX_INVOKE(f, *++first1, *++first2);
-                    *dest++ = HPX_INVOKE(f, *++first1, *++first2);
+                    *dest = HPX_INVOKE(f, *first1, *first2);
+                    *++dest = HPX_INVOKE(f, *++first1, *++first2);
+                    *++dest = HPX_INVOKE(f, *++first1, *++first2);
+                    *++dest = HPX_INVOKE(f, *++first1, *++first2);
                 }
 
                 for (/**/; count < num;

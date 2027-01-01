@@ -149,12 +149,12 @@ namespace hpx::parallel::detail {
             InIter first, Sent sent, OutIter dest, T const& old_value,
             T const& new_value, Proj&& proj)
         {
-            for (/* */; first != sent; ++first)
+            for (/* */; first != sent; (void) ++first, ++dest)
             {
                 if (HPX_INVOKE(proj, *first) == old_value)
-                    *dest++ = new_value;
+                    *dest = new_value;
                 else
-                    *dest++ = *first;
+                    *dest = *first;
             }
             return util::in_out_result<InIter, OutIter>{first, dest};
         }
@@ -194,15 +194,15 @@ namespace hpx::parallel::detail {
             InIter first, Sent sent, OutIter dest, F&& f, T const& new_value,
             Proj&& proj)
         {
-            for (/* */; first != sent; ++first)
+            for (/* */; first != sent; (void) ++first, ++dest)
             {
                 if (HPX_INVOKE(f, HPX_INVOKE(proj, *first)))
                 {
-                    *dest++ = new_value;
+                    *dest = new_value;
                 }
                 else
                 {
-                    *dest++ = *first;
+                    *dest = *first;
                 }
             }
             return util::in_out_result<InIter, OutIter>{first, dest};
