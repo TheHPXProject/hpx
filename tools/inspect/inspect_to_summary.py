@@ -22,15 +22,18 @@ from collections import namedtuple
 
 Problem = namedtuple('Problem', 'filename message lines')
 
-# GitHub refuses summaries of more than 1 MiB
-MAX_ROWS = 1000
+# GitHub refuses summaries of more than 1 MiB, leave some space for other text
+MAX_BYTES = 1000 * 1000
 
 FILE = re.compile(r'^/?([^<>]+?):(?: |(?=<br>))(.*)$')
 SEPARATOR = re.compile(r', (?=(?:<a [^>]*>)?\*[A-Za-z])|<br>')
 KEY = re.compile(r'^\s+(\*[^*]+\*) (.*)<br>$', re.MULTILINE)
-# "... on line 7, ...", "(line 7)", or a list at the end: "*Tabs*5, 7"
+# "... on line 7, ..." or "(line 7)"
 ONE_LINE = re.compile(r'(?:\bon|\() ?line (\d+)')
-LINE_LIST = re.compile(r'(?<=[*: a-z])(\d+(?:, \d+)*)$')
+# These findings end with a list of lines, "*Tabs*5, 7". Other messages may end
+# with a number that isn't a line.
+LINE_LIST = re.compile(r'^(\*Tabs\*|\*Endline Whitespace\*|\*Line length limit\*|'
+                       r'.*Unnamed namespace):? ?(\d+(?:, \d+)*)$')
 TAG = re.compile(r'</?\w+[^>]*>')
 
 
@@ -51,8 +54,8 @@ def parse_report(text):
                 lines = [int(line) for line in ONE_LINE.findall(message)[:1]]
                 line_list = LINE_LIST.search(message)
                 if line_list and not lines:
-                    lines = [int(n) for n in line_list.group(1).split(', ')]
-                    message = message[:line_list.start()].rstrip(': ')
+                    message = line_list.group(1)
+                    lines = [int(n) for n in line_list.group(2).split(', ')]
                 if message in keys:
                     message += ' ' + keys[message]
                 if message:
@@ -96,14 +99,18 @@ def summary(problems, blob_url=None):
         '| File | Problem | Lines |',
         '| --- | --- | --- |',
     ]
-    for problem in problems[:MAX_ROWS]:
-        rows.append('| {} | {} | {} |'.format(
+    size = 0
+    for index, problem in enumerate(problems):
+        row = '| {} | {} | {} |'.format(
             escape(problem.filename), escape(problem.message),
             ', '.join(link(problem.filename, line)
-                      for line in problem.lines[:20])))
-    if len(problems) > MAX_ROWS:
-        rows += ['', 'The report lists {} more.'.format(
-            len(problems) - MAX_ROWS)]
+                      for line in problem.lines[:20]))
+        size += len(row.encode('utf-8')) + 1
+        if size > MAX_BYTES:
+            rows += ['', 'The report lists {} more.'.format(
+                len(problems) - index)]
+            break
+        rows.append(row)
     return '\n'.join(rows) + '\n'
 
 

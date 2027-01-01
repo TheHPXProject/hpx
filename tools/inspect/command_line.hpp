@@ -105,10 +105,30 @@ namespace boost { namespace inspect {
             std::string description;
         };
 
-        static std::string next_argument(
-            std::vector<std::string> const& arguments, std::size_t& i)
+        // Does the argument start like one of the options? "-5" doesn't.
+        bool is_option(std::string const& argument) const
         {
-            if (i + 1 == arguments.size())
+            if (argument.size() < 2 || argument[0] != '-')
+            {
+                return false;
+            }
+            for (option const& o : options_)
+            {
+                if (argument[1] == '-' ?
+                        argument.substr(2, argument.find('=') - 2) == o.name :
+                        argument[1] == o.short_name)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        std::string next_argument(
+            std::vector<std::string> const& arguments, std::size_t& i) const
+        {
+            // "--output=-a" allows for a value that looks like an option
+            if (i + 1 == arguments.size() || is_option(arguments[i + 1]))
             {
                 throw std::invalid_argument(
                     "the option '" + arguments[i] + "' needs a value");

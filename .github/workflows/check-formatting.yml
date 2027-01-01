@@ -155,9 +155,10 @@ jobs:
           # Read all changed files into an array
           mapfile -t FILES < /tmp/file_list.txt
 
-          # Process files in batches of 50
+          # Process files in batches of 50, codespell fails if it finds errors
+          STATUS=0
           for ((i = 0; i < ${#FILES[@]}; i += 50)); do
-              codespell --ignore-words tools/.codespell_whitelist --skip='*.h5,*.png' "${FILES[@]:i:50}" >> /tmp/spelling_suggestions.txt
+              codespell --ignore-words tools/.codespell_whitelist --skip='*.h5,*.png' "${FILES[@]:i:50}" >> /tmp/spelling_suggestions.txt || STATUS=$?
           done
 
           set +x  # Disable debug mode
@@ -175,6 +176,7 @@ jobs:
               } >> "$GITHUB_STEP_SUMMARY"
               exit 1
           fi
+          exit $STATUS
         else
             echo "Skipping spellcheck on non-PR build"
         fi

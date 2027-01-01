@@ -33,6 +33,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           FAILED_ID: ${{ github.event.workflow_run.id }}
           FAILED_NAME: ${{ github.event.workflow_run.name }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           # These come from the fork: use them as environment variables only
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
@@ -44,9 +45,16 @@ jobs:
         run: |
           set -euo pipefail
 
-          # This job may have waited for a runner for a while
-          CONCLUSION=$(gh api "/repos/$GH_REPO/actions/runs/$FAILED_ID" --jq .conclusion)
-          if [ "$CONCLUSION" != "failure" ]; then
+          # This job may have waited for a runner for a while. Since then the
+          # check may have been started again, or reopening the PR may have
+          # started a new run of it for the same commit.
+          LATEST=$(gh api \
+            "/repos/$GH_REPO/actions/workflows/$WORKFLOW_ID/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" \
+            --jq '[.workflow_runs[]
+              | select(.head_branch == env.HEAD_BRANCH
+                  and (.head_repository.id | tostring) == env.HEAD_REPO_ID)]
+              | max_by(.id) | "\(.id) \(.conclusion)"')
+          if [ "$LATEST" != "$FAILED_ID failure" ]; then
             echo "'$FAILED_NAME' was started again, nothing to cancel."
             exit 0
           fi

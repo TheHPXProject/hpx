@@ -6,7 +6,7 @@
 
 import unittest
 
-from inspect_to_summary import annotation, parse_report, summary
+from inspect_to_summary import Problem, annotation, parse_report, summary
 
 REPORT = '''<h2>Details</h2>
   *Tabs* tabs in file<br>
@@ -30,6 +30,14 @@ class TestInspectSummary(unittest.TestCase):
              ('libs/a.cpp', '*END* no newline, at the end', []),
              ('libs/b.cpp', 'Non-ASCII: (line 3)', [3])])
 
+    def test_number_that_is_no_line(self):
+        problem, = parse_report(
+            '<pre>\n/a.cpp: <a href = "https://x/a.cpp">*N*</a> path will '
+            'exceed 207 characters, and this exceeds ISO 9660:1999 limit of '
+            '207</pre>')
+        self.assertEqual(problem.lines, [])
+        self.assertTrue(problem.message.endswith('limit of 207'))
+
     def test_annotation(self):
         problems = parse_report(REPORT)
         self.assertEqual(annotation(problems[0]),
@@ -44,6 +52,12 @@ class TestInspectSummary(unittest.TestCase):
         self.assertIn('4 problems', text)
         self.assertIn('[7](https://x/libs/a.cpp#L7)', text)
         self.assertIn('no problems', summary([]))
+
+    def test_large_summary(self):
+        problems = [Problem('a' * 100, '*Tabs*', list(range(20)))] * 2000
+        text = summary(problems, 'https://x')
+        self.assertLess(len(text.encode('utf-8')), 1024 * 1024)
+        self.assertRegex(text, r'The report lists \d+ more\.\n$')
 
 
 if __name__ == '__main__':
