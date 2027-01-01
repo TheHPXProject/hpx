@@ -43,7 +43,6 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
-#include <type_traits>
 #include <vector>
 #endif
 
@@ -326,23 +325,6 @@ namespace hpx::string_util {
                 t = Token();
             }
         };
-
-        HPX_CXX_CORE_EXPORT template <typename Iterator>
-        struct class_iterator_category
-        {
-            using type = typename Iterator::iterator_category;
-        };
-
-        // This portably gets the iterator_tag without partial template
-        // specialization
-        HPX_CXX_CORE_EXPORT template <typename Iterator>
-        struct get_iterator_category
-        {
-            using iterator_category =
-                std::conditional_t<std::is_pointer_v<Iterator>,
-                    std::random_access_iterator_tag,
-                    typename class_iterator_category<Iterator>::type>;
-        };
     }    // namespace detail
 
     //===========================================================================
@@ -387,8 +369,9 @@ namespace hpx::string_util {
         template <typename InputIterator, typename Token>
         bool operator()(InputIterator& next, InputIterator end, Token& tok)
         {
-            using assigner = detail::assign_or_plus_equal<typename detail::
-                    get_iterator_category<InputIterator>::iterator_category>;
+            using assigner =
+                detail::assign_or_plus_equal<typename std::iterator_traits<
+                    InputIterator>::iterator_category>;
 
             HPX_ASSERT(!offsets_.empty());
 
@@ -486,8 +469,9 @@ namespace hpx::string_util {
         template <typename InputIterator, typename Token>
         bool operator()(InputIterator& next, InputIterator end, Token& tok)
         {
-            using assigner = detail::assign_or_plus_equal<typename detail::
-                    get_iterator_category<InputIterator>::iterator_category>;
+            using assigner =
+                detail::assign_or_plus_equal<typename std::iterator_traits<
+                    InputIterator>::iterator_category>;
 
             assigner::clear(tok);
 
