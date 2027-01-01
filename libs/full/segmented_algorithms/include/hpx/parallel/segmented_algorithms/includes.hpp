@@ -9,6 +9,7 @@
 #include <hpx/config.hpp>
 
 #include <hpx/modules/algorithms.hpp>
+#include <hpx/modules/async_local.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/type_support.hpp>
@@ -58,8 +59,8 @@ namespace hpx::parallel::detail {
     HPX_CXX_EXPORT template <typename ExPolicy, typename Iter1, typename Iter2,
         typename Comp, typename Proj1, typename Proj2>
     util::detail::algorithm_result_t<ExPolicy, bool> segmented_includes(
-        [[maybe_unused]] ExPolicy policy, Iter1 first1, Iter1 last1,
-        Iter2 first2, Iter2 last2, Comp comp, Proj1 proj1, Proj2 proj2)
+        ExPolicy policy, Iter1 first1, Iter1 last1, Iter2 first2, Iter2 last2,
+        Comp comp, Proj1 proj1, Proj2 proj2)
     {
         using policy_type = std::decay_t<ExPolicy>;
         auto run = [first1, last1, first2, last2, comp = HPX_MOVE(comp),
@@ -79,7 +80,7 @@ namespace hpx::parallel::detail {
         };
 
         if constexpr (hpx::is_async_execution_policy_v<policy_type>)
-            return hpx::async(HPX_MOVE(run));
+            return hpx::async(policy.executor(), HPX_MOVE(run));
         else
             return run();
     }

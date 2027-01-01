@@ -9,6 +9,7 @@
 #include <hpx/include/partitioned_vector_predef.hpp>
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/executors.hpp>
 #include <hpx/modules/segmented_algorithms.hpp>
 #include <hpx/modules/testing.hpp>
 
@@ -163,6 +164,9 @@ int main()
     test_policy(hpx::execution::par, localities);
     test_policy(hpx::execution::seq(hpx::execution::task), localities);
     test_policy(hpx::execution::par(hpx::execution::task), localities);
+    test_policy(hpx::execution::par(hpx::execution::task)
+                    .on(hpx::execution::parallel_executor{}),
+        localities);
     test_exception(localities);
     return hpx::util::report_errors();
 }
