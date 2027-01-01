@@ -125,6 +125,18 @@ schedulers support it. It is the new default; ``1``, the previous default,
 advises each stack with ``MADV_FREE`` when its thread ends, which still gives
 the memory back where workers are rarely idle.
 
+Segmented set_intersection
+==========================
+
+``hpx::set_intersection`` and the iterator versions of
+``hpx::ranges::set_intersection`` support segmented iterators, such as those of
+a ``hpx::partitioned_vector`` (:hpx-issue:`1338`). The comparison runs on the
+localities that own the elements, and the results are sent directly to the
+owners of the destination. The comparison and the projections have to be
+serializable. Equal elements are handled together on one locality, so inputs
+that mostly consist of one value don't run in parallel. Nothing is written to
+the destination if a comparison throws.
+
 Breaking changes
 ================
 

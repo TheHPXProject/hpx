@@ -32,6 +32,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -94,14 +95,12 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     // Waits for the given operations if there are as many as the policy allows
     // at the same time.
-    HPX_CXX_EXPORT template <typename ExPolicy>
+    HPX_CXX_EXPORT template <typename ExPolicy,
+        bool OneByOne = hpx::is_sequenced_execution_policy_v<ExPolicy>>
     void limit_set_intersection_window(
         std::vector<hpx::future<std::size_t>>& pending)
     {
-        constexpr std::size_t limit =
-            hpx::is_sequenced_execution_policy_v<ExPolicy> ?
-            1 :
-            set_intersection_window;
+        constexpr std::size_t limit = OneByOne ? 1 : set_intersection_window;
         if (pending.size() >= limit)
         {
             wait_for_started(pending);
@@ -145,7 +144,7 @@ namespace hpx::parallel::detail {
             {
                 auto const first = traits::local(ranges[i].first);
                 auto const last = traits::local(ranges[i].last);
-                Key const& key = keys[i];
+                Key& key = keys[i];
                 auto const position = detail::lower_bound(
                     first, last, HPX_INVOKE(key_proj, key), comp, proj);
                 positions.push_back(
@@ -183,6 +182,12 @@ namespace hpx::parallel::detail {
 
         static constexpr bool is_seq =
             hpx::is_sequenced_execution_policy_v<ExPolicy>;
+
+        // Neighboring elements of a std::vector<bool> share their memory, so
+        // that only one operation at a time can write to it.
+        static constexpr bool seq_writes = is_seq ||
+            std::is_same_v<typename std::iterator_traits<Local3>::value_type,
+                bool>;
 
         // Calls f with the elements of the given ranges: in place if possible,
         // otherwise with a copy of them.
@@ -231,7 +236,7 @@ namespace hpx::parallel::detail {
                     std::make_move_iterator(parts[i].values.end()));
                 parts[i] = {};
             }
-            return f(values.cbegin(), values.cend());
+            return f(values.begin(), values.end());
         }
 
         static values_type intersect(ExPolicy const& policy,
@@ -336,11 +341,18 @@ namespace hpx::parallel::detail {
                             part.assign(next, last);
                             next = last;
                         }
+                        auto const write_policy = [&] {
+                            if constexpr (seq_writes && !is_seq)
+                                return hpx::execution::seq;
+                            else
+                                return policy;
+                        }();
                         pending.push_back(dispatch_async(target.partition_id,
-                            captured_copy<Local1, Local3>(), policy,
-                            std::bool_constant<is_seq>(), HPX_MOVE(part),
+                            captured_copy<Local1, Local3>(), write_policy,
+                            std::bool_constant<seq_writes>(), HPX_MOVE(part),
                             target.dest));
-                        limit_set_intersection_window<ExPolicy>(pending);
+                        limit_set_intersection_window<ExPolicy, seq_writes>(
+                            pending);
                     }
                 }
             });
@@ -488,9 +500,8 @@ namespace hpx::parallel::detail {
         typename Key, typename Comp, typename Proj, typename KeyProj>
     void find_set_intersection_positions(
         set_intersection_input<Local> const& input,
-        std::vector<Value> const& chunk_keys, std::vector<Key> const& keys,
-        Comp& comp, Proj& proj, KeyProj& key_proj,
-        std::vector<std::size_t>& positions)
+        std::vector<Value>& chunk_keys, std::vector<Key>& keys, Comp& comp,
+        Proj& proj, KeyProj& key_proj, std::vector<std::size_t>& positions)
     {
         using group_type = std::vector<std::pair<std::size_t, std::size_t>>;
 
@@ -501,7 +512,7 @@ namespace hpx::parallel::detail {
         std::map<hpx::id_type, group_type> groups;
         for (std::size_t i = 0; i != keys.size(); ++i)
         {
-            Key const& key = keys[i];
+            Key& key = keys[i];
             auto const chunk =
                 static_cast<std::size_t>(std::distance(chunk_keys.begin(),
                     detail::lower_bound(chunk_keys.begin(), chunk_keys.end(),
@@ -631,8 +642,8 @@ namespace hpx::parallel::detail {
             make_set_intersection_input(first1, last1, chunk_size);
         auto const input2 =
             make_set_intersection_input(first2, last2, chunk_size);
-        auto const keys1 = get_set_intersection_keys<ExPolicy>(input1);
-        auto const keys2 = get_set_intersection_keys<ExPolicy>(input2);
+        auto keys1 = get_set_intersection_keys<ExPolicy>(input1);
+        auto keys2 = get_set_intersection_keys<ExPolicy>(input2);
 
         std::vector<std::size_t> positions1;
         std::vector<std::size_t> positions2;
@@ -713,25 +724,31 @@ namespace hpx::parallel::detail {
                     ++k;
                 }
 
-                std::size_t total = 0;
-                targets_type targets(pieces.size());
-                auto segment = traits3::segment(dest);
-                auto out = traits3::local(dest);
-                for (std::size_t i = 0; i != counts.size(); ++i)
-                {
-                    total += counts[i];
-                    while (counts[i] != 0)
-                    {
-                        while (out == traits3::end(segment))
-                            out = traits3::begin(++segment);
+                std::size_t const total = std::accumulate(
+                    counts.begin(), counts.end(), std::size_t(0));
 
-                        std::size_t const count = (std::min) (counts[i],
-                            static_cast<std::size_t>(
-                                std::distance(out, traits3::end(segment))));
-                        targets[i].push_back(
-                            {traits3::get_id(segment), out, count});
-                        std::advance(out, static_cast<std::ptrdiff_t>(count));
-                        counts[i] -= count;
+                targets_type targets(pieces.size());
+                if (total != 0)
+                {
+                    // (a destination without elements has no segments)
+                    auto segment = traits3::segment(dest);
+                    auto out = traits3::local(dest);
+                    for (std::size_t i = 0; i != counts.size(); ++i)
+                    {
+                        while (counts[i] != 0)
+                        {
+                            while (out == traits3::end(segment))
+                                out = traits3::begin(++segment);
+
+                            std::size_t const count = (std::min) (counts[i],
+                                static_cast<std::size_t>(
+                                    std::distance(out, traits3::end(segment))));
+                            targets[i].push_back(
+                                {traits3::get_id(segment), out, count});
+                            std::advance(
+                                out, static_cast<std::ptrdiff_t>(count));
+                            counts[i] -= count;
+                        }
                     }
                 }
 
@@ -746,7 +763,7 @@ namespace hpx::parallel::detail {
                     delivering.push_back(hpx::async(deliver_action(), locality,
                         policy, kept[k].address, HPX_MOVE(local_targets)));
                     kept[k++].address = 0;
-                    if constexpr (worker::is_seq)
+                    if constexpr (worker::seq_writes)
                         delivering.back().wait();
                 }
                 wait_for_started(delivering);
@@ -780,7 +797,7 @@ namespace hpx::parallel::detail {
                     }
                     ++k;
                 }
-                hpx::wait_all_nothrow(releasing);
+                (void) hpx::wait_all_nothrow(releasing);
                 std::rethrow_exception(HPX_MOVE(ep));
             });
     }

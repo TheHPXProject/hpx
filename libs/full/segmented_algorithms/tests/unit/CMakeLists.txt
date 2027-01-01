@@ -69,6 +69,7 @@ set(tests
     partitioned_vector_reduce
     partitioned_vector_replace
     partitioned_vector_replace_copy
+    partitioned_vector_set_intersection
     partitioned_vector_sort
 )
 
@@ -120,6 +121,7 @@ foreach(test ${tests})
 
   set(${test}_FLAGS DEPENDENCIES partitioned_vector_component)
   if(test STREQUAL "partitioned_vector_sort"
+     OR test STREQUAL "partitioned_vector_set_intersection"
      OR test MATCHES "^partitioned_vector_merge(_extended|_regressions_.*)?$"
   )
     # Four localities exercise concurrent merges and remote transfers.
