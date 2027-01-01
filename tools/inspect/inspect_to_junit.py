@@ -39,8 +39,7 @@ def parse_inspect8_log(fh):
     for line in fh:
         if line.startswith('<pre>'):
             in_details = True
-        elif line.startswith('</pre>'):
-            in_details = False
+        line, end_details, _ = line.partition('</pre>')
 
         # Inspect links both check names and line numbers in HTML reports.
         m = line_pattern.match(link_pattern.sub('', line))
@@ -49,6 +48,8 @@ def parse_inspect8_log(fh):
             for message in split_pattern.split(m.group(2)):
                 errors.append(error_item(filename=m.group(1),
                                          message=message.strip()))
+        if end_details:
+            in_details = False
 
     return errors
 

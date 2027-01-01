@@ -28,7 +28,7 @@ class TestInspectReport(unittest.TestCase):
                'Windows macro clash: max(line <a href="a.hpp#L9">9</a>) \n'
                'b.cpp:' + br + 'Non-ASCII: (line 5) \n'
                'c.cpp: C-style assert macro on line <a href="c.cpp#L3">3</a>\n'
-               'd.hpp: Unnamed namespace12\n</pre>\n'
+               'd.hpp: Unnamed namespace12</pre>\n'
                'Totals: 6 problems reported\n')
         failures = convert(StringIO(log)).getElementsByTagName('failure')
         self.assertEqual(
