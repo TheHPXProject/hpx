@@ -19,6 +19,7 @@ set(benchmarks
     benchmark_partial_sort
     benchmark_partial_sort_parallel
     benchmark_partition
+    benchmark_includes
     benchmark_partition_copy
     benchmark_radix_sort
     benchmark_reduce_deterministic
@@ -35,6 +36,10 @@ set(benchmarks
     task_size_chunk_size_sweep
     task_size_single_loop
     transform_reduce_scaling
+)
+
+set(benchmark_includes_PARAMETERS THREADS_PER_LOCALITY 1 ARGS --size=1024
+                                  --iterations=1
 )
 
 if(HPX_WITH_DATAPAR)

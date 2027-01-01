@@ -180,6 +180,8 @@ namespace hpx {
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <bit>
+#include <concepts>
+#include <functional>
 #include <iterator>
 #include <type_traits>
 #include <utility>
@@ -235,12 +237,78 @@ namespace hpx::parallel {
             return true;
         }
 
+        template <typename Iter1, typename Sent1, typename Iter2,
+            typename Sent2, typename F, typename Proj1, typename Proj2>
+        constexpr bool includes_can_skip() noexcept
+        {
+            if constexpr (std::random_access_iterator<Iter1> &&
+                std::random_access_iterator<Iter2> &&
+                std::sized_sentinel_for<Sent1, Iter1> &&
+                std::sized_sentinel_for<Sent2, Iter2>)
+            {
+                using value_type = std::iter_value_t<Iter1>;
+                using pred = std::remove_cvref_t<F>;
+                return std::integral<value_type> &&
+                    !std::same_as<value_type, bool> &&
+                    std::same_as<value_type, std::iter_value_t<Iter2>> &&
+                    (std::same_as<std::iter_reference_t<Iter1>, value_type&> ||
+                        std::same_as<std::iter_reference_t<Iter1>,
+                            value_type const&>) &&
+                    (std::same_as<std::iter_reference_t<Iter2>, value_type&> ||
+                        std::same_as<std::iter_reference_t<Iter2>,
+                            value_type const&>) &&
+                    (std::same_as<pred, detail::less> ||
+                        std::same_as<pred, std::less<>> ||
+                        std::same_as<pred, std::less<value_type>> ||
+                        std::same_as<pred, std::ranges::less>) &&
+                    (std::same_as<std::remove_cvref_t<Proj1>, hpx::identity> ||
+                        std::same_as<std::remove_cvref_t<Proj1>,
+                            std::identity>) &&
+                    (std::same_as<std::remove_cvref_t<Proj2>, hpx::identity> ||
+                        std::same_as<std::remove_cvref_t<Proj2>,
+                            std::identity>);
+            }
+            return false;
+        }
+
+        template <typename Iter1, typename Sent1, typename Iter2,
+            typename Sent2>
+        HPX_NOINLINE constexpr bool includes_skip_prefixes(
+            Iter1 first1, Sent1 last1, Iter2 first2, Sent2 last2)
+        {
+            constexpr std::iter_difference_t<Iter1> block = 8;
+            for (; first2 != last2; ++first2, ++first1)
+            {
+                auto const key = *first2;
+                // Sortedness proves every key in the block is strictly
+                // smaller. Leave equal keys for pairwise consumption.
+                while (last1 - first1 >= block && first1[block - 1] < key)
+                    first1 += block;
+                while (first1 != last1 && *first1 < key)
+                    ++first1;
+                if (first1 == last1 || key < *first1)
+                    return false;
+            }
+            return true;
+        }
+
         HPX_CXX_CORE_EXPORT template <typename Iter1, typename Sent1,
             typename Iter2, typename Sent2, typename F, typename Proj1,
             typename Proj2>
         constexpr bool sequential_includes(Iter1 first1, Sent1 last1,
             Iter2 first2, Sent2 last2, F&& f, Proj1&& proj1, Proj2&& proj2)
         {
+            if constexpr (includes_can_skip<Iter1, Sent1, Iter2, Sent2, F,
+                              Proj1, Proj2>())
+            {
+                // Select once per scan, including for parallel chunks.
+                if (first1 != last1 && first2 != last2 &&
+                    (last1 - first1) / 16 >= last2 - first2)
+                {
+                    return includes_skip_prefixes(first1, last1, first2, last2);
+                }
+            }
+
             while (first2 != last2)
             {
                 if (first1 == last1)
