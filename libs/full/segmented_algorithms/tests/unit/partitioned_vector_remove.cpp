@@ -68,5 +68,14 @@ int main()
         HPX_TEST(end == words.begin() + 1);
         HPX_TEST_EQ(static_cast<std::string>(words[0]), std::string("keep"));
     }
+    hpx::partitioned_vector<int> values(
+        4, 1, hpx::container_layout(2, hpx::find_all_localities()));
+    values[1] = 2;
+    values[3] = 3;
+    auto end = hpx::remove(
+        hpx::execution::par, values.begin(), values.end(), values[0]);
+    HPX_TEST(end == values.begin() + 2);
+    HPX_TEST_EQ(static_cast<int>(values[0]), 2);
+    HPX_TEST_EQ(static_cast<int>(values[1]), 3);
     return hpx::util::report_errors();
 }
