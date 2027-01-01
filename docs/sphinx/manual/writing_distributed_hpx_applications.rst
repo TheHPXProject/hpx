@@ -1278,6 +1278,21 @@ Which is equivalent to::
         *it = count;
     }
 
+Segmented algorithms on partitioned vectors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Include ``<hpx/modules/segmented_algorithms.hpp>`` to use these overloads.
+Task policies return a future for the result.
+
+* ``hpx::inplace_merge`` stably merges two adjacent sorted subranges. Within
+  a single partition it merges directly. Across partitions it uses merge-path
+  searches to split the work at the output partition boundaries. Each owner
+  fetches the contributing input slices and merges them into temporary
+  partitions on that owner. Once all reads finish, each owner moves its
+  results back. Temporary element storage on each locality is proportional
+  to its participating output, plus transient input transfers. The caller
+  keeps partition metadata and the keys used to locate merge boundaries.
+
 .. _partitioned_vector_views:
 
 Using views

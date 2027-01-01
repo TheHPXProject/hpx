@@ -9,94 +9,73 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/async_local.hpp>
+#include <hpx/modules/distribution_policies.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 
+#include <hpx/parallel/segmented_algorithms/copy.hpp>
+#include <hpx/parallel/segmented_algorithms/detail/capture_dispatch.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/segmented_policy.hpp>
-#include <hpx/parallel/segmented_algorithms/sort.hpp>
+#include <hpx/parallel/segmented_algorithms/merge.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <utility>
+#include <vector>
 #endif
 
 namespace hpx::parallel::detail {
-
-    template <typename LocalIter>
-    struct inplace_merge_on_owner
-      : algorithm<inplace_merge_on_owner<LocalIter>, bool>
-    {
-        constexpr inplace_merge_on_owner() noexcept
-          : algorithm<inplace_merge_on_owner, bool>("inplace_merge_on_owner")
-        {
-        }
-
-        template <typename Policy, typename Comp>
-        static bool sequential(Policy const& policy,
-            segmented_sort_block<LocalIter> const& runs, std::ptrdiff_t split,
-            Comp comp)
-        {
-            if (runs.size() == 1)
-            {
-                using traits =
-                    hpx::traits::segmented_local_iterator_traits<LocalIter>;
-                auto first = traits::local(runs.front().first);
-                hpx::inplace_merge(policy, first, first + split,
-                    traits::local(runs.front().last), HPX_MOVE(comp));
-            }
-            else
-            {
-                // Input and output overlap. Finish collecting both sorted runs
-                // before overwriting any of their elements.
-                auto values = segmented_sort_fetch_block(policy, runs);
-                hpx::inplace_merge(policy, values.begin(),
-                    values.begin() + split, values.end(), HPX_MOVE(comp));
-                segmented_sort_store_block(policy, runs, values.begin());
-            }
-            return true;
-        }
-
-        template <typename Policy, typename Comp>
-        static bool parallel(Policy const& policy,
-            segmented_sort_block<LocalIter> const& runs, std::ptrdiff_t split,
-            Comp comp)
-        {
-            return sequential(policy, runs, split, HPX_MOVE(comp));
-        }
-    };
 
     template <typename Policy, typename Iter, typename Comp>
     void segmented_inplace_merge(
         Policy policy, Iter first, Iter middle, Iter last, Comp comp)
     {
         using traits = hpx::traits::segmented_iterator_traits<Iter>;
-        using operation =
-            inplace_merge_on_owner<typename traits::local_iterator>;
         using is_seq = hpx::is_sequenced_execution_policy<Policy>;
+        using local_iterator = typename traits::local_iterator;
 
-        auto runs = segmented_sort_runs(first, last);
-        auto host = segmented_sort_host(runs, {});
-        auto split = std::distance(first, middle);
-        if (host == hpx::find_here())
+        auto ranges = make_partition_ranges(first, last);
+        if (ranges.size() == 1)
         {
-            operation{}.call2(policy, is_seq{}, runs, split, HPX_MOVE(comp));
+            auto const& range = ranges.front();
+            dispatch(range.partition_id, inplace_merge<local_iterator>{},
+                policy, is_seq{}, range.first, traits::local(middle),
+                range.last, HPX_MOVE(comp), hpx::identity{});
+            return;
         }
-        else
+
+        // Match even the partial first and last output partitions. Segmented
+        // merge uses merge-path cuts to fetch just the input slices for each
+        // destination, and the final moves stay on their respective owners.
+        std::vector<std::size_t> sizes;
+        std::vector<hpx::id_type> owners;
+        sizes.reserve(ranges.size());
+        owners.reserve(ranges.size());
+        for (auto const& range : ranges)
         {
-            dispatch(host, operation{}, policy, is_seq{}, HPX_MOVE(runs), split,
-                HPX_MOVE(comp));
+            sizes.push_back(static_cast<std::size_t>(range.last - range.first));
+            owners.push_back(get_partition_locality(range.partition_id));
         }
+
+        auto scratch = traits::make_temporary(first,
+            static_cast<std::size_t>(last - first),
+            hpx::explicit_container_layout(HPX_MOVE(sizes), HPX_MOVE(owners)));
+        hpx::merge(policy, first, middle, middle, last, scratch.begin(),
+            HPX_MOVE(comp));
+
+        // Overlapping sources are safe to overwrite only after every merge
+        // has finished reading. Both phases here use the non-task policy.
+        segmented_copy(move<Iter, Iter>{}, policy, scratch.begin(),
+            scratch.end(), first, is_seq{});
     }
 }    // namespace hpx::parallel::detail
 
 namespace hpx::segmented {
 
     /// Stably merge two adjacent sorted ranges of segmented iterators.
-    /// A single partition is merged directly. Across partitions, the locality
-    /// holding the most participating elements buffers the subrange before
-    /// writing it back. Its temporary storage is linear in the subrange size.
+    /// Each owner buffers its output until all source reads have completed.
     HPX_CXX_EXPORT template <hpx::execution_policy Policy,
         hpx::segmented_iterator Iter,
         typename Comp = hpx::parallel::detail::less>

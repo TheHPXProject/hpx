@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
 #include <execution>
 #endif
@@ -31,22 +32,19 @@ HPX_REGISTER_PARTITIONED_VECTOR(int)
 
 struct descending_key
 {
+    std::uint32_t failing_owner = hpx::naming::invalid_locality_id;
+
     bool operator()(int a, int b) const
     {
+        if (failing_owner != hpx::naming::invalid_locality_id &&
+            hpx::get_locality_id() == failing_owner)
+            throw std::runtime_error("inplace_merge comparison on owner");
         return a / 10 > b / 10;
     }
 };
 
-struct failing_comparison
-{
-    bool operator()(int, int) const
-    {
-        throw std::runtime_error("inplace_merge comparison");
-    }
-};
-
 template <typename Merge>
-void check(Merge merge, std::vector<int> input, std::ptrdiff_t first,
+void test_merge(Merge merge, std::vector<int> input, std::ptrdiff_t first,
     std::ptrdiff_t middle, std::ptrdiff_t last, std::size_t partitions = 4)
 {
     auto sites = hpx::find_all_localities();
@@ -77,15 +75,15 @@ int main()
     // The two sentinels outside the merged range must remain untouched.
     std::vector<int> const data = {
         99, 41, 32, 23, 24, 15, 46, 37, 28, 19, 7, 88};
-    check(no_policy, data, 1, 6, 11);
-    check(par_task, data, 1, 6, 11);
-    check(par_task, data, 1, 5, 5);
-    check(no_policy, data, 2, 2, 2);
-    check(no_policy, {11, 22, 33, 0, 0, 0, 0, 0}, 0, 1, 2);
-    check(par_task, {99, 41, 32, 23, 24, 15, 46, 37, 28, 19, 7, 88}, 4, 6, 11);
+    test_merge(no_policy, data, 1, 6, 11);
+    test_merge(par_task, data, 1, 6, 11);
+    test_merge(par_task, data, 1, 5, 5);
+    test_merge(no_policy, data, 2, 2, 2);
+    test_merge(no_policy, {11, 22, 33, 0, 0, 0, 0, 0}, 0, 1, 2);
+    test_merge(
+        par_task, {99, 41, 32, 23, 24, 15, 46, 37, 28, 19, 7, 88}, 4, 6, 11);
 
-    // Each input spans a full transfer chunk. Equivalent keys also straddle
-    // the internal parallel merge cut.
+    // Equivalent keys straddle each destination partition boundary.
     constexpr std::ptrdiff_t half = 65537;
     std::vector<int> large(2 * half);
     for (std::ptrdiff_t i = 0; i < half; ++i)
@@ -94,12 +92,12 @@ int main()
         large[static_cast<std::size_t>(i)] = 10 * key + 1;
         large[static_cast<std::size_t>(half + i)] = 10 * key + 2;
     }
-    check(par_task, std::move(large), 0, half, 2 * half, 2);
+    test_merge(par_task, std::move(large), 0, half, 2 * half, 2);
 
     hpx::partitioned_vector<int> v(
         16, 1, hpx::container_layout(4, hpx::find_all_localities()));
 #if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
-    check(
+    test_merge(
         [](auto first, auto middle, auto last) {
             hpx::inplace_merge(
                 std::execution::seq, first, middle, last, descending_key{});
@@ -123,8 +121,18 @@ int main()
 
     hpx::inplace_merge(seq(task), v.begin(), v.begin(), v.end()).get();
     hpx::inplace_merge(par, v.begin(), v.begin() + 8, v.end());
+    // A comparator failure on a remote output owner must reach the caller.
+    // Other owners may already have assembled their output, but none may
+    // overwrite its input before all owners have finished the merge.
+    std::vector<int> const alternating = {
+        150, 130, 110, 90, 70, 50, 30, 10, 140, 120, 100, 80, 60, 40, 20, 0};
+    std::vector<std::size_t> positions(alternating.size());
+    std::iota(positions.begin(), positions.end(), std::size_t{0});
+    v.set_values(hpx::launch::sync, positions, alternating);
+    auto const owner =
+        hpx::naming::get_locality_id_from_id(hpx::find_all_localities().back());
     auto failed = hpx::inplace_merge(
-        par(task), v.begin(), v.begin() + 8, v.end(), failing_comparison{});
+        par(task), v.begin(), v.begin() + 8, v.end(), descending_key{owner});
     bool caught = false;
     try
     {
@@ -135,6 +143,7 @@ int main()
         caught = true;
     }
     HPX_TEST(caught);
+    HPX_TEST(v.get_values(hpx::launch::sync, positions) == alternating);
     return hpx::util::report_errors();
 }
 #endif

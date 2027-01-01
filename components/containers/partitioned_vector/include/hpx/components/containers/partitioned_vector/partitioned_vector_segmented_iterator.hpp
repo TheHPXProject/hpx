@@ -1013,6 +1013,19 @@ namespace hpx::traits {
 
         using local_raw_iterator = typename local_iterator::local_raw_iterator;
 
+        // Create scratch partitions for overlapping algorithms, including
+        // value types which can only be constructed from an existing value.
+        template <typename Layout>
+        static auto make_temporary(
+            iterator first, std::size_t size, Layout const& layout)
+        {
+            if constexpr (std::is_default_constructible_v<T>)
+                return partitioned_vector<T, Data>(size, layout);
+            else
+                return partitioned_vector<T, Data>(
+                    size, static_cast<T>(*first), layout);
+        }
+
         //  Conceptually this function is supposed to denote which segment
         //  the iterator is currently pointing to (i.e. just global iterator).
         static segment_iterator segment(iterator iter)
