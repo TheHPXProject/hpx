@@ -359,4 +359,47 @@ namespace hpx::parallel::detail {
                 return algo(HPX_MOVE(policy), HPX_MOVE(args)...);
             });
     }
+
+    // Runs a segmented algorithm. What its steps on the calling locality throw
+    // is reported in the same way as the exceptions of the segments.
+    HPX_CXX_EXPORT template <typename ExPolicy, typename Result, typename F>
+    util::detail::algorithm_result_t<ExPolicy, Result> run_segmented(F&& f)
+    {
+        using policy_type =
+            std::decay_t<decltype(hpx::execution::experimental::to_non_task(
+                std::declval<std::decay_t<ExPolicy>>()))>;
+
+        auto run = [](auto&& step) -> Result {
+            try
+            {
+                return step();
+            }
+            catch (...)
+            {
+                return handle_exception<policy_type, Result>::call();
+            }
+        };
+
+        if constexpr (hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>)
+        {
+            hpx::future<Result> result;
+            try
+            {
+                result = f();
+            }
+            catch (...)
+            {
+                result = hpx::make_exceptional_future<Result>(
+                    std::current_exception());
+            }
+            return result.then(
+                hpx::launch::sync, [run](hpx::future<Result>&& r) {
+                    return run([&] { return r.get(); });
+                });
+        }
+        else
+        {
+            return run(HPX_FORWARD(F, f));
+        }
+    }
 }    // namespace hpx::parallel::detail

@@ -507,6 +507,7 @@ namespace hpx::segmented {
     HPX_CXX_EXPORT template <typename ExPolicy, typename FwdIter1,
         typename FwdIter2, typename Op = std::minus<>>
         requires(hpx::execution_policy<ExPolicy> &&
+            !hpx::execution_policy_has_scheduler_executor_v<ExPolicy> &&
             hpx::segmented_iterator<FwdIter1> &&
             hpx::segmented_iterator<FwdIter2>)
     hpx::parallel::util::detail::algorithm_result_t<ExPolicy, FwdIter2>
@@ -538,11 +539,14 @@ namespace hpx::segmented {
         }
         else
         {
-            return hpx::parallel::detail::segmented_adjacent_difference(
-                hpx::parallel::detail::adjacent_difference<
-                    typename traits::local_iterator>(),
-                HPX_FORWARD(ExPolicy, policy), first, last, dest,
-                HPX_FORWARD(Op, op), is_seq());
+            return hpx::parallel::detail::run_segmented<ExPolicy, FwdIter2>(
+                [&] {
+                    return hpx::parallel::detail::segmented_adjacent_difference(
+                        hpx::parallel::detail::adjacent_difference<
+                            typename traits::local_iterator>(),
+                        HPX_FORWARD(ExPolicy, policy), first, last, dest,
+                        HPX_FORWARD(Op, op), is_seq());
+                });
         }
     }
 
@@ -567,10 +571,13 @@ namespace hpx::segmented {
 
         using traits = hpx::traits::segmented_iterator_traits<InIter2>;
 
-        return hpx::parallel::detail::segmented_adjacent_difference(
-            hpx::parallel::detail::adjacent_difference<
-                typename traits::local_iterator>(),
-            hpx::execution::seq, first, last, dest, HPX_FORWARD(Op, op),
-            std::true_type{});
+        return hpx::parallel::detail::run_segmented<
+            hpx::execution::sequenced_policy, InIter2>([&] {
+            return hpx::parallel::detail::segmented_adjacent_difference(
+                hpx::parallel::detail::adjacent_difference<
+                    typename traits::local_iterator>(),
+                hpx::execution::seq, first, last, dest, HPX_FORWARD(Op, op),
+                std::true_type{});
+        });
     }
 }    // namespace hpx::segmented

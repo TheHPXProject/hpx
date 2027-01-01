@@ -299,17 +299,21 @@ namespace hpx::segmented {
 
         using iterator_traits = hpx::traits::segmented_iterator_traits<InIter>;
 
-        return hpx::parallel::detail::segmented_adjacent_find(
-            hpx::parallel::detail::adjacent_find<
-                typename iterator_traits::local_iterator,
-                typename iterator_traits::local_iterator>(),
-            hpx::execution::seq, first, last, HPX_FORWARD(Pred, pred),
-            hpx::identity_v, std::true_type());
+        return hpx::parallel::detail::run_segmented<
+            hpx::execution::sequenced_policy, InIter>([&] {
+            return hpx::parallel::detail::segmented_adjacent_find(
+                hpx::parallel::detail::adjacent_find<
+                    typename iterator_traits::local_iterator,
+                    typename iterator_traits::local_iterator>(),
+                hpx::execution::seq, first, last, HPX_FORWARD(Pred, pred),
+                hpx::identity_v, std::true_type());
+        });
     }
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter,
         typename Pred = hpx::parallel::detail::equal_to>
         requires(hpx::is_execution_policy_v<ExPolicy> &&
+            !hpx::execution_policy_has_scheduler_executor_v<ExPolicy> &&
             hpx::traits::is_iterator_v<SegIter> &&
             hpx::traits::is_segmented_iterator_v<SegIter>)
     hpx::parallel::util::detail::algorithm_result_t<ExPolicy, SegIter>
@@ -339,12 +343,14 @@ namespace hpx::segmented {
         }
         else
         {
-            return hpx::parallel::detail::segmented_adjacent_find(
-                hpx::parallel::detail::adjacent_find<
-                    typename iterator_traits::local_iterator,
-                    typename iterator_traits::local_iterator>(),
-                HPX_FORWARD(ExPolicy, policy), first, last,
-                HPX_FORWARD(Pred, pred), hpx::identity_v, is_seq());
+            return hpx::parallel::detail::run_segmented<ExPolicy, SegIter>([&] {
+                return hpx::parallel::detail::segmented_adjacent_find(
+                    hpx::parallel::detail::adjacent_find<
+                        typename iterator_traits::local_iterator,
+                        typename iterator_traits::local_iterator>(),
+                    HPX_FORWARD(ExPolicy, policy), first, last,
+                    HPX_FORWARD(Pred, pred), hpx::identity_v, is_seq());
+            });
         }
     }
 }    // namespace hpx::segmented

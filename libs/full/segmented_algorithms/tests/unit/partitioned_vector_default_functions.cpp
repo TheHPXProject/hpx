@@ -219,7 +219,8 @@ namespace {
         HPX_TEST(collect(v) == expected);
     }
 
-    // Exceptions have to be reported by the future, not by the call.
+    // Exceptions have to be reported by the future if there is one, not by the
+    // call.
     template <typename F>
     void test_exception(std::string const& name, F&& f)
     {
@@ -229,7 +230,7 @@ namespace {
         {
             auto result = f();
             returned = true;
-            result.get();
+            get(HPX_MOVE(result));
         }
         catch (hpx::exception_list const&)
         {
@@ -239,7 +240,11 @@ namespace {
         {
             HPX_TEST_MSG(false, name + " threw an unexpected exception");
         }
-        HPX_TEST_MSG(returned, name + " threw instead of returning a future");
+        if constexpr (hpx::traits::is_future_v<std::invoke_result_t<F&>>)
+        {
+            HPX_TEST_MSG(
+                returned, name + " threw instead of returning a future");
+        }
         HPX_TEST_MSG(caught, name + " didn't report the exception");
     }
 
@@ -274,6 +279,42 @@ namespace {
             return hpx::adjacent_difference(policy, first, last, v.begin());
         });
     }
+
+    // The elements are on both sides of a boundary between two partitions. The
+    // calling locality combines them, so that it runs the operation that throws.
+    template <typename... Policy>
+    void test_boundary_exceptions(
+        std::string const& name, Policy const&... policy)
+    {
+        std::vector<element> values(40);
+        for (int i = 0; i != 40; ++i)
+            values[i].value = i;
+        values[20].value = invalid;
+
+        hpx::partitioned_vector<element> v(
+            values.size(), hpx::container_layout(4, localities));
+        hpx::partitioned_vector<element> dest(
+            values.size(), hpx::container_layout(4, localities));
+        assign(v, values);
+
+        auto const first = v.begin() + 19;
+        auto const last = v.begin() + 21;
+
+        test_exception("adjacent_find at a boundary, " + name,
+            [&] { return hpx::adjacent_find(policy..., first, last); });
+        test_exception("min_element at a boundary, " + name,
+            [&] { return hpx::min_element(policy..., first, last); });
+        test_exception("max_element at a boundary, " + name,
+            [&] { return hpx::max_element(policy..., first, last); });
+        test_exception("minmax_element at a boundary, " + name,
+            [&] { return hpx::minmax_element(policy..., first, last); });
+        test_exception("reduce at a boundary, " + name,
+            [&] { return hpx::reduce(policy..., first, last); });
+        test_exception("adjacent_difference at a boundary, " + name, [&] {
+            return hpx::adjacent_difference(
+                policy..., first, last, dest.begin() + 19);
+        });
+    }
 }    // namespace
 
 int main()
@@ -302,6 +343,14 @@ int main()
         "seq(task)", values, hpx::execution::seq(hpx::execution::task));
     test_exceptions(
         "par(task)", values, hpx::execution::par(hpx::execution::task));
+
+    test_boundary_exceptions("no policy");
+    test_boundary_exceptions("seq", hpx::execution::seq);
+    test_boundary_exceptions("par", hpx::execution::par);
+    test_boundary_exceptions(
+        "seq(task)", hpx::execution::seq(hpx::execution::task));
+    test_boundary_exceptions(
+        "par(task)", hpx::execution::par(hpx::execution::task));
 
     localities.clear();
     return hpx::util::report_errors();

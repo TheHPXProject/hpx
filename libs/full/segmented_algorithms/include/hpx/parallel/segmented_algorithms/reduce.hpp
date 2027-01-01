@@ -209,9 +209,13 @@ namespace hpx ::segmented {
             return init;
         }
 
-        return hpx::parallel::detail::segmented_reduce(
-            hpx::parallel::detail::seg_reduce<T>(), hpx::execution::seq, first,
-            last, HPX_FORWARD(T, init), HPX_FORWARD(F, f), std::true_type{});
+        return hpx::parallel::detail::run_segmented<
+            hpx::execution::sequenced_policy, T>([&] {
+            return hpx::parallel::detail::segmented_reduce(
+                hpx::parallel::detail::seg_reduce<T>(), hpx::execution::seq,
+                first, last, HPX_FORWARD(T, init), HPX_FORWARD(F, f),
+                std::true_type{});
+        });
     }
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename InIterB,
@@ -219,6 +223,7 @@ namespace hpx ::segmented {
         typename T = typename std::iterator_traits<InIterB>::value_type,
         typename F = std::plus<>>
         requires(hpx::execution_policy<ExPolicy> &&
+            !hpx::execution_policy_has_scheduler_executor_v<ExPolicy> &&
             hpx::segmented_iterator<InIterB> &&
             hpx::segmented_iterator<InIterE>)
     parallel::util::detail::algorithm_result_t<ExPolicy, T> hpx_invoke(
@@ -247,10 +252,12 @@ namespace hpx ::segmented {
         }
         else
         {
-            return hpx::parallel::detail::segmented_reduce(
-                hpx::parallel::detail::seg_reduce<T>(),
-                HPX_FORWARD(ExPolicy, policy), first, last,
-                HPX_FORWARD(T, init), HPX_FORWARD(F, f), is_seq());
+            return hpx::parallel::detail::run_segmented<ExPolicy, T>([&] {
+                return hpx::parallel::detail::segmented_reduce(
+                    hpx::parallel::detail::seg_reduce<T>(),
+                    HPX_FORWARD(ExPolicy, policy), first, last,
+                    HPX_FORWARD(T, init), HPX_FORWARD(F, f), is_seq());
+            });
         }
     }
 }    // namespace hpx::segmented
