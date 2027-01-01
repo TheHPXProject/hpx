@@ -28,7 +28,7 @@ namespace hpx::parallel::detail {
         Compare comp;
 
         template <typename T, typename U>
-        bool operator()(T&& lhs, U&& rhs)
+        auto operator()(T&& lhs, U&& rhs)
         {
             return !hpx::invoke(comp, lhs, rhs) && !hpx::invoke(comp, rhs, lhs);
         }

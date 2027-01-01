@@ -84,6 +84,21 @@ int main()
     right[12] = 3;
     HPX_TEST(!hpx::lexicographical_compare(par, a, a + 11, b, b + 13));
 
+#if defined(HPX_HAVE_DATAPAR)
+    // Give the owner a full pack before the decision, and place an opposite
+    // difference later in the same pack.
+    hpx::partitioned_vector<int> x(256, 7, hpx::container_layout(2, sites));
+    hpx::partitioned_vector<int> y(256, 7, hpx::container_layout(2, sites));
+    HPX_TEST(!hpx::lexicographical_compare(
+        par_simd, x.cbegin(), x.cend(), y.cbegin(), y.cend()));
+    y[65] = 8;
+    y[66] = 6;
+    HPX_TEST(hpx::lexicographical_compare(
+        par_simd, x.cbegin(), x.cend(), y.cbegin(), y.cend()));
+    HPX_TEST(!hpx::lexicographical_compare(
+        par_simd, y.cbegin(), y.cend(), x.cbegin(), x.cend()));
+#endif
+
     auto f = hpx::lexicographical_compare(
         par(task), a, a + 12, b, b + 12, throws_on_caller{});
     bool caught = false;

@@ -1278,6 +1278,18 @@ Which is equivalent to::
         *it = count;
     }
 
+Segmented algorithms on partitioned vectors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Include ``<hpx/modules/segmented_algorithms.hpp>`` to use these overloads.
+Task policies return futures. A task policy bound to a scheduler executor
+returns a sender.
+
+* ``hpx::lexicographical_compare`` compares two ranges in iterator order
+  using the supplied comparator. The first non-equivalent pair determines
+  the result. When all pairs compare equivalent, the shorter range precedes
+  the longer one. The ranges may use different partition layouts.
+
 .. _partitioned_vector_views:
 
 Using views
