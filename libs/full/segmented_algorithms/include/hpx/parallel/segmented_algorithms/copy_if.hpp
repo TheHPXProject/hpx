@@ -8,12 +8,17 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/algorithms.hpp>
+#include <hpx/modules/executors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/selection.hpp>
 
+#include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <exception>
 #include <iterator>
+#include <type_traits>
+#include <utility>
 #include <vector>
 #endif
 
@@ -43,7 +48,13 @@ namespace hpx::parallel::detail {
         {
             selection_mask flags(
                 static_cast<std::size_t>(std::distance(first, last)));
-            hpx::transform(policy, first, last, flags.begin(),
+#if defined(HPX_HAVE_DATAPAR)
+            auto const& scalar_policy =
+                hpx::execution::experimental::to_non_simd(policy);
+#else
+            auto const& scalar_policy = policy;
+#endif
+            hpx::transform(scalar_policy, first, last, flags.begin(),
                 [pred = HPX_MOVE(pred)](auto&& value) mutable {
                     return bool(HPX_INVOKE(pred, value));
                 });
@@ -52,7 +63,11 @@ namespace hpx::parallel::detail {
     };
 
     template <typename ExPolicy, typename I, typename O, typename Pred>
-    auto run_copy_if(ExPolicy&& policy, I first, I last, O dest, Pred pred)
+    auto run_copy_if(ExPolicy&& policy, I first, I last, O dest, Pred pred,
+        std::iter_difference_t<I> chunk_size =
+            static_cast<std::iter_difference_t<I>>(
+                max_capture_batch_elements<std::iter_value_t<I>,
+                    std::iter_value_t<I>>()))
     {
         return with_selection_policy(HPX_FORWARD(ExPolicy, policy),
             [=, pred = HPX_MOVE(pred)](auto sync) mutable {
@@ -70,8 +85,9 @@ namespace hpx::parallel::detail {
                 };
                 hpx::detail::try_catch_exception_ptr(
                     [&] {
-                        for_each_selection_batch(sync, first, last,
-                            collect_copy_if{}, pred, consume, [&] {
+                        for_each_selection_batch(
+                            sync, first, last, collect_copy_if{}, pred, consume,
+                            [&] {
                                 for (auto& capture : captures)
                                 {
                                     writes.emplace_back();
@@ -82,9 +98,11 @@ namespace hpx::parallel::detail {
                                             capture.values.get(), capture.out);
                                 }
                                 captures.clear();
+                                wait_for_started(writes);
                                 get_capture_results<policy_type>(
                                     std::exchange(writes, {}));
-                            });
+                            },
+                            chunk_size);
                     },
                     [&](std::exception_ptr ep) {
                         for (auto& capture : captures)

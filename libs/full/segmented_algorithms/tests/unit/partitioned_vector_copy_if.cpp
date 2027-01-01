@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <memory>
 #include <new>
 #if defined(HPX_HAVE_CXX17_STD_EXECUTION_POLICES)
 #include <execution>
@@ -24,6 +25,38 @@
 #include <stdexcept>
 #include <type_traits>
 #include <vector>
+
+namespace {
+    struct divisible_by
+    {
+        explicit divisible_by(int divisor)
+          : divisor(divisor)
+        {
+        }
+        bool operator()(int x) const
+        {
+            return x % divisor == 0;
+        }
+        template <typename Archive>
+        void serialize(Archive&, unsigned)
+        {
+        }
+        int divisor;
+    };
+    template <typename Archive>
+    void save_construct_data(Archive& ar, divisible_by const* pred, unsigned)
+    {
+        ar << pred->divisor;
+    }
+    template <typename Archive>
+    void load_construct_data(Archive& ar, divisible_by* pred, unsigned)
+    {
+        int divisor;
+        ar >> divisor;
+        std::construct_at(pred, divisor);
+    }
+
+}    // namespace
 
 struct odd
 {
@@ -129,6 +162,27 @@ int main()
         12, -1, hpx::explicit_container_layout({3, 5, 4}, {b, a, b}));
     for (std::size_t i = 0; i != input.size(); ++i)
         input[i] = static_cast<int>(i);
+
+    // Split both larger partitions into chunks of two. Matches straddle
+    // chunk and destination boundaries and the predicate must travel.
+    auto split_end = hpx::parallel::detail::run_copy_if(hpx::execution::par,
+        input.cbegin(), input.cend(), output.begin(), divisible_by{1}, 2);
+    HPX_TEST(split_end == output.end());
+    for (std::size_t i = 0; i != output.size(); ++i)
+    {
+        HPX_TEST_EQ(static_cast<int>(output[i]), static_cast<int>(i));
+        output[i] = -1;
+    }
+#if defined(HPX_HAVE_DATAPAR)
+    auto simd_end = hpx::copy_if(hpx::execution::par_simd, input.cbegin(),
+        input.cend(), output.begin(), odd{});
+    HPX_TEST(simd_end == output.begin() + 6);
+    for (int i = 0; i != 6; ++i)
+    {
+        HPX_TEST_EQ(static_cast<int>(output[i]), 2 * i + 1);
+        output[i] = -1;
+    }
+#endif
 
     auto const first = input.cbegin() + 1;
     auto const last = input.cend() - 1;

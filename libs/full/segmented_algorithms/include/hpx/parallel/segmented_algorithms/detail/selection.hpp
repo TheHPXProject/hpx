@@ -33,6 +33,9 @@
 namespace hpx::parallel::detail {
     using selection_mask = std::vector<unsigned char>;
 
+    // Copy a masked slice serially for now. Parallel compaction inside a
+    // slice needs stable output offsets, also for non-default-constructible
+    // values captured for a remote write. Independent slices run concurrently.
     template <typename I, typename O>
     void copy_flagged(I first, selection_mask const& flags, O dest)
     {
@@ -149,21 +152,48 @@ namespace hpx::parallel::detail {
         }
     }
 
+    // The colocated continuation must be default constructible on receipt.
+    // Vector serialization uses the element's construction hooks.
+    template <typename Pred>
+    struct transported_selection_predicate
+    {
+        std::vector<Pred> predicate;
+
+        template <typename T>
+        decltype(auto) operator()(T&& value)
+        {
+            return HPX_INVOKE(predicate.front(), HPX_FORWARD(T, value));
+        }
+
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned)
+        {
+            ar & predicate;
+        }
+    };
+
     // Plan the output for each window in input order.
     template <typename ExPolicy, typename I, typename Collect, typename Pred,
         typename Consume, typename Finish>
     void for_each_selection_batch(ExPolicy const& policy, I first, I last,
-        Collect collect, Pred& pred, Consume consume, Finish finish)
+        Collect collect, Pred& pred, Consume consume, Finish finish,
+        std::iter_difference_t<I> chunk_size)
     {
         if (first == last)
             return;
         using source = hpx::traits::segmented_iterator_traits<I>;
         using input_iterator = typename source::local_iterator;
-        using value_type = typename std::iterator_traits<I>::value_type;
         using batch = typename Collect::result_type;
-        using difference_type = std::iter_difference_t<input_iterator>;
-        constexpr auto chunk_size = static_cast<difference_type>(
-            max_capture_batch_elements<value_type, value_type>());
+        auto&& remote_pred = [&]() -> decltype(auto) {
+            if constexpr (std::is_default_constructible_v<Pred>)
+                return (pred);
+            else
+            {
+                transported_selection_predicate<Pred> wrapped;
+                wrapped.predicate.emplace_back(HPX_MOVE(pred));
+                return wrapped;
+            }
+        }();
         // Up to eight 128 MiB input chunks are in flight. Only their masks
         // are returned for planning. Cross-locality writes may stage their
         // selected payloads on the caller until the window completes.
@@ -177,6 +207,7 @@ namespace hpx::parallel::detail {
         std::vector<hpx::future<batch>> pending;
 
         auto flush = [&] {
+            wait_for_started(pending);
             auto results =
                 get_capture_results<ExPolicy>(std::exchange(pending, {}));
             for (std::size_t i = 0; i != results.size(); ++i)
@@ -199,8 +230,9 @@ namespace hpx::parallel::detail {
                         auto next = std::ranges::next(input, chunk_size, end);
                         origins.emplace_back(source::get_id(segment), input);
                         pending.emplace_back();
-                        pending.back() = dispatch_async(origins.back().first,
-                            collect, policy, forced_seq{}, input, next, pred);
+                        pending.back() =
+                            dispatch_async(origins.back().first, collect,
+                                policy, forced_seq{}, input, next, remote_pred);
                         input = next;
                         if (pending.size() == window)
                             flush();
