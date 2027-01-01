@@ -11,6 +11,14 @@
 |hpx| V2.1.0 (TBD)
 ==================
 
+Segmented reverse
+=================
+
+``hpx::reverse`` supports distributed ``partitioned_vector`` iterators,
+including ranges crossing uneven partition boundaries. It accepts ordinary
+sequenced, parallel, and task execution policies. Symmetric chunks are
+exchanged on their owning localities; remote exchanges use bounded buffers.
+
 Heap algorithms
 ===============
 
