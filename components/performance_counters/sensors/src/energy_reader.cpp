@@ -50,6 +50,7 @@ namespace hpx::performance_counters::sensors {
             T value{};
             char const* const end = text.data() + text.size();
             auto const [last, error] =
+                // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
                 std::from_chars(text.data(), end, value, base);
             if (text.empty() || error != std::errc() || last != end)
                 return std::nullopt;
