@@ -1278,6 +1278,16 @@ Which is equivalent to::
         *it = count;
     }
 
+Segmented algorithms on partitioned vectors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Include ``<hpx/modules/segmented_algorithms.hpp>`` to use these overloads.
+Task policies return a future for the result.
+
+* ``hpx::ends_with`` compares the second range with the suffix of the
+  first. An empty second range matches, and a longer second range does not.
+  The two ranges may use different partition layouts.
+
 .. _partitioned_vector_views:
 
 Using views
