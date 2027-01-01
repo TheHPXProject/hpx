@@ -256,7 +256,7 @@ namespace hpx::segmented {
     /// Task policies return a future for the final output position.
     HPX_CXX_EXPORT template <hpx::execution_policy ExPolicy,
         hpx::segmented_iterator I, hpx::segmented_iterator O, typename Pred>
-        requires(!hpx::execution_policy_has_scheduler_executor_v<ExPolicy>)
+        requires parallel::detail::segmented_execution_policy<ExPolicy>
     auto hpx_invoke(
         hpx::copy_if_t, ExPolicy&& policy, I first, I last, O dest, Pred pred)
     {
