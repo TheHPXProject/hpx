@@ -14,6 +14,7 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <compare>
 #include <cstddef>
@@ -282,6 +283,59 @@ void test_loops()
     data.test_dest([](int) { return 1; });
 }
 
+// The input is cheap to copy, but the output is not.
+void test_pointer_input()
+{
+    namespace util = hpx::parallel::util;
+    using policy = hpx::execution::sequenced_policy;
+
+    test_data data;
+    int const* const first = data.source->data();
+    int const* const last = first + size;
+    owning_iterator const dest(data.dest);
+
+    test_copies("transform_loop_n, pointer input", [&] {
+        auto const end = util::transform_loop_n<policy>(
+            first, size, dest, [](auto const& it) { return *it + 1; });
+        HPX_TEST(end.first == last);
+        HPX_TEST(end.second == dest + size);
+    });
+    data.test_dest([](int i) { return i + 1; });
+
+    test_copies("transform_loop_n_ind, pointer input", [&] {
+        auto const end = util::transform_loop_n_ind<policy>(
+            first, size, dest, [](int v) { return v + 2; });
+        HPX_TEST(end.first == last);
+        HPX_TEST(end.second == dest + size);
+    });
+    data.test_dest([](int i) { return i + 2; });
+
+    // the other numbers of elements that remain after the unrolled loop
+    for (std::size_t count = 0; count != 9; ++count)
+    {
+        std::fill_n(data.dest->begin(), 10, -1);
+        auto const end1 = util::transform_loop_n<policy>(
+            first, count, dest, [](auto const& it) { return *it + 1; });
+        HPX_TEST(end1.first == first + count);
+        HPX_TEST(end1.second == dest + count);
+        for (std::size_t i = 0; i != 10; ++i)
+        {
+            HPX_TEST_EQ(
+                (*data.dest)[i], i < count ? static_cast<int>(i) + 1 : -1);
+        }
+
+        auto const end2 = util::transform_loop_n_ind<policy>(
+            first, count, dest, [](int v) { return v + 2; });
+        HPX_TEST(end2.first == first + count);
+        HPX_TEST(end2.second == dest + count);
+        for (std::size_t i = 0; i != 10; ++i)
+        {
+            HPX_TEST_EQ(
+                (*data.dest)[i], i < count ? static_cast<int>(i) + 2 : -1);
+        }
+    }
+}
+
 // The loops that call the function with the elements use plain pointers for
 // contiguous iterators.
 void test_contiguous_loops()
@@ -358,6 +412,7 @@ void test_algorithms(std::string const& name, ExPolicy&& policy)
 int hpx_main()
 {
     test_loops();
+    test_pointer_input();
     test_contiguous_loops();
     test_algorithms("par", hpx::execution::par);
 

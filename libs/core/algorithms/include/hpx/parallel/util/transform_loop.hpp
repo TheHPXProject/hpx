@@ -498,10 +498,11 @@ namespace hpx::parallel::util {
             {
                 while (num >= 4)
                 {
-                    *dest++ = HPX_INVOKE(f, it);
-                    *dest++ = HPX_INVOKE(f, it + 1);
-                    *dest++ = HPX_INVOKE(f, it + 2);
-                    *dest++ = HPX_INVOKE(f, it + 3);
+                    *dest = HPX_INVOKE(f, it);
+                    *++dest = HPX_INVOKE(f, it + 1);
+                    *++dest = HPX_INVOKE(f, it + 2);
+                    *++dest = HPX_INVOKE(f, it + 3);
+                    ++dest;
 
                     it += 4;
                     num -= 4;
@@ -510,20 +511,23 @@ namespace hpx::parallel::util {
                 switch (num)
                 {
                 case 3:
-                    *dest++ = HPX_INVOKE(f, it);
-                    *dest++ = HPX_INVOKE(f, it + 1);
-                    *dest++ = HPX_INVOKE(f, it + 2);
+                    *dest = HPX_INVOKE(f, it);
+                    *++dest = HPX_INVOKE(f, it + 1);
+                    *++dest = HPX_INVOKE(f, it + 2);
+                    ++dest;
                     it += 3;
                     break;
 
                 case 2:
-                    *dest++ = HPX_INVOKE(f, it);
-                    *dest++ = HPX_INVOKE(f, it + 1);
+                    *dest = HPX_INVOKE(f, it);
+                    *++dest = HPX_INVOKE(f, it + 1);
+                    ++dest;
                     it += 2;
                     break;
 
                 case 1:
-                    *dest++ = HPX_INVOKE(f, it);
+                    *dest = HPX_INVOKE(f, it);
+                    ++dest;
                     ++it;
                     break;
 
@@ -622,10 +626,11 @@ namespace hpx::parallel::util {
 
                 while (num >= 4)
                 {
-                    *dest++ = HPX_INVOKE(f, *it);
-                    *dest++ = HPX_INVOKE(f, *(it + 1));
-                    *dest++ = HPX_INVOKE(f, *(it + 2));
-                    *dest++ = HPX_INVOKE(f, *(it + 3));
+                    *dest = HPX_INVOKE(f, *it);
+                    *++dest = HPX_INVOKE(f, *(it + 1));
+                    *++dest = HPX_INVOKE(f, *(it + 2));
+                    *++dest = HPX_INVOKE(f, *(it + 3));
+                    ++dest;
 
                     it += 4;
                     num -= 4;
@@ -634,18 +639,21 @@ namespace hpx::parallel::util {
                 switch (num)
                 {
                 case 3:
-                    *dest++ = HPX_INVOKE(f, *it);
-                    *dest++ = HPX_INVOKE(f, *(it + 1));
-                    *dest++ = HPX_INVOKE(f, *(it + 2));
+                    *dest = HPX_INVOKE(f, *it);
+                    *++dest = HPX_INVOKE(f, *(it + 1));
+                    *++dest = HPX_INVOKE(f, *(it + 2));
+                    ++dest;
                     break;
 
                 case 2:
-                    *dest++ = HPX_INVOKE(f, *it);
-                    *dest++ = HPX_INVOKE(f, *(it + 1));
+                    *dest = HPX_INVOKE(f, *it);
+                    *++dest = HPX_INVOKE(f, *(it + 1));
+                    ++dest;
                     break;
 
                 case 1:
-                    *dest++ = HPX_INVOKE(f, *it);
+                    *dest = HPX_INVOKE(f, *it);
+                    ++dest;
                     break;
 
                 default:
