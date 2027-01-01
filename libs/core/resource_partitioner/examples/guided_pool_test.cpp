@@ -222,7 +222,7 @@ void init_resource_partitioner_handler(
             auto scheduler =
                 std::make_unique<high_priority_sched>(scheduler_init);
 
-            init.mode_ = scheduler_mode::delay_exit;
+            init.mode_ = scheduler_mode::nothing_special;
 
             auto pool =
                 std::make_unique<hpx::threads::detail::scheduled_thread_pool<

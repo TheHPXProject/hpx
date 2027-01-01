@@ -82,11 +82,24 @@ macro(hpx_check_cxx_modules_support)
                   "Current standard: C++${HPX_CXX_STANDARD}"
         )
       endif()
-      if(CMAKE_VERSION VERSION_LESS "4.5" AND NOT CMAKE_CXX_COMPILER_IMPORT_STD)
+      if(CMAKE_VERSION VERSION_LESS "4.5")
+        if(NOT "${HPX_CXX_STANDARD}" IN_LIST CMAKE_CXX_COMPILER_IMPORT_STD)
+          hpx_error(
+            "HPX_WITH_CXX_MODULE_STD=ON requires CMake 'import std;' support "
+            "for C++${HPX_CXX_STANDARD} (CMAKE_CXX_COMPILER_IMPORT_STD="
+            "'${CMAKE_CXX_COMPILER_IMPORT_STD}'). For CMake 3.30-4.4, pass "
+            "-DCMAKE_EXPERIMENTAL_CXX_IMPORT_STD=<uuid> before project() and "
+            "ensure the compiler and standard library support 'import std;'."
+          )
+        endif()
+      elseif(NOT CMAKE_CXX_STDLIB_MODULES_JSON)
         hpx_error(
-          "HPX_WITH_CXX_MODULE_STD=ON requires CMake 'import std;' support. "
-          "For CMake 3.30-4.4, pass -DCMAKE_EXPERIMENTAL_CXX_IMPORT_STD=<uuid> "
-          "for your CMake version before project()."
+          "HPX_WITH_CXX_MODULE_STD=ON requires CMake 'import std;' support, "
+          "but CMAKE_CXX_STDLIB_MODULES_JSON is not set "
+          "(CMAKE_CXX_COMPILER_IMPORT_STD_ERROR_MESSAGE="
+          "'${CMAKE_CXX_COMPILER_IMPORT_STD_ERROR_MESSAGE}'). Ensure the "
+          "compiler and standard library provide standard library module "
+          "metadata."
         )
       endif()
     endif()

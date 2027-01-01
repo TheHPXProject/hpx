@@ -27,6 +27,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #endif
@@ -154,8 +155,8 @@ namespace hpx::actions {
             const = 0;
 
         /// Return a pointer to the message handler to be used for this action.
-        virtual parcelset::policies::message_handler* get_message_handler(
-            parcelset::locality const& loc) const = 0;
+        virtual std::shared_ptr<parcelset::policies::message_handler>
+        get_message_handler(parcelset::locality const& loc) const = 0;
 
         /// Return the GPU on which device data in the arguments of this
         /// action should be received, given the local address of the target

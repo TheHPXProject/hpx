@@ -8,7 +8,8 @@ if(NOT HPX_WITH_DISTRIBUTED_RUNTIME)
   return()
 endif()
 
-# The sensors are read from Linux' /sys/class/hwmon
+# The sensors are read from Linux' /sys/class/hwmon, the energy of the
+# processors through its perf events
 if(NOT "${CMAKE_SYSTEM_NAME}" STREQUAL "Linux")
   return()
 endif()
@@ -19,10 +20,12 @@ set(HPX_COMPONENTS
 )
 
 set(sensors_headers
-    hpx/components/performance_counters/sensors/power_sensor.hpp
+    hpx/components/performance_counters/sensors/energy_reader.hpp
+    hpx/components/performance_counters/sensors/sensor.hpp
+    hpx/components/performance_counters/sensors/sensor_reader.hpp
 )
 
-set(sensors_sources power_sensor.cpp sensors.cpp)
+set(sensors_sources energy_reader.cpp sensor.cpp sensor_reader.cpp sensors.cpp)
 
 add_hpx_component(
   sensors INTERNAL_FLAGS

@@ -23,6 +23,7 @@ set(threading_tests
     thread
     thread_id
     thread_interrupt_once
+    thread_join_interrupted
     thread_launching
     thread_mf
     thread_yield
@@ -47,6 +48,7 @@ set(stop_token_race2_PARAMETERS THREADS_PER_LOCALITY 1)
 set(thread_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_id_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_interrupt_once_PARAMETERS THREADS_PER_LOCALITY 4)
+set(thread_join_interrupted_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_launching_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_mf_PARAMETERS THREADS_PER_LOCALITY 4)
 set(tss_PARAMETERS THREADS_PER_LOCALITY 4)

@@ -462,6 +462,44 @@ namespace {
 #endif
     }
 
+    // The size comes from the message: if it is larger than what the message
+    // holds, loading has to fail before memory is allocated for it. 'stored'
+    // is what a device_vector saves after its size.
+    template <typename Vector, typename... Stored>
+    void test_wrong_size(Stored const... stored)
+    {
+        // the first one could be allocated
+        for (std::size_t const size :
+            {std::size_t(1000000), ~std::size_t(0) / sizeof(int) + 2})
+        {
+            test::message m = test::send(test::archive_flags(true), false,
+                [&](hpx::serialization::output_archive& ar) {
+                    ar << size;
+                    (ar << ... << stored);
+                    ar << 1 << 2;
+                });
+
+            for (bool const zero_copy_receive : {false, true})
+            {
+                Vector v;
+                bool caught = false;
+                try
+                {
+                    test::receive(m, zero_copy_receive,
+                        [&v](hpx::serialization::input_archive& ar) {
+                            ar >> v;
+                        });
+                }
+                catch (hpx::exception const& e)
+                {
+                    caught = e.get_error() == hpx::error::serialization_error;
+                }
+                HPX_TEST(caught);
+                HPX_TEST_EQ(v.capacity(), std::size_t(0));
+            }
+        }
+    }
+
     // The fast path of the parcels saves without the preprocessing pass: a
     // device_vector stops that save where the preprocessing prepares a host
     // copy, and saves as usual otherwise.
@@ -543,6 +581,16 @@ int hpx_main(hpx::program_options::variables_map&)
     test_filtered_archive();
     test_optimistic<plain>();
     test_optimistic<pooled>();
+
+    test_wrong_size<::thrust::host_vector<int>>();
+    test_wrong_size<::thrust::universal_vector<int>>();
+    // in the archive, as a chunk of host memory, as a chunk of device memory
+    for (std::uint8_t const stored :
+        {std::uint8_t(0), std::uint8_t(1), std::uint8_t(2)})
+    {
+        test_wrong_size<plain>(stored);
+        test_wrong_size<pooled>(stored);
+    }
 
     return hpx::local::finalize();
 }

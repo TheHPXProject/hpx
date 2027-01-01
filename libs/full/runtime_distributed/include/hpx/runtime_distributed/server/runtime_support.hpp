@@ -309,6 +309,12 @@ namespace hpx::components::server {
         void remove_from_connection_cache(naming::gid_type const& gid,
             parcelset::endpoints_type const& eps, bool forced);
 
+        /// \brief The given locality is about to leave (hpx::disconnect).
+        ///        Returns once no call of this locality to it is on its way
+        ///        anymore, so that it can stop its threads. New calls to it
+        ///        fail from now on.
+        void finish_calls_to_leaving_locality(std::uint32_t locality_id);
+
         /// \brief termination detection
 #if defined(HPX_HAVE_NETWORKING)
         //
@@ -356,6 +362,8 @@ namespace hpx::components::server {
         HPX_DEFINE_COMPONENT_ACTION(runtime_support, create_performance_counter)
         HPX_DEFINE_COMPONENT_ACTION(
             runtime_support, remove_from_connection_cache)
+        HPX_DEFINE_COMPONENT_ACTION(
+            runtime_support, finish_calls_to_leaving_locality)
 
 #if defined(HPX_HAVE_NETWORKING)
         HPX_DEFINE_COMPONENT_ACTION(runtime_support, dijkstra_termination)
@@ -595,6 +603,13 @@ namespace hpx::components::server {
 
         std::thread::id main_thread_id_;
         std::atomic<bool> shutdown_all_invoked_;
+
+        // This locality leaves by itself, and none of its threads waits for a
+        // call anymore, see finish_calls_to_leaving_locality()
+        std::atomic<bool> leaving_{false};
+
+        // Waits until no other locality has a call to this one on its way
+        void tell_others_of_leaving();
 
         // The shutdown after an error (see shutdown_all_after_error()), as
         // far as this locality knows it. Guarded by error_shutdown_mtx_,
@@ -1056,6 +1071,9 @@ HPX_REGISTER_ACTION_DECLARATION(
 HPX_REGISTER_ACTION_DECLARATION(hpx::components::server::runtime_support::
                                     remove_from_connection_cache_action,
     remove_from_connection_cache_action)
+HPX_REGISTER_ACTION_DECLARATION(hpx::components::server::runtime_support::
+                                    finish_calls_to_leaving_locality_action,
+    finish_calls_to_leaving_locality_action)
 #if defined(HPX_HAVE_NETWORKING)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::runtime_support::dijkstra_termination_action,

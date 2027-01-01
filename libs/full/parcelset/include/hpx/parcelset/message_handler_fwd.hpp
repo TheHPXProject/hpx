@@ -1,4 +1,4 @@
-//  Copyright (c) 2016 Hartmut Kaiser
+//  Copyright (c) 2016-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <memory>
 #include <vector>
 #endif
 
@@ -33,11 +34,15 @@ namespace hpx {
                 get_message_handler_registrations();
         }    // namespace detail
 
-        HPX_CXX_EXPORT HPX_EXPORT parcelset::policies::message_handler*
-        get_message_handler(char const* action,
-            char const* message_handler_type, std::size_t num_messages,
-            std::size_t interval, parcelset::locality const& loc,
-            error_code& ec = throws);
+        // The handler may be removed at any time (its locality is
+        // disconnected, or the runtime stops), the caller keeps it alive while
+        // using it.
+        HPX_CXX_EXPORT HPX_EXPORT
+            std::shared_ptr<parcelset::policies::message_handler>
+            get_message_handler(char const* action,
+                char const* message_handler_type, std::size_t num_messages,
+                std::size_t interval, parcelset::locality const& loc,
+                error_code& ec = throws);
     }    // namespace parcelset
     /// \endcond
 

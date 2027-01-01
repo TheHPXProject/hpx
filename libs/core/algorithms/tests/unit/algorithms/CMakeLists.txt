@@ -88,6 +88,7 @@ set(tests
     iterator_customizations
     lexicographical_compare
     make_heap
+    make_heap_bands
     max_element
     merge
     merge_move_iterator
@@ -167,6 +168,7 @@ set(tests
     uninitialized_filln
     uninitialized_move
     uninitialized_moven
+    uninitialized_parts
     uninitialized_relocate_backward
     uninitialized_relocate
     uninitialized_relocaten

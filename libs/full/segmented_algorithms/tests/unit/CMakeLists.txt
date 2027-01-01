@@ -9,6 +9,7 @@ set(tests
     partitioned_vector_adjacent_difference2
     partitioned_vector_adjacent_find1
     partitioned_vector_adjacent_find2
+    partitioned_vector_adjacent_find_boundaries
     partitioned_vector_all_of1
     partitioned_vector_all_of2
     partitioned_vector_any_of1
@@ -82,6 +83,7 @@ if(HPX_WITH_PARCELPORT_LCI)
       partitioned_vector_find
       partitioned_vector_adjacent_find1
       partitioned_vector_adjacent_find2
+      partitioned_vector_adjacent_find_boundaries
       partitioned_vector_inclusive_scan
       partitioned_vector_inclusive_scan2
       partitioned_vector_inclusive_scan_mismatched

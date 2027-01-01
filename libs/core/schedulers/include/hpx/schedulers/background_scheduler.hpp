@@ -86,8 +86,8 @@ namespace hpx::threads::policies {
 
         // This is a function which gets called periodically by the thread
         // manager to allow for maintenance tasks to be executed in the
-        // scheduler. Returns true if the OS thread calling this function has to
-        // be terminated (i.e. no more work has to be done).
+        // scheduler. Returns true if the worker calling this function may be
+        // suspended (i.e. it has no more work to do).
         static constexpr bool wait_or_add_new(std::size_t, bool running,
             std::int64_t&, bool, std::size_t&,
             thread_id_ref_type* = nullptr) noexcept

@@ -10,6 +10,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <exception>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -195,6 +196,18 @@ int main()
             hpx::get_error_what(empty_ptr), std::string("HPX(no_success)"));
         HPX_TEST_EQ(hpx::get_error_function_name(empty_ptr),
             std::string("get_exception_empty_msg"));
+    }
+
+    // The last line of the multi-line exception must be indented
+    // even if we have no trailing new-line
+    {
+        hpx::exception_list errors;
+        errors.add(std::make_exception_ptr(
+            std::runtime_error("first\nsecond\nthird")));
+        errors.add(std::make_exception_ptr(std::runtime_error("fourth")));
+
+        HPX_TEST_EQ(
+            errors.get_message(), "\n  first\n  second\n  third\n  fourth\n");
     }
 
     return hpx::util::report_errors();

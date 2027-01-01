@@ -31,7 +31,7 @@
 namespace fs = std::filesystem;
 namespace pc = hpx::performance_counters;
 
-fs::path top;
+fs::path top;    // stands in for /sys/class/hwmon
 
 // Writes a file as a whole, so that a read never finds a part of it, and
 // without opening the old one, which may be a pipe.
@@ -46,6 +46,11 @@ void add_device(std::string const& directory, std::string const& name)
 {
     fs::create_directories(top / directory);
     write(top / directory / "name", name);
+}
+
+void set_limit(std::string const& device, std::string const& watts)
+{
+    hpx::set_config_entry("hpx.sensors.max_power." + device, watts);
 }
 
 std::string counter_name(std::string const& device)
@@ -258,45 +263,53 @@ void test_arithmetics()
 
 // Values up to the limit are valid. On a busy machine one can be late, and then
 // its device has no other, so there are several.
-void test_within_limit()
+void test_within_limit(
+    std::string const& directory, std::string const& name, std::int64_t limit)
 {
     bool valid = false;
     for (int i = 0; i != 20 && !valid; ++i)
     {
-        std::string const device = "within" + std::to_string(i);
-        add_device(device, device);
-        write(top / device / "power1_input", "1000000000");
+        std::string const device = directory + std::to_string(i);
+        add_device(device, name.empty() ? device : name);
+        write(top / device / "power1_input", std::to_string(limit));
 
-        hpx::set_config_entry("hpx.sensors.max_power", "1000");
         pc::performance_counter const counter(counter_name(device));
         pc::counter_value const first = query(counter);
         pc::counter_value const second = query(counter);
-        hpx::set_config_entry("hpx.sensors.max_power", "0");
 
         valid = pc::status_is_valid(first.status_) &&
             pc::status_is_valid(second.status_);
         if (valid)
         {
-            HPX_TEST_EQ(first.value_, std::int64_t(1000000000));
-            HPX_TEST_EQ(second.value_, std::int64_t(1000000000));
+            HPX_TEST_EQ(first.value_, limit);
+            HPX_TEST_EQ(second.value_, limit);
+
+            // but not above it
+            write(top / device / "power1_input", std::to_string(limit + 1));
+            HPX_TEST(
+                query(counter).status_ == pc::counter_status::invalid_data);
+            write(top / device / "power1_input", "5");
+            HPX_TEST(
+                query(counter).status_ == pc::counter_status::invalid_data);
         }
     }
     HPX_TEST(valid);
 }
 
-// With a limit the first time without a valid value is the last read.
-void test_limit(std::string const& device, std::string const& text)
+// The limit is set for one of the two names of the device only, but holds for
+// counters with the other one as well.
+void test_limit(std::string const& device, std::string const& text,
+    std::string const& limited)
 {
     add_device(device, device + "-name");
     fs::path const file = top / device / "power1_input";
     write(file, "1000000000");
 
-    hpx::set_config_entry("hpx.sensors.max_power", "1000");
+    set_limit(limited, "1000");
     pc::performance_counter const counter(counter_name(device + "-name"));
     pc::performance_counter const other(counter_name(device));
     other.get_id();    // waits until it exists
     pc::counter_value const value = query(counter);
-    hpx::set_config_entry("hpx.sensors.max_power", "0");
 
     // on a busy machine this could have been late already
     if (pc::status_is_valid(value.status_))
@@ -334,7 +347,7 @@ void test_limit_concurrent(int number)
     fs::path const file = top / directory / "power1_input";
     write(file, "-1");
 
-    hpx::set_config_entry("hpx.sensors.max_power", "1000");
+    set_limit(directory, "1000");
     pc::performance_counter const counters[] = {
         pc::performance_counter(counter_name(directory)),
         pc::performance_counter(counter_name(directory + "-name"))};
@@ -342,7 +355,6 @@ void test_limit_concurrent(int number)
     {
         counter.get_id();    // waits until it exists
     }
-    hpx::set_config_entry("hpx.sensors.max_power", "0");
 
     // the kernel tells how often the file is opened
     int const fd = ::inotify_init1(IN_NONBLOCK);
@@ -384,10 +396,105 @@ void test_wrong_limit()
 {
     for (char const* limit : {"1000W", "-1", "", "1e3"})
     {
-        hpx::set_config_entry("hpx.sensors.max_power", limit);
+        set_limit("hwmon4", limit);
         test_error(counter_name("hwmon4"));
     }
-    hpx::set_config_entry("hpx.sensors.max_power", "0");
+    set_limit("hwmon4", "0");
+
+    // not for a device
+    hpx::set_config_entry("hpx.sensors.max_power", "1000");
+    test_error(counter_name("hwmon4"));
+    hpx::set_config_entry("hpx.sensors.max_power", "");
+}
+
+// Whether the sensor is still read after an impossible value.
+bool goes_on(std::string const& directory, std::string const& name,
+    std::string const& device)
+{
+    add_device(directory, name);
+    fs::path const file = top / directory / "power1_input";
+    write(file, "4293967296");
+
+    pc::performance_counter const counter(counter_name(device));
+    query(counter);
+
+    write(file, "5");
+    pc::counter_value value = query(counter);
+    for (int i = 0; i != 10 && !pc::status_is_valid(value.status_); ++i)
+        value = query(counter);
+    return pc::status_is_valid(value.status_);
+}
+
+void test_known_limit()
+{
+    // HPX knows the limit of this device, nothing has to be set
+    HPX_TEST(!goes_on("card1", "blackhole", "blackhole"));
+    fs::remove_all(top / "card1");
+    test_within_limit("card1-", "blackhole", 600000000);
+
+    // another device doesn't get it
+    HPX_TEST(goes_on("card2", "other", "card2"));
+
+    // a setting for the directory can't remove or raise it
+    set_limit("card3", "0");
+    HPX_TEST(!goes_on("card3", "blackhole", "card3"));
+    set_limit("card4", "10000");
+    HPX_TEST(!goes_on("card4", "blackhole", "card4"));
+
+    // the lower one of two limits counts, and 0 isn't one
+    set_limit("name5", "1000");
+    set_limit("card5", "0");
+    HPX_TEST(!goes_on("card5", "name5", "card5"));
+    set_limit("name6", "1000");
+    set_limit("card6", "10000");
+    HPX_TEST(!goes_on("card6", "name6", "card6"));
+    set_limit("name7", "10000");
+    set_limit("card7", "1000");
+    HPX_TEST(!goes_on("card7", "name7", "card7"));
+
+    // if the name isn't known, neither is the limit
+    add_device("card8", "");
+    write(top / "card8" / "power1_input", "5");
+    test_error(counter_name("card8"));
+    fs::remove(top / "card8" / "name");
+    test_error(counter_name("card8"));
+
+    // this stays set, so it comes last
+    set_limit("blackhole", "0");
+    HPX_TEST(goes_on("card9", "blackhole", "card9"));
+}
+
+// The counter exists, but has no value.
+void test_not_allowed()
+{
+    if (::geteuid() == 0)
+        return;    // root may read everything
+
+    add_device("locked", "locked");
+    fs::path const file = top / "locked" / "power1_input";
+    write(file, "5");
+    fs::permissions(file, fs::perms::none);
+
+    pc::performance_counter const counter(counter_name("locked"));
+    HPX_TEST(query(counter).status_ == pc::counter_status::invalid_data);
+    fs::permissions(file, fs::perms::owner_read);
+    HPX_TEST_EQ(query_value(counter), 5);
+}
+
+// Power isn't counted up.
+void test_no_reset()
+{
+    bool caught = false;
+    try
+    {
+        pc::performance_counter const counter(counter_name("current"));
+        counter.reset(hpx::launch::sync);
+    }
+    catch (hpx::exception const&)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
 }
 
 int hpx_main()
@@ -426,17 +533,23 @@ int hpx_main()
     test_statistics("rolling_average@5,3", 500);
     test_arithmetics();
 
-    test_within_limit();
-    test_limit("limit1", "1000000001");
-    test_limit("limit2", "4293967296");    // all bits set, times 1000000
-    test_limit("limit3", "-1");
-    test_limit("limit4", "none");
-    test_limit("limit5", "");
+    for (int i = 0; i != 20; ++i)
+        set_limit("within" + std::to_string(i), "1000");
+    test_within_limit("within", "", 1000000000);
+    test_limit("limit1", "1000000001", "limit1");
+    test_limit("limit2", "4293967296",
+        "limit2-name");    // all bits set, times 1000000
+    test_limit("limit3", "-1", "limit3");
+    test_limit("limit4", "none", "limit4-name");
+    test_limit("limit5", "", "limit5");
     for (int i = 0; i != 10; ++i)
     {
         test_limit_concurrent(i);
     }
     test_wrong_limit();
+    test_known_limit();
+    test_not_allowed();
+    test_no_reset();
 
     test_no_answer();
     test_still_hanging();
@@ -446,16 +559,18 @@ int hpx_main()
 
 int main(int argc, char* argv[])
 {
-    top = fs::temp_directory_path() /
+    // stands in for /sys
+    fs::path const root = fs::temp_directory_path() /
         ("hpx_power_sensor_" + std::to_string(::getpid()));
+    top = root / "class" / "hwmon";
     fs::create_directories(top);
 
     hpx::init_params params;
     // != as HPX doesn't know the entry before it loads the component
-    params.cfg = {"hpx.sensors.path!=" + top.string()};
+    params.cfg = {"hpx.sensors.path!=" + root.string()};
     HPX_TEST_EQ(hpx::init(argc, argv, params), 0);
 
-    fs::remove_all(top);
+    fs::remove_all(root);
     return hpx::util::report_errors();
 }
 

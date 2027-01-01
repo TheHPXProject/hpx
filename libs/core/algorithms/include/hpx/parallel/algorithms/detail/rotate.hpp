@@ -11,6 +11,7 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/swap_ranges.hpp>
 
@@ -216,13 +217,15 @@ namespace hpx::parallel::detail {
     }
 
     HPX_CXX_CORE_EXPORT template <typename Iter, typename Sent>
-    constexpr util::in_out_result<Iter, Sent> sequential_rotate(
+    constexpr util::in_out_result<Iter, Iter> sequential_rotate(
         Iter first, Iter new_first, Sent last)
     {
         if (first != new_first && new_first != last)
             sequential_rotate_helper(first, new_first, last);
 
-        detail::advance(first, detail::distance(new_first, last));
-        return {first, last};
+        Iter end = new_first;
+        auto const size_right = detail::advance_and_get_distance(end, last);
+        detail::advance(first, size_right);
+        return {first, end};
     }
 }    // namespace hpx::parallel::detail
