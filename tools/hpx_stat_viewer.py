@@ -230,6 +230,7 @@ def main():
     history_dict = collections.defaultdict(lambda: collections.deque(maxlen=10))
     ema_dict = {}
     current_sequence = -1
+    found_counters = False
 
     ALPHA = 0.4 # Smoothing factor for EMA
 
@@ -262,6 +263,7 @@ def main():
             if not counters:
                 continue
 
+            found_counters = True
             if seq_num > current_sequence and not drawn:
                 render_dashboard(history_dict, ema_dict, current_sequence)
                 if args.replay:
@@ -288,7 +290,7 @@ def main():
         # Final render when stream closes
         if not drawn:
             render_dashboard(history_dict, ema_dict, current_sequence)
-        if current_sequence != -1:
+        if found_counters:
             print("\n\033[92m[DONE] Replay or Live Stream completed.\033[0m")
         else:
             print("No counter values found that match the filter.")

@@ -103,7 +103,8 @@ class TestStatViewer(unittest.TestCase):
                 screen, _ = run_viewer(
                     f"{TOTAL}\n42\n{UPTIME}\n{value}\n", *args)
                 self.assertNotIn(TOTAL[-42:], screen)
-                self.assertIn("No counter values found", screen)
+                self.assertIn("[DONE]", screen)
+                self.assertNotIn("No counter values found", screen)
 
     def test_other_numbers_in_text(self):
         for text in (f"{TOTAL},1,0.1,[s],39\nElapsed time\n1.23\n",
@@ -153,6 +154,9 @@ class TestStatViewer(unittest.TestCase):
 
     def test_no_counters(self):
         screen, _ = run_viewer("sum check 1.5\n")
+        self.assertIn("No counter values found", screen)
+        screen, _ = run_viewer(
+            f"{TOTAL}\n42\n{UPTIME}\n1\n", "--filter", "missing")
         self.assertIn("No counter values found", screen)
 
     def test_filter(self):
