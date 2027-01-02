@@ -297,6 +297,8 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/reverse.hpp
       hpx/parallel/datapar/scan.hpp
       hpx/parallel/datapar/search.hpp
+      hpx/parallel/datapar/set_difference.hpp
+      hpx/parallel/datapar/set_intersection.hpp
       hpx/parallel/datapar/sort.hpp
       hpx/parallel/datapar/swap_ranges.hpp
       hpx/parallel/datapar/transfer.hpp
