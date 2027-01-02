@@ -1282,6 +1282,19 @@ Which is equivalent to::
         *it = count;
     }
 
+Segmented algorithms on partitioned vectors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Include ``<hpx/modules/segmented_algorithms.hpp>`` to use these overloads.
+The partition-owner behavior below applies to the segmented overloads.
+Policies bound to a scheduler executor use generic algorithm dispatch.
+Task policies return futures with ``scheduler_executor`` and senders with
+``explicit_scheduler_executor``. Ordinary task policies return futures.
+
+* ``hpx::find_first_of`` returns the earliest element of the first range
+  that matches any element of the second range. Comparisons run on the
+  owners of the first range's partitions.
+
 .. _partitioned_vector_views:
 
 Using views
