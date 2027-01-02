@@ -26,6 +26,7 @@ set(threading_tests
     thread_join_interrupted
     thread_launching
     thread_mf
+    thread_self_move_terminates
     thread_yield
 )
 
@@ -51,6 +52,7 @@ set(thread_interrupt_once_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_join_interrupted_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_launching_PARAMETERS THREADS_PER_LOCALITY 4)
 set(thread_mf_PARAMETERS THREADS_PER_LOCALITY 4)
+set(thread_self_move_terminates_PARAMETERS THREADS_PER_LOCALITY 4)
 set(tss_PARAMETERS THREADS_PER_LOCALITY 4)
 
 foreach(test ${threading_tests})

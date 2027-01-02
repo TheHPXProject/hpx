@@ -14,8 +14,6 @@
 
 #include <atomic>
 #include <chrono>
-#include <cstdlib>
-#include <exception>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -371,27 +369,11 @@ void test_self_move_assign_not_joinable()
     hpx::thread::id const id = src.get_id();
     hpx::thread dst;
     dst = std::move(src);
+    // NOLINTNEXTLINE(bugprone-use-after-move)
     HPX_TEST(!src.joinable());
     HPX_TEST(dst.joinable());
     HPX_TEST_EQ(dst.get_id(), id);
     dst.join();
-}
-
-// A joinable thread move-assigned to itself calls terminate(). This runs
-// last and leaves the process with the errors recorded so far.
-void test_self_move_assign_joinable_terminates()
-{
-    set_description("test_self_move_assign_joinable_terminates");
-
-    std::set_terminate([] { std::_Exit(hpx::util::report_errors()); });
-
-    hpx::thread t([] {});
-    HPX_TEST(t.joinable());
-
-    hpx::thread* const self = &t;
-    t = std::move(*self);
-
-    HPX_TEST(false);
 }
 
 void test_double_join()
@@ -490,7 +472,6 @@ int hpx_main(variables_map&)
         test_get_future_of_running_thread();
         test_get_future_dropped();
         test_get_future_of_exited_thread();
-        test_self_move_assign_joinable_terminates();
     }
 
     hpx::local::finalize();
