@@ -15,4 +15,35 @@ if(HPX_WITH_EXAMPLES)
       tests.examples.components tests.examples.components.partitioned_vector
     )
   endif()
+
+  # a partitioned_vector whose partitions are thrust::device_vector
+  if(HPX_WITH_CUDA AND HPX_WITH_THRUST)
+    set(example_programs partitioned_device_fill partitioned_device_minmax)
+
+    foreach(example_program ${example_programs})
+      set(sources ${example_program}.cu)
+      source_group("Source Files" FILES ${sources})
+
+      add_hpx_executable(
+        ${example_program} INTERNAL_FLAGS
+        SOURCES ${sources}
+        COMPONENT_DEPENDENCIES partitioned_vector
+        EXCLUDE_FROM_ALL
+        HPX_PREFIX ${HPX_BUILD_PREFIX}
+        FOLDER "Examples/Components/PartitionedVector"
+      )
+
+      add_hpx_example_target_dependencies(
+        "components.partitioned_vector" ${example_program}
+      )
+
+      if(HPX_WITH_TESTS AND HPX_WITH_TESTS_EXAMPLES)
+        # two localities, so that partitions are also on another locality
+        add_hpx_example_test(
+          "components.partitioned_vector" ${example_program} LOCALITIES 2
+          THREADS_PER_LOCALITY 4
+        )
+      endif()
+    endforeach()
+  endif()
 endif()

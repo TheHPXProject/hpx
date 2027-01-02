@@ -36,6 +36,29 @@ set(partitioned_vector_headers
     hpx/include/partitioned_vector_view.hpp
 )
 
+if(HPX_WITH_CUDA AND HPX_WITH_THRUST)
+  list(
+    APPEND
+    partitioned_vector_headers
+    hpx/components/containers/partitioned_vector_thrust/algorithms/all_any_none.hpp
+    hpx/components/containers/partitioned_vector_thrust/algorithms/count.hpp
+    hpx/components/containers/partitioned_vector_thrust/algorithms/fill.hpp
+    hpx/components/containers/partitioned_vector_thrust/algorithms/find.hpp
+    hpx/components/containers/partitioned_vector_thrust/algorithms/for_each.hpp
+    hpx/components/containers/partitioned_vector_thrust/algorithms/generate.hpp
+    hpx/components/containers/partitioned_vector_thrust/algorithms/is_partitioned.hpp
+    hpx/components/containers/partitioned_vector_thrust/algorithms/is_sorted.hpp
+    hpx/components/containers/partitioned_vector_thrust/algorithms/minmax.hpp
+    hpx/components/containers/partitioned_vector_thrust/algorithms/reduce.hpp
+    hpx/components/containers/partitioned_vector_thrust/algorithms/replace.hpp
+    hpx/components/containers/partitioned_vector_thrust/algorithms/transform_reduce.hpp
+    hpx/components/containers/partitioned_vector_thrust/partitioned_vector_thrust.hpp
+    hpx/components/containers/partitioned_vector_thrust/partitioned_vector_thrust_algorithms.hpp
+    hpx/components/containers/partitioned_vector_thrust/partitioned_vector_thrust_component_decl.hpp
+    hpx/components/containers/partitioned_vector_thrust/partitioned_vector_thrust_component_impl.hpp
+  )
+endif()
+
 set(partitioned_vector_sources
     partitioned_vector_component.cpp partitioned_vector_component_double.cpp
     partitioned_vector_component_int.cpp

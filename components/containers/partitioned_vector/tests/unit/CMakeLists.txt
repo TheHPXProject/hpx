@@ -62,3 +62,55 @@ foreach(test ${tests})
     "components.partitioned_vector" ${test} ${${test}_PARAMETERS}
   )
 endforeach()
+
+# algorithms on a partitioned_vector whose partitions are thrust::device_vector,
+# with the Thrust device policy; stdexec can't be compiled by nvcc with MSVC as
+# the host compiler (the tests include hpx/modules/thrust.hpp, which may include
+# stdexec)
+if(HPX_WITH_CUDA
+   AND HPX_WITH_THRUST
+   AND NOT (MSVC AND CMAKE_CUDA_COMPILER_ID STREQUAL "NVIDIA")
+)
+  set(device_tests
+      partitioned_device_vector_all_of
+      partitioned_device_vector_any_of
+      partitioned_device_vector_count
+      partitioned_device_vector_count_if
+      partitioned_device_vector_fill
+      partitioned_device_vector_find
+      partitioned_device_vector_for_each
+      partitioned_device_vector_for_each_n
+      partitioned_device_vector_generate
+      partitioned_device_vector_is_partitioned
+      partitioned_device_vector_is_sorted
+      partitioned_device_vector_max_element
+      partitioned_device_vector_min_element
+      partitioned_device_vector_minmax_element
+      partitioned_device_vector_none_of
+      partitioned_device_vector_reduce
+      partitioned_device_vector_replace
+      partitioned_device_vector_transform_reduce
+  )
+
+  foreach(test ${device_tests})
+    set(sources ${test}.cu)
+
+    source_group("Source Files" FILES ${sources})
+
+    add_hpx_executable(
+      ${test}_test INTERNAL_FLAGS
+      SOURCES ${sources}
+      COMPONENT_DEPENDENCIES partitioned_vector
+      EXCLUDE_FROM_ALL
+      HPX_PREFIX ${HPX_BUILD_PREFIX}
+      FOLDER "Tests/Unit/Components/Containers/PartitionedVector"
+    )
+
+    # two localities, so that partitions are also on another locality
+    add_hpx_unit_test(
+      "components.partitioned_vector" ${test}
+      LOCALITIES 2
+      THREADS_PER_LOCALITY 4
+    )
+  endforeach()
+endif()
