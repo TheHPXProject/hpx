@@ -52,6 +52,8 @@ set(tests
     partitioned_vector_fill_policy_overload
     partitioned_vector_find
     partitioned_vector_find2
+    partitioned_vector_search
+    partitioned_vector_find_end
     partitioned_vector_inclusive_scan
     partitioned_vector_inclusive_scan2
     partitioned_vector_inclusive_scan_mismatched
@@ -153,6 +155,13 @@ endforeach()
 
 if(HPX_WITH_CXX_MODULES)
   # This test inspects implementation helpers that are not exported by HPX.Full.
+  foreach(search_test IN ITEMS partitioned_vector_search_test
+                               partitioned_vector_find_end_test
+  )
+    target_compile_definitions(
+      ${search_test} PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+  endforeach()
   target_compile_definitions(
     partitioned_vector_sort_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
   )
