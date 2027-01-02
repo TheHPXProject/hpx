@@ -10,6 +10,7 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/util/loop.hpp>
 
@@ -68,7 +69,7 @@ namespace hpx::parallel::detail {
     constexpr bool sequential_is_sorted(
         Iter first, Sent last, PredProj&& pred_projected)
     {
-        return sequential_is_sorted_t<ExPolicy>{}(
+        return sequential_is_sorted_t<policy_kind_t<ExPolicy>>{}(
             first, last, HPX_FORWARD(PredProj, pred_projected));
     }
 
@@ -77,7 +78,7 @@ namespace hpx::parallel::detail {
     Iter sequential_is_sorted(Iter part_begin, std::size_t part_size,
         Token& tok, PredProj& pred_projected)
     {
-        return sequential_is_sorted_t<ExPolicy>{}(
+        return sequential_is_sorted_t<policy_kind_t<ExPolicy>>{}(
             part_begin, part_size, tok, pred_projected);
     }
 
@@ -139,7 +140,7 @@ namespace hpx::parallel::detail {
     constexpr Iter sequential_is_sorted_until(
         Iter first, Sent last, PredProj&& pred_projected)
     {
-        return sequential_is_sorted_until_t<ExPolicy>{}(
+        return sequential_is_sorted_until_t<policy_kind_t<ExPolicy>>{}(
             first, last, HPX_FORWARD(PredProj, pred_projected));
     }
 
@@ -148,14 +149,14 @@ namespace hpx::parallel::detail {
     Iter sequential_is_sorted_until(std::size_t base_idx, Iter part_begin,
         std::size_t part_size, Token& tok, PredProj& pred_projected)
     {
-        return sequential_is_sorted_until_t<ExPolicy>{}(
+        return sequential_is_sorted_until_t<policy_kind_t<ExPolicy>>{}(
             base_idx, part_begin, part_size, tok, pred_projected);
     }
 
-    // Whether sequential_is_sorted_t<ExPolicy> called for the whole range
-    // [first, last) of Iter and Sent with PredProj runs an overload (which
-    // specializes this under its own condition). is_sorted calls
-    // is_sorted_sequential otherwise, which GCC
+    // Whether sequential_is_sorted_t<ExPolicy> (ExPolicy a policy kind, see
+    // policy_kind_t) called for the whole range [first, last) of Iter and Sent
+    // with PredProj runs an overload (which specializes this under its own
+    // condition). is_sorted calls is_sorted_sequential otherwise, which GCC
     // compiles better for narrow element types than the loop of the
     // dispatch point.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,

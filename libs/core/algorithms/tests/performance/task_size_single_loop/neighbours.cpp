@@ -33,6 +33,29 @@ namespace single_loop {
                         hpx::is_sorted(policy, d.ones.begin(), d.ones.end());
                     (void) sorted;
                 }),
+            make_loop("is_sorted_scalar", {.reads = input::ones},
+                [](auto const& policy, data& d) {
+                    bool const volatile sorted =
+                        hpx::is_sorted(policy, d.ones.begin(), d.ones.end(),
+                            [](double x, double y) { return x < y; });
+                    (void) sorted;
+                }),
+            make_loop("is_sorted_until", {.reads = input::ones},
+                [](auto const& policy, data& d) {
+                    bool const volatile sorted =
+                        hpx::is_sorted_until(policy, d.ones.begin(),
+                            d.ones.end()) == d.ones.end();
+                    (void) sorted;
+                }),
+            make_loop("is_sorted_until_scalar", {.reads = input::ones},
+                [](auto const& policy, data& d) {
+                    bool const volatile sorted =
+                        hpx::is_sorted_until(policy, d.ones.begin(),
+                            d.ones.end(), [](double x, double y) {
+                                return x < y;
+                            }) == d.ones.end();
+                    (void) sorted;
+                }),
             make_loop("is_heap", {.reads = input::ones},
                 [](auto const& policy, data& d) {
                     bool const volatile heap =

@@ -125,8 +125,40 @@ void test_partition_boundary(Policy base_policy)
     HPX_TEST(!hpx::is_sorted(policy, values.begin(), values.end()));
 }
 
+// seq and par take the kernel for a known comparison on a contiguous range,
+// not for a lambda or a projection (where the backend runs the kernels for
+// these policies at all)
+template <typename Policy>
+void test_kernel_is_taken()
+{
+    namespace detail = hpx::parallel::detail;
+    using kind = detail::policy_kind_t<Policy>;
+    using iterator = std::vector<int>::iterator;
+    auto lambda = [](int a, int b) { return a < b; };
+    auto negate = [](int a) { return -a; };
+    using less_projected =
+        hpx::parallel::util::invoke_projected<std::less<>, hpx::identity>;
+    using lambda_projected =
+        hpx::parallel::util::invoke_projected<decltype(lambda), hpx::identity>;
+    using negate_projected =
+        hpx::parallel::util::invoke_projected<std::less<>, decltype(negate)>;
+
+    if constexpr (detail::datapar_policy_takes_kernel_v<kind>)
+    {
+        static_assert(detail::is_sorted_takes_kernel<kind, iterator, iterator,
+            less_projected>::value);
+        static_assert(!detail::is_sorted_takes_kernel<kind, iterator, iterator,
+            lambda_projected>::value);
+        static_assert(!detail::is_sorted_takes_kernel<kind, iterator, iterator,
+            negate_projected>::value);
+    }
+}
+
 int hpx_main(hpx::program_options::variables_map&)
 {
+    test_kernel_is_taken<hpx::execution::sequenced_policy>();
+    test_kernel_is_taken<hpx::execution::parallel_policy>();
+
     test_contiguous_ranges(hpx::execution::simd);
     test_contiguous_ranges(hpx::execution::par_simd);
     test_scalar_fallbacks(hpx::execution::simd);

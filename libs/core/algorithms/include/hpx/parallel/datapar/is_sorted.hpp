@@ -66,18 +66,18 @@ namespace hpx::parallel::detail {
         }
     }
 
-    // Whether is_sorted and is_sorted_until called with ExPolicy on a range
-    // of Iter run the kernel. The vectorpack policies do where
-    // is_sorted_datapar_compatible allows it. The other policies do where
-    // the result can't differ from the scalar loop: a comparator known to
-    // order the values with < or > and an identity projection (compared
-    // lane-wise), on a range of a value type they run through the kernels
-    // (datapar_kernel_value_type_v), where the policy takes the kernels
-    // (datapar_policy_takes_kernel_v). Each comparison of two neighbours
-    // stands on its own, so a lane gives the same answer as the scalar loop,
-    // also for NaN. For these policies an admitted call must run the kernel:
-    // to_non_simd leaves them unchanged, so a fallback would select the same
-    // overload again.
+    // Whether is_sorted and is_sorted_until called with ExPolicy (a policy
+    // kind, see policy_kind_t) on a range of Iter run the kernel. The
+    // vectorpack policies do where is_sorted_datapar_compatible allows it.
+    // The other policies do where the result can't differ from the scalar
+    // loop: a comparator known to order the values with < or > and an
+    // identity projection (compared lane-wise), on a range of a value type
+    // they run through the kernels (datapar_kernel_value_type_v), where the
+    // policy takes the kernels (datapar_policy_takes_kernel_v). Each
+    // comparison of two neighbours stands on its own, so a lane gives the
+    // same answer as the scalar loop, also for NaN. For these policies an
+    // admitted call must run the kernel: to_non_simd leaves them unchanged,
+    // so a fallback would select the same overload again.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename PredProj>
     constexpr bool is_sorted_kernel_applies() noexcept
@@ -87,23 +87,12 @@ namespace hpx::parallel::detail {
         {
             return is_sorted_datapar_compatible<ExPolicy, Iter, PredProj>();
         }
-        else if constexpr (requires(std::decay_t<ExPolicy> const& policy) {
-                               policy.to_simd();
-                           })
+        else if constexpr (datapar_policy_takes_kernel_v<ExPolicy> &&
+            is_sorted_datapar_compatible<datapar_kernel_policy_t<ExPolicy>,
+                Iter, PredProj>())
         {
-            // (nested, datapar_kernel_policy_t is named only for policies
-            // that have a vectorpack counterpart)
-            if constexpr (datapar_policy_takes_kernel_v<ExPolicy> &&
-                is_sorted_datapar_compatible<datapar_kernel_policy_t<ExPolicy>,
-                    Iter, PredProj>())
-            {
-                return datapar_kernel_value_type_v<std::iter_value_t<Iter>,
-                    traits::policy_datapar_backend_t<ExPolicy>>;
-            }
-            else
-            {
-                return false;
-            }
+            return datapar_kernel_value_type_v<std::iter_value_t<Iter>,
+                traits::policy_datapar_backend_t<ExPolicy>>;
         }
         else
         {

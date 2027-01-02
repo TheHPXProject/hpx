@@ -314,7 +314,7 @@ namespace hpx::parallel {
                 // the overload of the dispatch point where it applies, the
                 // loop of is_sorted_sequential otherwise (see
                 // is_sorted_takes_kernel)
-                if constexpr (is_sorted_takes_kernel<std::decay_t<ExPolicy>,
+                if constexpr (is_sorted_takes_kernel<policy_kind_t<ExPolicy>,
                                   FwdIter_, Sent_,
                                   util::invoke_projected<Pred, Proj>>::value)
                 {
