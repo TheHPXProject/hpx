@@ -70,8 +70,10 @@ namespace hpx::util::batch_environments::detail {
             // NOLINTNEXTLINE(bugprone-assignment-in-if-condition)
             else if ((var = std::getenv("FLIB_AFFINITY_ON_PROCESS")) != nullptr)
             {
+                // the tokenizer refers to the string, it doesn't copy it
+                std::string const cores(var);
                 hpx::string_util::char_separator<char> sep(",");
-                hpx::string_util::tokenizer tok(std::string(var), sep);
+                hpx::string_util::tokenizer tok(cores, sep);
                 num_threads_ = static_cast<std::size_t>(
                     std::distance(std::begin(tok), std::end(tok)));
             }
