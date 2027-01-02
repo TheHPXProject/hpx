@@ -15,14 +15,17 @@
 #include <hpx/iostream.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <atomic>
 #include <string>
 
-bool a_ctor = false;
-bool a_dtor = false;
-bool b_ctor = false;
-bool b_dtor = false;
-bool c_ctor = false;
-bool c_dtor = false;
+#include "wait_for_destructors.hpp"
+
+std::atomic<bool> a_ctor(false);
+std::atomic<bool> a_dtor(false);
+std::atomic<bool> b_ctor(false);
+std::atomic<bool> b_dtor(false);
+std::atomic<bool> c_ctor(false);
+std::atomic<bool> c_dtor(false);
 
 ///////////////////////////////////////////////////////////////////////////////
 // Abstract
@@ -228,9 +231,7 @@ int main()
         HPX_TEST_EQ(obj.test0(), "C");
     }
 
-    // Make sure AGAS kicked in...
-    hpx::agas::garbage_collect();
-    hpx::this_thread::yield();
+    wait_for_destructors(a_dtor, b_dtor, c_dtor);
 
     HPX_TEST(a_ctor);
     HPX_TEST(a_dtor);
@@ -250,9 +251,7 @@ int main()
         HPX_TEST_EQ(obj.test1(), "C");
     }
 
-    // Make sure AGAS kicked in...
-    hpx::agas::garbage_collect();
-    hpx::this_thread::yield();
+    wait_for_destructors(a_dtor, b_dtor, c_dtor);
 
     HPX_TEST(a_ctor);
     HPX_TEST(a_dtor);
@@ -273,9 +272,7 @@ int main()
         HPX_TEST_EQ(obj.test2(), "C");
     }
 
-    // Make sure AGAS kicked in...
-    hpx::agas::garbage_collect();
-    hpx::this_thread::yield();
+    wait_for_destructors(a_dtor, b_dtor, c_dtor);
 
     HPX_TEST(a_ctor);
     HPX_TEST(a_dtor);
