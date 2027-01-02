@@ -13,6 +13,7 @@
 #if defined(HPX_COMMAND_LINE_HANDLING_HAVE_JSON_CONFIGURATION_FILES)
 
 #include <hpx/command_line_handling_local/parse_command_line_local.hpp>
+#include <hpx/modules/program_options.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
@@ -21,9 +22,12 @@
 
 namespace hpx::local::detail {
 
+    // Reads the options from a JSON file. The given descriptions tell how an
+    // option that is true or false in the file has to be spelled.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::string>
-    read_json_config_file_options(
-        std::string const& filename, util::commandline_error_mode error_mode);
+    read_json_config_file_options(std::string const& filename,
+        hpx::program_options::options_description const& desc,
+        util::commandline_error_mode error_mode);
 
 }    // namespace hpx::local::detail
 

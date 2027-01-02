@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <functional>
@@ -144,12 +145,12 @@ namespace hpx::lcos {
         {
             using list_type = std::set<std::size_t>;
 
-            typename table_type::iterator table_it(barriers_.find(images));
             typename list_type::iterator const image_it(images.find(image_id_));
 
             // Is current image in the input list?
             if (image_it != images.end())
             {
+                auto table_it = barriers_.find(images);
                 // Does the barrier for the input list non-exist?
                 if (table_it == barriers_.end())
                 {
@@ -182,9 +183,7 @@ namespace hpx::lcos {
         /// Synchronizes the images in the given vector.
         void sync_images(std::vector<std::size_t> const& input_images) const
         {
-            std::set<std::size_t> images(
-                input_images.begin(), input_images.end());
-            sync_images(images);
+            sync_images(input_images.begin(), input_images.end());
         }
 
         /// Synchronizes the images in the given iterator range.
@@ -192,6 +191,17 @@ namespace hpx::lcos {
         typename std::enable_if<std::input_iterator<Iterator>>::type
         sync_images(Iterator begin, Iterator end) const
         {
+            if constexpr (std::forward_iterator<Iterator>)
+            {
+                if (std::find_if(begin, end, [this](auto&& image) {
+                        return static_cast<std::size_t>(HPX_FORWARD(
+                                   decltype(image), image)) == image_id_;
+                    }) == end)
+                {
+                    return;
+                }
+            }
+
             std::set<std::size_t> images(begin, end);
             sync_images(images);
         }
@@ -202,7 +212,12 @@ namespace hpx::lcos {
             util::all_of<typename std::is_integral<I>::type...>::value>::type
         sync_images(I... i)
         {
-            std::set<std::size_t> images = {(std::size_t) i...};
+            if (!((static_cast<std::size_t>(i) == image_id_) || ...))
+            {
+                return;
+            }
+
+            std::set<std::size_t> images = {static_cast<std::size_t>(i)...};
             sync_images(images);
         }
 
@@ -214,12 +229,12 @@ namespace hpx::lcos {
         {
             using list_type = std::set<std::size_t>;
 
-            typename table_type::iterator table_it(barriers_.find(images));
             typename list_type::iterator image_it(images.find(image_id_));
 
             // Is current image in the input list?
             if (image_it != images.end())
             {
+                auto table_it = barriers_.find(images);
                 // Does the barrier for the input list non-exist?
                 if (table_it == barriers_.end())
                 {
@@ -248,9 +263,8 @@ namespace hpx::lcos {
         hpx::future<void> sync_images(hpx::launch::async_policy const& policy,
             std::vector<std::size_t> const& input_images) const
         {
-            std::set<std::size_t> images(
-                input_images.begin(), input_images.end());
-            return sync_images(policy, images);
+            return sync_images(
+                policy, input_images.begin(), input_images.end());
         }
 
         /// Asynchronously synchronizes the images in the given iterator range.
@@ -260,6 +274,17 @@ namespace hpx::lcos {
         sync_images(hpx::launch::async_policy const& policy, Iterator begin,
             Iterator end) const
         {
+            if constexpr (std::forward_iterator<Iterator>)
+            {
+                if (std::find_if(begin, end, [this](auto&& image) {
+                        return static_cast<std::size_t>(HPX_FORWARD(
+                                   decltype(image), image)) == image_id_;
+                    }) == end)
+                {
+                    return hpx::make_ready_future();
+                }
+            }
+
             std::set<std::size_t> images(begin, end);
             return sync_images(policy, images);
         }
@@ -271,7 +296,12 @@ namespace hpx::lcos {
             hpx::future<void>>::type
         sync_images(hpx::launch::async_policy const& policy, I... i) const
         {
-            std::set<std::size_t> images = {(std::size_t) i...};
+            if (!((static_cast<std::size_t>(i) == image_id_) || ...))
+            {
+                return hpx::make_ready_future();
+            }
+
+            std::set<std::size_t> images = {static_cast<std::size_t>(i)...};
             return sync_images(policy, images);
         }
 

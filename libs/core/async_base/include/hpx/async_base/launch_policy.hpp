@@ -626,3 +626,62 @@ namespace hpx {
     }
     /// \endcond
 }    // namespace hpx
+
+namespace hpx::traits {
+
+    // A launch policy saves its mode, priority, stack size and scheduling
+    // hint (policy_holder_base::save); select_policy doesn't save its
+    // predicate. The executors that hold a policy answer as it does.
+    template <>
+    struct needs_preprocessing<hpx::detail::policy_holder_base>
+      : std::false_type
+    {
+    };
+
+    template <typename Derived>
+    struct needs_preprocessing<hpx::detail::policy_holder<Derived>>
+      : std::false_type
+    {
+    };
+
+    template <>
+    struct needs_preprocessing<hpx::launch> : std::false_type
+    {
+    };
+
+    template <>
+    struct needs_preprocessing<hpx::detail::async_policy> : std::false_type
+    {
+    };
+
+    template <>
+    struct needs_preprocessing<hpx::detail::task_policy> : std::false_type
+    {
+    };
+
+    template <>
+    struct needs_preprocessing<hpx::detail::fork_policy> : std::false_type
+    {
+    };
+
+    template <>
+    struct needs_preprocessing<hpx::detail::sync_policy> : std::false_type
+    {
+    };
+
+    template <>
+    struct needs_preprocessing<hpx::detail::deferred_policy> : std::false_type
+    {
+    };
+
+    template <>
+    struct needs_preprocessing<hpx::detail::apply_policy> : std::false_type
+    {
+    };
+
+    template <typename Pred>
+    struct needs_preprocessing<hpx::detail::select_policy<Pred>>
+      : std::false_type
+    {
+    };
+}    // namespace hpx::traits

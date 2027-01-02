@@ -10,6 +10,8 @@ set(tests
     supervision_await_terminal_shutdown
     supervision_check_activity
     supervision_check_admission
+    supervision_delivery_order
+    supervision_failure_detection_timeout
     supervision_observer_disconnected
     supervision_reentrant_callbacks
     supervision_remove_target
@@ -22,6 +24,15 @@ set(supervision_await_terminal_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
 set(supervision_await_terminal_shutdown_PARAMETERS THREADS_PER_LOCALITY 4)
 set(supervision_check_activity_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4)
 set(supervision_check_admission_PARAMETERS THREADS_PER_LOCALITY 4)
+set(supervision_delivery_order_PARAMETERS THREADS_PER_LOCALITY 4)
+
+# the timeout the test expects on every locality (configured_timeout in the
+# test)
+set(supervision_failure_detection_timeout_PARAMETERS
+    LOCALITIES 2 THREADS_PER_LOCALITY 4
+    --hpx:ini=hpx.supervision.failure_detection_timeout=4321
+)
+
 set(supervision_observer_disconnected_PARAMETERS LOCALITIES 2
                                                  THREADS_PER_LOCALITY 4
 )
@@ -43,7 +54,7 @@ endif()
 
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   set(tests ${tests} supervision_observer_force_disconnect
-            supervision_observer_killed
+            supervision_observer_killed supervision_observer_lost_before_reply
   )
 
   # add executable needed for the supervision_observer_force_disconnect test
@@ -78,6 +89,20 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
       --hpx:ini=hpx.parcel.bootstrap=tcp
   )
   set(supervision_observer_killed_FLAGS DEPENDENCIES process_component)
+
+  # an observer whose locality is killed before it answers the notification
+  # of the target's current state, node faults not tolerated
+  set(supervision_observer_lost_before_reply_PARAMETERS
+      RUN_SERIAL
+      THREADS_PER_LOCALITY 4
+      --launch=$<TARGET_FILE:supervision_observer_force_disconnect_worker>
+      # Force use of the TCP parcelport
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+  set(supervision_observer_lost_before_reply_FLAGS
+      DEPENDENCIES process_component
+  )
   # cmake-format: on
 
   # A leaving locality whose observer never answers still leaves
@@ -154,6 +179,10 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   )
   add_hpx_pseudo_dependencies(
     tests.unit.modules.supervision.supervision_observer_killed
+    supervision_observer_force_disconnect_worker
+  )
+  add_hpx_pseudo_dependencies(
+    tests.unit.modules.supervision.supervision_observer_lost_before_reply
     supervision_observer_force_disconnect_worker
   )
 

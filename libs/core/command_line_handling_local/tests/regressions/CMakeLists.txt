@@ -5,7 +5,7 @@
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 set(tests ignore_aliases_local ini_options_over_config_file
-          queuing_options_7743
+          invalid_numeric_options queuing_options_7743 unknown_options_local
 )
 
 set(ignore_aliases_local_PARAMETERS "-wobble=1")

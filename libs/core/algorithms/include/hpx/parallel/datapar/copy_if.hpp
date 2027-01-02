@@ -17,15 +17,19 @@
 #include <hpx/parallel/algorithms/detail/copy_if.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
+#include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/datapar/loop.hpp>
 #include <hpx/parallel/datapar/zip_iterator.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
-#include <concepts>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <iterator>
+#include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -57,6 +61,54 @@ namespace hpx::parallel::detail {
     inline constexpr bool is_copy_if_datapar_compatible_v =
         is_copy_if_datapar_compatible_impl_v<Pred, Proj, Vector>;
 
+    template <typename T, typename Proj, typename Pred>
+    constexpr decltype(auto) datapar_copy_if_pack_predicate(Pred&& pred)
+    {
+        using pred_type = std::unwrap_ref_decay_t<Pred>;
+        if constexpr (datapar_identity_v<Proj> &&
+            datapar_wrapped_bound_comparison<pred_type, T>())
+        {
+            pred_type const& comparison = pred;
+            return datapar_unary_pack_function<T>(comparison);
+        }
+        else
+            return HPX_FORWARD(Pred, pred);
+    }
+
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+        typename Pred, typename Proj>
+    constexpr bool datapar_copy_if_auto_applies() noexcept
+    {
+        if constexpr (!hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
+            datapar_policy_takes_kernel_v<ExPolicy> &&
+            std::contiguous_iterator<Iter> &&
+            std::is_same_v<std::remove_cvref_t<Proj>, hpx::identity>)
+        {
+            using value_type = std::iter_value_t<Iter>;
+            using pred_type = std::unwrap_ref_decay_t<Pred>;
+            using backend = traits::policy_datapar_backend_t<ExPolicy>;
+            if constexpr (!std::is_volatile_v<std::remove_reference_t<
+                              std::iter_reference_t<Iter>>> &&
+                datapar_kernel_value_type_v<value_type, backend> &&
+                util::detail::iterator_datapar_compatible_v<Iter, backend> &&
+                (datapar_wrapped_bound_comparison<pred_type, value_type>() ||
+                    hpx::traits::is_simd_safe_v<pred_type, value_type>) )
+            {
+                using pack =
+                    traits::datapar_pack_t<datapar_kernel_packs_t<ExPolicy>,
+                        value_type>;
+                // Native measurements favor keeping two-lane copy_if
+                // kernels even without compression, unlike remove.
+                return traits::vector_pack_size_v<pack> > 1 &&
+                    is_copy_if_datapar_compatible_v<
+                        decltype(datapar_copy_if_pack_predicate<value_type,
+                            Proj>(std::declval<Pred>())),
+                        Proj, pack>;
+            }
+        }
+        return false;
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct datapar_copy_if
@@ -72,14 +124,12 @@ namespace hpx::parallel::detail {
                     HPX_MOVE(first), HPX_MOVE(dest)};
             }
 
-            using policy_t = std::decay_t<ExPolicy>;
-            constexpr std::size_t lanes =
-                hpx::execution::policy_traits<policy_t>::num_lanes;
             using value_type =
                 typename std::iterator_traits<InIter1>::value_type;
 
             constexpr bool can_vectorize_values =
-                is_vectorizable_value_type_v<value_type>;
+                is_vectorizable_value_type_v<value_type,
+                    traits::policy_datapar_backend_t<ExPolicy>>;
 
             if constexpr (!can_vectorize_values)
             {
@@ -91,8 +141,8 @@ namespace hpx::parallel::detail {
             }
             else
             {
-                using vector_type =
-                    traits::vector_pack_type_t<value_type, lanes>;
+                using vector_type = traits::datapar_pack_t<
+                    traits::policy_datapar_packs_t<ExPolicy>, value_type>;
                 constexpr std::size_t num_lanes =
                     traits::vector_pack_size_v<vector_type>;
 
@@ -123,6 +173,35 @@ namespace hpx::parallel::detail {
                             for (std::size_t i = 0; i != num_lanes; ++i)
                             {
                                 *dest++ = *std::next(first, i);
+                            }
+                        }
+                        else if constexpr (std::contiguous_iterator<InIter1> &&
+                            std::contiguous_iterator<OutIter> &&
+                            std::is_same_v<std::iter_reference_t<OutIter>,
+                                value_type&> &&
+                            !std::is_volatile_v<std::remove_reference_t<
+                                std::iter_reference_t<InIter1>>> &&
+                            num_lanes >= 4 &&
+                            traits::vector_pack_compresses_v<vector_type> &&
+                            std::is_same_v<decltype(msk),
+                                traits::vector_pack_mask_type_t<vector_type>>)
+                        {
+                            if (traits::any_of(msk))
+                            {
+                                auto const values = [&] {
+                                    if constexpr (std::is_same_v<
+                                                      std::decay_t<Proj>,
+                                                      hpx::identity>)
+                                        return v;
+                                    else
+                                        return traits::vector_pack_load<
+                                            vector_type,
+                                            value_type>::unaligned(first);
+                                }();
+                                auto* const out = std::to_address(dest);
+                                dest += traits::vector_pack_compress_store(
+                                            values, msk, out) -
+                                    out;
                             }
                         }
                         else if (traits::any_of(msk))
@@ -164,16 +243,13 @@ namespace hpx::parallel::detail {
                 return 0;
             }
 
-            using policy_t = std::decay_t<ExPolicy>;
-            constexpr std::size_t lanes =
-                hpx::execution::policy_traits<policy_t>::num_lanes;
-
             using Iter1 = typename hpx::tuple_element<0,
                 typename ZipIter::iterator_tuple_type>::type;
             using value_type = typename std::iterator_traits<Iter1>::value_type;
 
             constexpr bool can_vectorize_values =
-                is_vectorizable_value_type_v<value_type>;
+                is_vectorizable_value_type_v<value_type,
+                    traits::policy_datapar_backend_t<ExPolicy>>;
 
             if constexpr (!can_vectorize_values)
             {
@@ -186,8 +262,8 @@ namespace hpx::parallel::detail {
             }
             else
             {
-                using vector_type =
-                    traits::vector_pack_type_t<value_type, lanes>;
+                using vector_type = traits::datapar_pack_t<
+                    traits::policy_datapar_packs_t<ExPolicy>, value_type>;
                 constexpr std::size_t num_lanes =
                     traits::vector_pack_size_v<vector_type>;
 
@@ -267,7 +343,9 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter1,
         typename InIter2, typename OutIter, typename Pred, typename Proj>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            (std::sized_sentinel_for<InIter2, InIter1> &&
+                datapar_copy_if_auto_applies<ExPolicy, InIter1, Pred, Proj>()))
     constexpr util::in_out_result<InIter1, OutIter> hpx_invoke(
         sequential_copy_if_t<ExPolicy>, InIter1 first, InIter2 last,
         OutIter dest, Pred&& pred, Proj&& proj)
@@ -277,9 +355,18 @@ namespace hpx::parallel::detail {
             hpx::traits::is_contiguous_iterator_v<std::decay_t<InIter1>>;
 
         constexpr bool is_datapar_compatible =
-            hpx::parallel::util::detail::iterator_datapar_compatible_v<InIter1>;
+            hpx::parallel::util::detail::iterator_datapar_compatible_v<InIter1,
+                traits::policy_datapar_backend_t<ExPolicy>>;
 
-        if constexpr (is_contiguous && is_datapar_compatible)
+        if constexpr (!hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        {
+            return datapar_copy_if<datapar_kernel_policy_t<ExPolicy>>::call(
+                first, last, dest,
+                datapar_copy_if_pack_predicate<std::iter_value_t<InIter1>,
+                    Proj>(HPX_FORWARD(Pred, pred)),
+                HPX_FORWARD(Proj, proj));
+        }
+        else if constexpr (is_contiguous && is_datapar_compatible)
         {
             return datapar_copy_if<ExPolicy>::call(first, last, dest,
                 HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
@@ -297,7 +384,10 @@ namespace hpx::parallel::detail {
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIter,
         typename Pred, typename Proj>
-        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
+            datapar_copy_if_auto_applies<ExPolicy,
+                hpx::tuple_element_t<0, typename ZipIter::iterator_tuple_type>,
+                Pred, Proj>())
     constexpr std::size_t hpx_invoke(sequential_copy_if_t<ExPolicy>,
         ZipIter part_begin, std::size_t part_size, Pred&& pred, Proj&& proj)
     {
@@ -309,9 +399,18 @@ namespace hpx::parallel::detail {
             hpx::traits::is_contiguous_iterator_v<std::decay_t<Iter1>>;
 
         constexpr bool is_datapar_compatible =
-            hpx::parallel::util::detail::iterator_datapar_compatible_v<Iter1>;
+            hpx::parallel::util::detail::iterator_datapar_compatible_v<Iter1,
+                traits::policy_datapar_backend_t<ExPolicy>>;
 
-        if constexpr (is_contiguous && is_datapar_compatible)
+        if constexpr (!hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+        {
+            return datapar_copy_if<datapar_kernel_policy_t<ExPolicy>>::call(
+                part_begin, part_size,
+                datapar_copy_if_pack_predicate<std::iter_value_t<Iter1>, Proj>(
+                    HPX_FORWARD(Pred, pred)),
+                HPX_FORWARD(Proj, proj));
+        }
+        else if constexpr (is_contiguous && is_datapar_compatible)
         {
             return datapar_copy_if<ExPolicy>::call(part_begin, part_size,
                 HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));

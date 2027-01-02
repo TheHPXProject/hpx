@@ -141,8 +141,6 @@ void test_killed_observer_is_dropped(hpx::id_type const& observer_process,
     }
 
     hpx::id_type const target = make_test_target();
-    hpx::supervision::publish_event(hpx::launch::sync, tracking_locality,
-        target, hpx::supervision::event::started);
 
     // an observer living on the console, which stays connected
     auto const running_seen = std::make_shared<std::atomic<std::size_t>>(0);
@@ -161,6 +159,18 @@ void test_killed_observer_is_dropped(hpx::id_type const& observer_process,
     constexpr register_observer_here_action register_here;
     hpx::id_type const dropped_handle =
         register_here(observer_locality, tracking_locality, target);
+
+    // The target is started only now that both observers are registered:
+    // publish_event waits until the event was delivered to all observers,
+    // so nothing sent to the observer that is killed below is still waiting
+    // for its reply. An observer registered for a target that has published
+    // already gets the current state in a notification that isn't waited
+    // for, and the next event for the target is delivered to that observer
+    // only after it. Killed after receiving it but before replying, the
+    // observer would never complete it, and the publish_event below would
+    // wait for good.
+    hpx::supervision::publish_event(hpx::launch::sync, tracking_locality,
+        target, hpx::supervision::event::started);
 
     // kill the observer's locality, without telling anybody, and wait until
     // its process is gone

@@ -18,6 +18,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -33,6 +34,8 @@ namespace hpx::components {
                   : enabled_(false)
                   , instance_count_(0)
                   , deleter_(nullptr)
+                  , saver_(nullptr)
+                  , loader_(nullptr)
                 {
                 }
 
@@ -43,6 +46,8 @@ namespace hpx::components {
                   : enabled_(false)
                   , instance_count_(0)
                   , deleter_(nullptr)
+                  , saver_(nullptr)
+                  , loader_(nullptr)
                 {
                 }
 
@@ -51,6 +56,8 @@ namespace hpx::components {
                 bool enabled_;
                 util::atomic_count instance_count_;
                 component_deleter_type deleter_;
+                component_saver_type saver_;
+                component_loader_type loader_;
             };
 
         private:
@@ -125,6 +132,16 @@ namespace hpx::components {
         return detail::component_database::get_entry(type).deleter_;
     }
 
+    component_saver_type& saver(component_type type)
+    {
+        return detail::component_database::get_entry(type).saver_;
+    }
+
+    component_loader_type& loader(component_type type)
+    {
+        return detail::component_database::get_entry(type).loader_;
+    }
+
     bool enumerate_instance_counts(
         hpx::move_only_function<bool(component_type)> const& f)
     {
@@ -154,6 +171,27 @@ namespace hpx::components {
             "component_host",                     /* 13 */
         };
     }    // namespace detail
+
+    std::string detail::encode_component_name(char const* type_name)
+    {
+        constexpr char hex_digits[] = "0123456789abcdef";
+
+        std::string result;
+        for (unsigned char const c : std::string_view(type_name))
+        {
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+            {
+                result += static_cast<char>(c);
+            }
+            else
+            {
+                result += '_';
+                result += hex_digits[c >> 4];
+                result += hex_digits[c & 0xf];
+            }
+        }
+        return result;
+    }
 
     // Return the string representation for a given component type id
     std::string get_component_type_name(std::int32_t type)

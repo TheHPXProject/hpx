@@ -124,6 +124,13 @@ comes from the packets, which can be calculated using `LCI_SERVER_NUM_PKTS x LCI
 In addition, users can tune the following command-line options
 when using the LCI parcelport to get better performance.
 
+.. option:: --hpx:ini=hpx.parcel.lci.flush_timeout=<milliseconds>
+
+   How long shutdown waits for parcels while no send completes, e.g. as a peer
+   has stopped responding. After that they are given up. ``0`` waits without a
+   limit. The default value is ``30000``, values above ``600000`` are limited to
+   that.
+
 .. option:: --hpx:ini=hpx.parcel.lci.ndevices=<int>
 
    The number of LCI devices to use. The default value is 2.

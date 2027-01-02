@@ -467,16 +467,16 @@ namespace hpx::lcos::detail {
             shared_state_->wait(ec);
         }
 
-        // Effects: none if the shared state contains a deferred function
-        //          (30.6.8), otherwise blocks until the shared state is ready
-        //          or until the absolute timeout (30.2.4) specified by
-        //          abs_time has expired.
+        // Effects: If the shared state contains a deferred function or a task
+        //          that has not started, it is executed on the calling thread.
+        //          Otherwise, blocks until the shared state is ready or until
+        //          the absolute timeout specified by abs_time has expired.
+        //          Execution of deferred or not-yet-started work is not bounded
+        //          by abs_time and can make this call return after that time.
         // Returns:
-        //   - future_status::deferred if the shared state contains a deferred
-        //     function.
         //   - future_status::ready if the shared state is ready.
         //   - future_status::timeout if the function is returning because the
-        //     absolute timeout (30.2.4) specified by abs_time has expired.
+        //     absolute timeout specified by abs_time has expired.
         // Throws: timeout-related exceptions (30.2.4).
         hpx::future_status wait_until(
             hpx::chrono::steady_time_point const& abs_time,
@@ -492,16 +492,16 @@ namespace hpx::lcos::detail {
             return shared_state_->wait_until(abs_time.value(), ec);
         }
 
-        // Effects: none if the shared state contains a deferred function
-        //          (30.6.8), otherwise blocks until the shared state is ready
-        //          or until the relative timeout (30.2.4) specified by
-        //          rel_time has expired.
+        // Effects: If the shared state contains a deferred function or a task
+        //          that has not started, it is executed on the calling thread.
+        //          Otherwise, blocks until the shared state is ready or until
+        //          the relative timeout specified by rel_time has expired.
+        //          Execution of deferred or not-yet-started work is not bounded
+        //          by rel_time and can make this call return after that time.
         // Returns:
-        //   - future_status::deferred if the shared state contains a deferred
-        //     function.
         //   - future_status::ready if the shared state is ready.
         //   - future_status::timeout if the function is returning because the
-        //     relative timeout (30.2.4) specified by rel_time has expired.
+        //     relative timeout specified by rel_time has expired.
         // Throws: timeout-related exceptions (30.2.4).
         hpx::future_status wait_for(
             hpx::chrono::steady_duration const& rel_time,

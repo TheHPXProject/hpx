@@ -15,12 +15,14 @@
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/tuning/tuning_table.hpp>
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <optional>
 #include <string>
 #include <vector>
+#endif
 
 namespace hpx::tuning {
 

@@ -57,8 +57,8 @@ namespace hpx::parcelset::policies::mpi {
                     (std::max) (min_header_receives, size * 2));
             }
 
-            std::size_t const buf_size =
-                pp_.get_zero_copy_serialization_threshold();
+            std::size_t const buf_size = header::get_max_header_size(
+                pp_.get_zero_copy_serialization_threshold());
 
             hdr_requests_.assign(num_slots, MPI_REQUEST_NULL);
             header_buffers_.resize(num_slots);
@@ -196,17 +196,21 @@ namespace hpx::parcelset::policies::mpi {
                     util::mpi_environment::check_mpi_error(
                         l, HPX_CURRENT_SOURCE_LOCATION(), count_ret);
 
-                    std::vector<char> recv_header(
-                        header_buffers_[index].begin(),
-                        header_buffers_[index].begin() + recv_size);
+                    HPX_ASSERT(recv_size > 0 &&
+                        static_cast<std::size_t>(recv_size) <=
+                            header_buffers_[index].size());
+
+                    // the connection copies what it needs out of the header
+                    // buffer, which can then take the next header
+                    auto connection = std::make_shared<connection_type>(
+                        status.MPI_SOURCE, header_buffers_[index].data(), pp_);
 
                     post_header(l, static_cast<std::size_t>(index));
 
                     l.unlock();
                     header_lock.unlock();
 
-                    return std::make_shared<connection_type>(
-                        status.MPI_SOURCE, HPX_MOVE(recv_header), pp_);
+                    return connection;
                 }
             }
 

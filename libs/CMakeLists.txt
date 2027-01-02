@@ -585,15 +585,15 @@ if(MSVC AND HPX_COROUTINES_WITH_SWAP_CONTEXT_EMULATION)
   target_link_options(hpx_core PRIVATE "/EXPORT:switch_to_fiber")
 endif()
 
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "EVE")
+if("EVE" IN_LIST HPX_DATAPAR_BACKENDS)
   target_link_libraries(hpx_core PUBLIC eve::eve)
 endif()
 
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "SVE")
+if("SVE" IN_LIST HPX_DATAPAR_BACKENDS)
   target_link_libraries(hpx_core PUBLIC SVE::sve)
 endif()
 
-if("${HPX_WITH_DATAPAR_BACKEND}" STREQUAL "RVV")
+if("RVV" IN_LIST HPX_DATAPAR_BACKENDS)
   target_link_libraries(hpx_core PUBLIC RVV::rvv)
 endif()
 
@@ -657,5 +657,7 @@ endif()
 if(("${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU") OR ("${CMAKE_CXX_COMPILER_ID}"
                                                    STREQUAL "Clang")
 )
-  target_compile_definitions(hpx_core PUBLIC _GLIBCXX_USE_TBB_PAR_BACKEND=0)
+  target_compile_definitions(
+    hpx_public_flags INTERFACE _GLIBCXX_USE_TBB_PAR_BACKEND=0
+  )
 endif()

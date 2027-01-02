@@ -168,7 +168,8 @@ void test_tuner_settings()
 
     auto const adaptive = tuning::derive_tuner_settings(m, "adaptive-spin");
     HPX_TEST_EQ(adaptive.size(), std::size_t(1));
-    HPX_TEST_EQ(find(adaptive, "hpx.scheduler_tuner.wake_cost").value,
+    HPX_TEST_EQ(
+        find(adaptive, "hpx.scheduler_tuner.adaptive-spin.wake_cost").value,
         std::string("75.8"));
     HPX_TEST(!adaptive.front().is_default);
 
@@ -199,7 +200,7 @@ void test_break_even()
             m.spin.spinning_cores = 31;
         }
         return find(tuning::derive_tuner_settings(m, "adaptive-spin"),
-            "hpx.scheduler_tuner.wake_cost");
+            "hpx.scheduler_tuner.adaptive-spin.wake_cost");
     };
 
     // a fast wake up at the smallest weight (7.3 us, 0.10: 73 us) is priced
@@ -238,10 +239,10 @@ void test_break_even()
     no_minimum.min_spin_weight = 0.0;
     auto const s =
         tuning::derive_tuner_settings(m, "adaptive-spin", no_minimum);
-    HPX_TEST_EQ(
-        find(s, "hpx.scheduler_tuner.spin_weight").value, std::string("0.01"));
-    HPX_TEST_EQ(
-        find(s, "hpx.scheduler_tuner.wake_cost").value, std::string("4.0"));
+    HPX_TEST_EQ(find(s, "hpx.scheduler_tuner.adaptive-spin.spin_weight").value,
+        std::string("0.01"));
+    HPX_TEST_EQ(find(s, "hpx.scheduler_tuner.adaptive-spin.wake_cost").value,
+        std::string("4.0"));
 }
 
 // the spin weight: the larger significant slowdown of one neighbouring core
@@ -258,19 +259,19 @@ void test_spin_weight()
     m.spin.sibling_p = 0.0001;
     m.spin.spinning_cores = 31;
     auto const s = tuning::derive_tuner_settings(m, "adaptive-spin");
-    HPX_TEST_EQ(
-        find(s, "hpx.scheduler_tuner.spin_weight").value, std::string("0.31"));
+    HPX_TEST_EQ(find(s, "hpx.scheduler_tuner.adaptive-spin.spin_weight").value,
+        std::string("0.31"));
 
     // a slowdown the rank test doesn't tell from the variation doesn't count
     m.spin.all_others_p = 0.2;
     m.spin.neighbour = 0.12;
     HPX_TEST_EQ(find(tuning::derive_tuner_settings(m, "adaptive-spin"),
-                    "hpx.scheduler_tuner.spin_weight")
+                    "hpx.scheduler_tuner.adaptive-spin.spin_weight")
                     .value,
         std::string("0.12"));
     m.spin.neighbour_p = 0.3;
     HPX_TEST_EQ(find(tuning::derive_tuner_settings(m, "adaptive-spin"),
-                    "hpx.scheduler_tuner.spin_weight")
+                    "hpx.scheduler_tuner.adaptive-spin.spin_weight")
                     .value,
         std::string("0.10"));
 
@@ -279,14 +280,14 @@ void test_spin_weight()
     m.spin.all_others_p = 0.01;
     auto const floor = tuning::derive_tuner_settings(m, "adaptive-spin");
     tuning::tuned_setting const w =
-        find(floor, "hpx.scheduler_tuner.spin_weight");
+        find(floor, "hpx.scheduler_tuner.adaptive-spin.spin_weight");
     HPX_TEST_EQ(w.value, std::string("0.10"));
     HPX_TEST(w.reason.find("at least 0.10") != std::string::npos);
 
     tuning::tuner_rule_options options;
     options.min_spin_weight = 0.0;
     HPX_TEST_EQ(find(tuning::derive_tuner_settings(m, "adaptive-spin", options),
-                    "hpx.scheduler_tuner.spin_weight")
+                    "hpx.scheduler_tuner.adaptive-spin.spin_weight")
                     .value,
         std::string("0.02"));
 
@@ -295,7 +296,8 @@ void test_spin_weight()
     for (auto const& setting :
         tuning::derive_tuner_settings(none, "adaptive-spin"))
     {
-        HPX_TEST(setting.key != "hpx.scheduler_tuner.spin_weight");
+        HPX_TEST(
+            setting.key != "hpx.scheduler_tuner.adaptive-spin.spin_weight");
     }
 }
 

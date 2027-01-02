@@ -10,8 +10,8 @@ Testing |hpx|
 =============
 
 To ensure correctness of |hpx|, we ship a large variety of unit and regression
-tests. The tests are driven by the |ctest|_ tool and are executed automatically 
-on each commit to the |hpx| |hpx_github|_ repository. In addition, it is encouraged 
+tests. The tests are driven by the |ctest|_ tool and are executed automatically
+for each pull request to the |hpx| |hpx_github|_ repository. In addition, it is encouraged
 to run the test suite manually to ensure proper operation on your target system. 
 If a test fails for your platform, we highly recommend submitting an issue on our 
 |hpx_github_issues|_ tracker with detailed information about the target system.

@@ -14,6 +14,7 @@
 #include <hpx/modules/errors.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <cstdint>
 #include <exception>
 #include <system_error>
 #endif
@@ -70,4 +71,71 @@ namespace hpx::parcelset {
     ///           empty \a e.
     HPX_CXX_EXPORT HPX_EXPORT bool is_locality_lost_error(
         std::exception_ptr const& e) noexcept;
+
+    namespace detail {
+
+        // The id of the locality that is lost, attached to the error made
+        // for a call to it (see with_lost_locality()).
+        //
+        // This tag must NOT be serialized: do not add it to the information
+        // that serialize_exception.cpp (in runtime_local) sends with an
+        // exception. is_locality_lost_error(e, locality_id) relies on it
+        // being known only on the locality that made the error. An error
+        // that came back from another locality, e.g. because that locality
+        // lost a third one, must never claim that the locality it came from
+        // is lost.
+        //
+        // Defined in libs/full, so it is exported with HPX_CXX_EXPORT (the
+        // default, HPX_CXX_CORE_EXPORT, exports only from the core
+        // libraries when HPX is built with C++ modules).
+        HPX_DEFINE_ERROR_INFO(HPX_CXX_EXPORT, lost_locality, std::uint32_t);
+    }    // namespace detail
+
+    /// Adds the lost locality to the error that reports its loss, so that
+    /// is_locality_lost_error(std::exception_ptr const&, std::uint32_t) can
+    /// tell which locality is lost. All parts of HPX that find that the
+    /// destination of a call is lost report it with such an error: they make
+    /// the error as any other (e.g. with HPX_GET_EXCEPTION, which records
+    /// where it is reported) and pass it through this function.
+    ///
+    /// \code
+    /// std::exception_ptr e = hpx::parcelset::with_lost_locality(
+    ///     HPX_GET_EXCEPTION(hpx::error::locality_was_disconnected,
+    ///         "my_function", "locality 3 was lost"),
+    ///     3);
+    /// \endcode
+    ///
+    /// \param e            The error, as made by HPX_GET_EXCEPTION or
+    ///                     hpx::detail::get_exception().
+    /// \param locality_id  The id of the locality that is lost.
+    ///
+    /// \returns The same error, naming \a locality_id. \a e itself if it is
+    ///          not the error of a lost locality (see
+    ///          is_locality_lost_error(std::exception_ptr const&)), or if
+    ///          there is no memory to add the locality.
+    HPX_CXX_EXPORT HPX_EXPORT std::exception_ptr with_lost_locality(
+        std::exception_ptr const& e, std::uint32_t locality_id) noexcept;
+
+    /// Returns whether an error means that a given locality is lost: it is
+    /// the error of a lost locality (see is_locality_lost_error(
+    /// std::exception_ptr const&)) that this locality made for a call to
+    /// \a locality_id (see with_lost_locality()).
+    ///
+    /// A caller that gathers results from several localities can tell with
+    /// this whether the locality it asked is gone, or whether that
+    /// locality's answer failed because of another one that is lost: an
+    /// error that came back from the locality it asked is never the loss of
+    /// \a locality_id, even if it is the error of a lost locality.
+    ///
+    /// \param e            The exception to check, e.g. as held by a future
+    ///                     that became ready with an error.
+    /// \param locality_id  The id of the locality that was called.
+    ///
+    /// \returns true if \a e reports that \a locality_id is lost.
+    HPX_CXX_EXPORT HPX_EXPORT bool is_locality_lost_error(
+        std::exception_ptr const& e, std::uint32_t locality_id) noexcept;
+
+    /// \copydoc is_locality_lost_error(std::exception_ptr const&, std::uint32_t)
+    HPX_CXX_EXPORT HPX_EXPORT bool is_locality_lost_error(
+        hpx::exception const& e, std::uint32_t locality_id) noexcept;
 }    // namespace hpx::parcelset

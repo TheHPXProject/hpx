@@ -39,7 +39,7 @@ using par_unseq_policy = hpx::execution::parallel_unsequenced_policy;
 using simd_policy = hpx::execution::simd_policy;
 using par_simd_policy = hpx::execution::par_simd_policy;
 
-#if defined(HPX_HAVE_DATAPAR_EMULATION)
+#if defined(HPX_HAVE_DATAPAR_DEFAULT_EMULATION)
 inline constexpr bool takes_kernel = false;
 
 // the emulation runs each pack operation as a loop over the lanes, slower

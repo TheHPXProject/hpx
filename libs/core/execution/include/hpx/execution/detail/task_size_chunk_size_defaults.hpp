@@ -422,6 +422,44 @@ namespace hpx::execution::experimental::detail {
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT chunking_costs
     get_kind_default_chunking_costs(std::string_view executor) noexcept;
 
+    // The defaults of a kind of executor outside HPX's core library (a
+    // module's), named as in hpx.task_size_chunk_size.<executor>, which
+    // get_executor_chunking_costs gives for the values that aren't
+    // configured for it. A minimal run time of a chunk of zero is the global
+    // one, a continuation cost of zero the global one.
+    //
+    // The defaults of a host executor (device false) apply as those of HPX's
+    // own kinds: as a set, only while none of the minimal run time, the cost
+    // of a core and the start cost is configured for the executor, and a
+    // configured global value replaces each of them. The global values are
+    // the host's: for an executor that runs its chunks on a device (an
+    // accelerator), they don't apply, and each value that isn't configured
+    // for the executor is its kind's default (a minimal run time of zero is
+    // the one compiled into the library).
+    HPX_CXX_CORE_EXPORT struct executor_kind_defaults
+    {
+        std::string_view executor;
+        std::chrono::nanoseconds min_chunk_time{0};
+        std::chrono::nanoseconds start_cost{0};
+        std::chrono::nanoseconds core_cost{0};
+        std::chrono::nanoseconds continuation_cost{0};
+        bool device = false;
+    };
+
+    // The number of kinds register_executor_kind_defaults takes.
+    HPX_CXX_CORE_EXPORT inline constexpr std::size_t max_registered_kinds = 8;
+
+    // Register the defaults of a kind of executor (the name is copied, at
+    // most 32 characters), once: false if its name is empty or too long,
+    // that of one of HPX's executors or of a kind already registered, if a
+    // value is negative or max_registered_kinds kinds are registered. Thread
+    // safe, and safe before the runtime starts (from a static initializer),
+    // but not while the runtime reads the configuration at startup (see
+    // set_executor_min_chunk_times). The defaults stay registered when the
+    // configured values are reset (reset_task_size_chunk_size_defaults).
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT bool register_executor_kind_defaults(
+        executor_kind_defaults const& defaults) noexcept;
+
     // The smallest of the costs an executor of HPX whose costs are the
     // configured ones (see has_configured_chunking_costs_v) may get, from
     // which task_size_chunk_size tells that a loop runs on one core without

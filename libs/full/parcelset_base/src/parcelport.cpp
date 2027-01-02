@@ -14,6 +14,7 @@
 #include <hpx/modules/io_service.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/runtime_local.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/threading.hpp>
 #include <hpx/modules/tracing.hpp>
 #include <hpx/modules/util.hpp>
@@ -63,7 +64,15 @@ namespace hpx::parcelset {
         if (hpx::util::get_entry_as<int>(ini, key + ".array_optimization", 1) ==
             0)
         {
+#if !defined(HPX_SERIALIZATION_HAVE_ALL_TYPES_ARE_BITWISE_SERIALIZABLE)
             allow_array_optimizations_ = false;
+#else
+            // If all types are bitwise serializable, the serialization layer
+            // has no element-wise fallback for the types it copies as raw
+            // bytes (it asserts that array optimizations are enabled, see
+            // hpx/serialization/vector.hpp). Array optimizations stay on, only
+            // the zero-copy optimizations are disabled.
+#endif
             allow_zero_copy_optimizations_ = false;
             allow_zero_copy_receive_optimizations_ = false;
         }
@@ -96,6 +105,8 @@ namespace hpx::parcelset {
             hpx::util::get_entry_as<int>(ini,
                 key + ".other_nodes.conduit_host_chunks", host_chunks) != 0;
     }
+
+    void parcelport::locality_fenced(locality const& /* loc */) {}
 
     int parcelport::priority() const noexcept
     {
@@ -451,11 +462,13 @@ namespace hpx::parcelset {
         if (ec)
         {
             // all errors during early parcel handling are fatal
-            std::exception_ptr const exception =
-                HPX_GET_EXCEPTION(ec, "early_pending_parcel_handler",
-                    "error while handling early parcel: " + ec.message() + "(" +
-                        std::to_string(ec.value()) + ")" +
-                        parcelset::dump_parcel(p));
+            // The parcel dump goes into the auxinfo of the exception (as
+            // in parcelset::make_send_error), not into its message: the
+            // message is the ordinary what() text of the reported error.
+            std::exception_ptr const exception = hpx::detail::get_exception(
+                hpx::exception(ec, "error while handling early parcel"),
+                "early_pending_parcel_handler", __FILE__, __LINE__,
+                parcelset::dump_parcel(p));
 
             hpx::report_error(exception);
             return;

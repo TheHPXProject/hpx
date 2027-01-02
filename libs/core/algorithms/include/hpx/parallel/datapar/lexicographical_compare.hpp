@@ -26,13 +26,40 @@
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
+
+    ///////////////////////////////////////////////////////////////////////////
+    // Whether pred holds for the elements (or packs) of two zipped ranges in
+    // one of both orders, each after its projection (a type of its own to be
+    // inlined always, see datapar_zip_differs).
+    HPX_CXX_CORE_EXPORT template <typename Pred, typename Proj1, typename Proj2>
+    struct datapar_zip_decides
+    {
+        Pred& pred;
+        Proj1& proj1;
+        Proj2& proj2;
+
+        template <typename Tuple>
+        HPX_HOST_DEVICE HPX_FORCEINLINE constexpr auto operator()(
+            Tuple const& t) const
+        {
+            auto const& a = HPX_INVOKE(proj1, hpx::get<0>(t));
+            auto const& b = HPX_INVOKE(proj2, hpx::get<1>(t));
+            return HPX_INVOKE(pred, a, b) || HPX_INVOKE(pred, b, a);
+        }
+    };
+
+    template <typename Pred, typename Proj1, typename Proj2>
+    datapar_zip_decides(Pred&, Proj1&, Proj2&)
+        -> datapar_zip_decides<Pred, Proj1, Proj2>;
 
     ///////////////////////////////////////////////////////////////////////////
     // The kernel compares the elements of both ranges in both orders,
@@ -56,11 +83,7 @@ namespace hpx::parallel::detail {
             ZipIterator it, std::size_t part_count, Token& tok, Pred&& pred,
             Proj1&& proj1, Proj2&& proj2)
         {
-            auto decides = [&pred, &proj1, &proj2](auto const& t) {
-                auto const& a = hpx::invoke(proj1, hpx::get<0>(t));
-                auto const& b = hpx::invoke(proj2, hpx::get<1>(t));
-                return hpx::invoke(pred, a, b) || hpx::invoke(pred, b, a);
-            };
+            datapar_zip_decides const decides{pred, proj1, proj2};
 
             for (std::size_t done = 0; done != part_count; /* */)
             {
@@ -96,11 +119,7 @@ namespace hpx::parallel::detail {
 
             std::size_t const pos = util::const_loop_find_n<ExPolicy>(
                 hpx::util::zip_iterator(first1, first2), count,
-                [&pred, &proj1, &proj2](auto const& t) {
-                    auto const& a = hpx::invoke(proj1, hpx::get<0>(t));
-                    auto const& b = hpx::invoke(proj2, hpx::get<1>(t));
-                    return hpx::invoke(pred, a, b) || hpx::invoke(pred, b, a);
-                });
+                datapar_zip_decides{pred, proj1, proj2});
             if (pos != count)
             {
                 std::advance(first1, pos);
@@ -130,23 +149,23 @@ namespace hpx::parallel::detail {
 
     // Whether pred (after proj1 and proj2) can be called with the packs of
     // ZipIterator in both orders, giving masks, and with the packs of one
-    // lane the kernel passes the single elements as. Lanes is the number of
-    // lanes the policy asks for (num_lanes, 0 for the native packs).
+    // lane the kernel passes the single elements as. Packs are the packs of
+    // the policy the kernel runs with.
     template <typename ZipIterator, typename Pred, typename Proj1,
-        typename Proj2, std::size_t Lanes = 0>
+        typename Proj2, typename Packs = traits::datapar_packs<>>
     struct datapar_lexicographical_compare_predicate : std::false_type
     {
     };
 
     template <typename Iter1, typename Iter2, typename Pred, typename Proj1,
-        typename Proj2, std::size_t Lanes>
+        typename Proj2, typename Packs>
     struct datapar_lexicographical_compare_predicate<
-        hpx::util::zip_iterator<Iter1, Iter2>, Pred, Proj1, Proj2, Lanes>
+        hpx::util::zip_iterator<Iter1, Iter2>, Pred, Proj1, Proj2, Packs>
     {
-        using V1 = traits::vector_pack_type_t<std::iter_value_t<Iter1>, Lanes>;
-        using V2 = traits::vector_pack_type_t<std::iter_value_t<Iter2>, Lanes>;
-        using S1 = traits::vector_pack_type_t<std::iter_value_t<Iter1>, 1>;
-        using S2 = traits::vector_pack_type_t<std::iter_value_t<Iter2>, 1>;
+        using V1 = traits::datapar_pack_t<Packs, std::iter_value_t<Iter1>>;
+        using V2 = traits::datapar_pack_t<Packs, std::iter_value_t<Iter2>>;
+        using S1 = traits::datapar_pack_t<Packs, std::iter_value_t<Iter1>, 1>;
+        using S2 = traits::datapar_pack_t<Packs, std::iter_value_t<Iter2>, 1>;
 
         // (a predicate declared to return a type that converts to bool
         // compares single elements, even if its declaration accepts packs)
@@ -162,21 +181,22 @@ namespace hpx::parallel::detail {
     // ranges ZipIterator zips: comparators known to order the (same) value
     // type with < or > and identity projections (datapar_order_ranges),
     // compared with hpx::parallel::detail::less or greater, and predicates
-    // that accept the packs of the policy's number of lanes (Lanes, see
-    // above).
+    // that accept the packs of the policy (Packs, see above).
     HPX_CXX_CORE_EXPORT template <typename ZipIterator, typename Pred,
-        typename Proj1, typename Proj2, std::size_t Lanes = 0>
+        typename Proj1, typename Proj2,
+        typename Packs = traits::datapar_packs<>>
     struct datapar_lexicographical_compare_applies : std::false_type
     {
     };
 
     template <typename Iter1, typename Iter2, typename Pred, typename Proj1,
-        typename Proj2, std::size_t Lanes>
+        typename Proj2, typename Packs>
     struct datapar_lexicographical_compare_applies<
-        hpx::util::zip_iterator<Iter1, Iter2>, Pred, Proj1, Proj2, Lanes>
+        hpx::util::zip_iterator<Iter1, Iter2>, Pred, Proj1, Proj2, Packs>
     {
         static constexpr bool known =
-            datapar_order_ranges<Iter1, Iter2, Pred, Proj1, Proj2>();
+            datapar_order_ranges<typename Packs::backend, Iter1, Iter2, Pred,
+                Proj1, Proj2>();
 
         static constexpr bool compute() noexcept
         {
@@ -187,11 +207,12 @@ namespace hpx::parallel::detail {
             // (nested, the packs are named only for datapar compatible
             // ranges)
             else if constexpr (util::detail::iterator_datapar_compatible_v<
-                                   hpx::util::zip_iterator<Iter1, Iter2>>)
+                                   hpx::util::zip_iterator<Iter1, Iter2>,
+                                   typename Packs::backend>)
             {
                 return datapar_lexicographical_compare_predicate<
                     hpx::util::zip_iterator<Iter1, Iter2>, Pred, Proj1, Proj2,
-                    Lanes>::value;
+                    Packs>::value;
             }
             else
             {
@@ -204,14 +225,14 @@ namespace hpx::parallel::detail {
 
     // The comparator to run the kernel with (see above).
     template <typename ZipIterator, typename Proj1, typename Proj2,
-        std::size_t Lanes, typename Pred>
+        typename Packs, typename Pred>
     constexpr decltype(auto) datapar_lexicographical_compare_predicate_of(
         Pred&& pred) noexcept
     {
         using applies =
             datapar_lexicographical_compare_applies<std::decay_t<ZipIterator>,
                 std::decay_t<Pred>, std::decay_t<Proj1>, std::decay_t<Proj2>,
-                Lanes>;
+                Packs>;
         if constexpr (applies::known)
         {
             using T = std::iter_value_t<typename hpx::tuple_element<0,
@@ -246,17 +267,16 @@ namespace hpx::parallel::detail {
         Proj2&& proj2)
     {
         using zip_iterator = hpx::util::zip_iterator<InIter1, InIter2>;
-        constexpr std::size_t lanes = hpx::execution::policy_traits<
-            datapar_kernel_policy_t<ExPolicy>>::num_lanes;
+        using packs = datapar_kernel_packs_t<ExPolicy>;
         if constexpr (datapar_lexicographical_compare_applies<zip_iterator,
                           std::decay_t<Pred>, std::decay_t<Proj1>,
-                          std::decay_t<Proj2>, lanes>::value)
+                          std::decay_t<Proj2>, packs>::value)
         {
             return datapar_lexicographical_compare<
                 datapar_kernel_policy_t<ExPolicy>>::call(first1, last1, first2,
                 last2,
                 datapar_lexicographical_compare_predicate_of<zip_iterator,
-                    Proj1, Proj2, lanes>(HPX_FORWARD(Pred, pred)),
+                    Proj1, Proj2, packs>(HPX_FORWARD(Pred, pred)),
                 hpx::traits::identity_projection_for(HPX_FORWARD(Proj1, proj1)),
                 hpx::traits::identity_projection_for(
                     HPX_FORWARD(Proj2, proj2)));
@@ -282,18 +302,17 @@ namespace hpx::parallel::detail {
         ZipIterator it, std::size_t part_count, Token& tok, Pred&& pred,
         Proj1&& proj1, Proj2&& proj2)
     {
-        constexpr std::size_t lanes = hpx::execution::policy_traits<
-            datapar_kernel_policy_t<ExPolicy>>::num_lanes;
+        using packs = datapar_kernel_packs_t<ExPolicy>;
         if constexpr (datapar_lexicographical_compare_applies<
                           std::decay_t<ZipIterator>, std::decay_t<Pred>,
                           std::decay_t<Proj1>, std::decay_t<Proj2>,
-                          lanes>::value)
+                          packs>::value)
         {
             return datapar_lexicographical_compare<
                 datapar_kernel_policy_t<ExPolicy>>::call(base_idx, it,
                 part_count, tok,
                 datapar_lexicographical_compare_predicate_of<ZipIterator, Proj1,
-                    Proj2, lanes>(HPX_FORWARD(Pred, pred)),
+                    Proj2, packs>(HPX_FORWARD(Pred, pred)),
                 hpx::traits::identity_projection_for(HPX_FORWARD(Proj1, proj1)),
                 hpx::traits::identity_projection_for(
                     HPX_FORWARD(Proj2, proj2)));

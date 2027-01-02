@@ -18,6 +18,7 @@
 #include <hpx/init.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/numeric.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -141,6 +142,21 @@ void test_identity_projection(ExPolicy const& policy)
         hpx::ranges::merge(policy, a, a, d.begin(), std::less<>(), proj, proj);
         HPX_TEST(std::is_sorted(d.begin(), d.end()));
         HPX_TEST_EQ(d[2 * n - 1], static_cast<int>(n - 1));
+    }
+
+    // the transform scans, the conversion declared an identity
+    {
+        std::vector<int> e(n);
+        std::vector<int> expected(n);
+        std::inclusive_scan(a.begin(), a.end(), expected.begin());
+        hpx::transform_inclusive_scan(
+            policy, a.begin(), a.end(), e.begin(), std::plus<>(), proj);
+        HPX_TEST(e == expected);
+
+        std::exclusive_scan(a.begin(), a.end(), expected.begin(), 0);
+        hpx::transform_exclusive_scan(
+            policy, a.begin(), a.end(), e.begin(), 0, std::plus<>(), proj);
+        HPX_TEST(e == expected);
     }
 }
 

@@ -294,6 +294,9 @@ struct hpx::traits::plugin_config_data<
                // An empty that keeps transferring pages waits as long as it
                // needs; only a genuine stall terminates early.
                "stop_timeout = 30\n"
+               // Milliseconds without a completed send until stopping the
+               // parcelport gives up on the parcels not sent yet (0: never).
+               "flush_timeout = 30000\n"
                // 1: the HPX worker threads progress the transport from their
                // background work (default), N>1: worker threads 0..N-1 only,
                // 0: dedicated io drivers instead (io_pool_size of them).
@@ -307,10 +310,11 @@ struct hpx::traits::plugin_config_data<
                "sendimm = 1\n"
                // AM poll every Nth receive pass (1 = every pass)
                "progress_interval = 1\n"
-               // checksum guard over received pages.  Leave on unless profiling
-               // shows the pass; setting it to 0 removes the corruption
-               // tripwire and must be identical on every PE.
-               "checksum = 1\n"
+               // checksum over received pages, off: GASNet delivers a page
+               // completely before the counter that publishes it, the headers
+               // are checked anyway. Turn it on to look for a damaged page; it
+               // must be identical on every PE.
+               "checksum = 0\n"
                // Cross-PE wire-protocol uniformity check at startup, enforced by
                // default: identical mtu/slots/checksum on every PE are part
                // of the wire format, and a mismatch corrupts transfers

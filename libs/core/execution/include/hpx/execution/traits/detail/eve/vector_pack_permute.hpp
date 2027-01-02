@@ -23,7 +23,7 @@ namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_eve_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_min(
         Vector lhs, Vector rhs) noexcept
     {
@@ -31,7 +31,7 @@ namespace hpx::parallel::traits {
     }
 
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_eve_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_max(
         Vector lhs, Vector rhs) noexcept
     {
@@ -44,7 +44,7 @@ namespace hpx::parallel::traits {
     // GCC sees the lanes of an uninitialized pack read when it sets one of
     // them with SVE, -Werror=uninitialized)
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Generator>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_eve_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_generate(
         Generator&& gen) noexcept
     {
@@ -65,7 +65,7 @@ namespace hpx::parallel::traits {
     // the instructions for the pattern (instead of setting the lanes one by
     // one as vector_pack_generate does)
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_eve_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_reverse(
         Vector v) noexcept
     {
@@ -73,7 +73,7 @@ namespace hpx::parallel::traits {
     }
 
     HPX_CXX_CORE_EXPORT template <std::size_t Group, typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_eve_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_swap_adjacent(
         Vector v) noexcept
     {
@@ -84,7 +84,7 @@ namespace hpx::parallel::traits {
     }
 
     HPX_CXX_CORE_EXPORT template <std::size_t Group, typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_eve_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_blend_adjacent(
         Vector lhs, Vector rhs) noexcept
     {
@@ -102,9 +102,6 @@ namespace hpx::parallel::traits {
     ///////////////////////////////////////////////////////////////////////
     // the lanes of the lower halves of lhs and rhs, alternately: a few
     // shuffles
-    HPX_CXX_CORE_EXPORT inline constexpr bool vector_pack_interleave_is_fast =
-        true;
-
     HPX_CXX_CORE_EXPORT template <typename T, eve::width_type Width>
     HPX_HOST_DEVICE HPX_FORCEINLINE eve::wide<T, Width>
     vector_pack_interleave_low(

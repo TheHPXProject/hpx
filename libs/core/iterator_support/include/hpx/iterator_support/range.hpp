@@ -59,7 +59,7 @@ namespace hpx::util {
 
         template <typename C, typename R = decltype(std::declval<C&>().end())>
         [[nodiscard]] HPX_HOST_DEVICE constexpr HPX_FORCEINLINE R end_impl(
-            C& c, long) noexcept(noexcept(c.begin()))
+            C& c, long) noexcept(noexcept(c.end()))
         {
             return c.end();
         }

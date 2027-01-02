@@ -254,7 +254,8 @@ namespace hpx::parallel::detail {
     // A radix pass over an element takes about this many times the run time
     // of the bytes of the element it reads and writes (see
     // iteration_factors::radix_sort_pass).
-    using radix_pass_factor = iteration_factors::radix_sort_pass;
+    inline constexpr iteration_factors::iteration_cost radix_pass_cost =
+        iteration_factors::radix_sort_pass;
 
     // The run time of passes radix passes over one element of type T on one
     // core, from which the executor chooses the number of cores of a sort
@@ -266,9 +267,8 @@ namespace hpx::parallel::detail {
         std::size_t const passes) noexcept
     {
         std::int64_t const time = static_cast<std::int64_t>(passes) *
-            util::detail::iteration_memory_task_size(2 * sizeof(T),
-                static_cast<float>(radix_pass_factor::num) /
-                    static_cast<float>(radix_pass_factor::den))
+            util::detail::iteration_memory_task_size(
+                2 * sizeof(T), radix_pass_cost.bytes_factor.value())
                 .time.count();
         if (time <= 0)
             return hpx::chrono::null_duration;

@@ -290,6 +290,64 @@ void shift_right_return_iterator_test()
     test_shift_right_cross_policy();
 }
 
+void test_shift_right_negative_n()
+{
+    std::vector<int> const expected{1, 2, 3, 4, 5};
+
+    for (int n : {-1, -2, -100})
+    {
+        {
+            std::vector<int> v = expected;
+            auto it = hpx::shift_right(v.begin(), v.end(), n);
+            HPX_TEST(it == v.begin());
+            HPX_TEST(v == expected);
+        }
+        {
+            std::vector<int> v = expected;
+            auto it =
+                hpx::shift_right(hpx::execution::seq, v.begin(), v.end(), n);
+            HPX_TEST(it == v.begin());
+            HPX_TEST(v == expected);
+        }
+        {
+            std::vector<int> v = expected;
+            auto it =
+                hpx::shift_right(hpx::execution::par, v.begin(), v.end(), n);
+            HPX_TEST(it == v.begin());
+            HPX_TEST(v == expected);
+        }
+        {
+            std::vector<int> v = expected;
+            auto it =
+                hpx::shift_right(hpx::execution::par(hpx::execution::task),
+                    v.begin(), v.end(), n)
+                    .get();
+            HPX_TEST(it == v.begin());
+            HPX_TEST(v == expected);
+        }
+    }
+
+    // Verify char shift counts compile and work for seq and par
+    {
+        std::vector<int> v{1, 2, 3, 4, 5};
+        auto it =
+            hpx::shift_right(hpx::execution::seq, v.begin(), v.end(), char{2});
+        HPX_TEST(it == v.begin() + 2);
+        HPX_TEST_EQ(v[2], 1);
+        HPX_TEST_EQ(v[3], 2);
+        HPX_TEST_EQ(v[4], 3);
+    }
+    {
+        std::vector<int> v{1, 2, 3, 4, 5};
+        auto it =
+            hpx::shift_right(hpx::execution::par, v.begin(), v.end(), char{2});
+        HPX_TEST(it == v.begin() + 2);
+        HPX_TEST_EQ(v[2], 1);
+        HPX_TEST_EQ(v[3], 2);
+        HPX_TEST_EQ(v[4], 3);
+    }
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -301,6 +359,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     shift_right_test();
     shift_right_return_iterator_test();
+    test_shift_right_negative_n();
     return hpx::local::finalize();
 }
 

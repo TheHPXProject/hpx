@@ -38,6 +38,11 @@ namespace hpx::agas {
 
         virtual bool free(naming::gid_type const& locality) = 0;
 
+        // The explicit name of a locality, see
+        // server::locality_namespace::release_name and get_name
+        virtual void release_name(naming::gid_type const& locality) = 0;
+        virtual std::string get_name(naming::gid_type const& locality) = 0;
+
         virtual std::vector<std::uint32_t> localities() = 0;
 
         virtual parcelset::endpoints_type resolve_locality(

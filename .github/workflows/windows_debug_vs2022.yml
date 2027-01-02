@@ -1,5 +1,5 @@
 # Copyright (c) 2020 Mikael Simberg
-# Copyright (c) 2024 The STE||AR Group
+# Copyright (c) 2024-2026 The STE||AR Group
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -7,7 +7,25 @@
 
 name: Windows CI (Debug, VS2022 toolset)
 
-on: [pull_request]
+# Pull requests are tested completely. Master gets a quick check only, with one
+# workflow each for Linux, macOS and Windows: linux_debug.yml,
+# macos_debug_fetch_boost.yml and windows_debug_vs2022.yml. The next push to it
+# cancels the runs of the older commit (see concurrency).
+on:
+  pull_request:
+    # changes of the documentation alone: its build, inspect and the
+    # formatting checks run without this filter
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.rst'
+  push:
+    branches:
+      - master
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.rst'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -19,7 +37,7 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
-    - uses: lukka/get-cmake@v4.5.1
+    - uses: lukka/get-cmake@v4.5.2
 
     - name: Install dependencies
       uses: ./.github/actions/setup-vcpkg
@@ -45,7 +63,8 @@ jobs:
               -DHPX_WITH_CONTRACTS=ON \
               -DHPX_WITH_DATAPAR=On \
               -DHPX_WITH_DATAPAR_BACKEND=EVE \
-              -DHPX_WITH_FETCH_EVE=ON
+              -DHPX_WITH_FETCH_EVE=ON \
+              -DHPX_WITH_DATAPAR_BACKENDS=EMULATE
     - name: Build
       shell: bash
       run: |
@@ -56,6 +75,7 @@ jobs:
           --target autolink_test auto_wrap_main_test \
           --target chunk_size_iterator_test chunk_size_idx_iterator_test \
           --target unwrap_nested_containers_7945_test \
+          --target multiple_backends_datapar_test \
           -- -maxcpucount:2 -verbosity:minimal -nologo
     - name: Install
       shell: bash
@@ -69,5 +89,5 @@ jobs:
           ctest `
           --output-on-failure `
             --build-config Debug `
-            --tests-regex 'tests\.examples|tests\.unit\.modules\.config\.autolink|tests\.unit\.init\.auto_wrap_main|tests\.unit\.modules\.algorithms\.detail\.chunk_size_(idx_)?iterator|tests\.regressions\.modules\.pack_traversal\.unwrap_nested_containers_7945' `
+            --tests-regex 'tests\.examples|tests\.unit\.modules\.config\.autolink|tests\.unit\.init\.auto_wrap_main|tests\.unit\.modules\.algorithms\.detail\.chunk_size_(idx_)?iterator|tests\.regressions\.modules\.pack_traversal\.unwrap_nested_containers_7945|tests\.unit\.modules\.algorithms\.datapar_algorithms\.multiple_backends_datapar' `
             --exclude-regex $exclude_regex

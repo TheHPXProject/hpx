@@ -15,9 +15,11 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <optional>
 #include <thread>
 #include <utility>
+#include <vector>
 
 void test_stop_token_basic_api()
 {
@@ -483,6 +485,138 @@ void test_stop_source_assignment()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+// Concurrent request_stop() calls must return true on at most one thread,
+// and a callback that unregisters itself during execution must not deadlock
+// or race on signalling_thread_ / signalling_os_thread_id_.
+template <typename StopSource, template <typename> typename StopCallback>
+void test_concurrent_request_stop()
+{
+    constexpr int num_threads = 4;
+    constexpr int num_iterations = 500;
+
+    for (int iter = 0; iter != num_iterations; ++iter)
+    {
+        StopSource src;
+        auto token = src.get_token();
+
+        std::atomic<int> true_count{0};
+        std::atomic<int> cb_count{0};
+        std::atomic<int> ready{0};
+        std::atomic<bool> go{false};
+
+        std::optional<StopCallback<std::function<void()>>> cb;
+        cb.emplace(token, [&]() {
+            cb_count.fetch_add(1, std::memory_order_relaxed);
+            cb.reset();
+        });
+
+        std::vector<std::thread> threads;
+        threads.reserve(num_threads);
+        for (int t = 0; t != num_threads; ++t)
+        {
+            threads.emplace_back([&]() {
+                ready.fetch_add(1, std::memory_order_release);
+                while (!go.load(std::memory_order_acquire))
+                {
+                    std::this_thread::yield();
+                }
+                if (src.request_stop())
+                {
+                    true_count.fetch_add(1, std::memory_order_relaxed);
+                }
+            });
+        }
+
+        while (ready.load(std::memory_order_acquire) != num_threads)
+        {
+            std::this_thread::yield();
+        }
+        go.store(true, std::memory_order_release);
+
+        for (auto& th : threads)
+        {
+            th.join();
+        }
+
+        HPX_TEST(src.stop_requested());
+        HPX_TEST_EQ(true_count.load(), 1);
+        HPX_TEST_EQ(cb_count.load(), 1);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// Callbacks registered concurrently with request_stop() must either be
+// invoked by request_stop() or synchronously during construction, and must
+// observe writes performed before request_stop() (acq_rel / acquire ordering).
+template <typename StopSource, template <typename> typename StopCallback>
+void test_concurrent_callback_registration_and_request_stop()
+{
+    constexpr int num_workers = 4;
+    constexpr int num_iterations = 500;
+
+    for (int iter = 0; iter != num_iterations; ++iter)
+    {
+        StopSource src;
+        auto token = src.get_token();
+
+        int payload = 0;    // plain non-atomic to verify acquire/release
+        std::atomic<int> cb_count{0};
+        std::atomic<int> ready{0};
+        std::atomic<bool> go{false};
+        std::atomic<bool> stop_done{false};
+
+        std::vector<std::thread> workers;
+        workers.reserve(num_workers);
+        for (int w = 0; w != num_workers; ++w)
+        {
+            workers.emplace_back([&]() {
+                ready.fetch_add(1, std::memory_order_release);
+                while (!go.load(std::memory_order_acquire))
+                {
+                    std::this_thread::yield();
+                }
+
+                StopCallback cb(token, [&]() {
+                    HPX_TEST_EQ(payload, 42);
+                    cb_count.fetch_add(1, std::memory_order_relaxed);
+                });
+
+                while (!stop_done.load(std::memory_order_acquire))
+                {
+                    std::this_thread::yield();
+                }
+            });
+        }
+
+        std::thread stopper([&]() {
+            ready.fetch_add(1, std::memory_order_release);
+            while (!go.load(std::memory_order_acquire))
+            {
+                std::this_thread::yield();
+            }
+            payload = 42;
+            HPX_TEST(src.request_stop());
+            stop_done.store(true, std::memory_order_release);
+        });
+
+        while (ready.load(std::memory_order_acquire) != num_workers + 1)
+        {
+            std::this_thread::yield();
+        }
+        go.store(true, std::memory_order_release);
+
+        stopper.join();
+        for (auto& th : workers)
+        {
+            th.join();
+        }
+
+        HPX_TEST(src.stop_requested());
+        HPX_TEST_EQ(cb_count.load(), num_workers);
+    }
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
     test_stop_token_basic_api();
@@ -494,6 +628,14 @@ int hpx_main()
         hpx::experimental::in_place_stop_source,
         hpx::experimental::in_place_stop_callback>();
     test_stop_source_assignment();
+    test_concurrent_request_stop<hpx::stop_source, hpx::stop_callback>();
+    test_concurrent_request_stop<hpx::experimental::in_place_stop_source,
+        hpx::experimental::in_place_stop_callback>();
+    test_concurrent_callback_registration_and_request_stop<hpx::stop_source,
+        hpx::stop_callback>();
+    test_concurrent_callback_registration_and_request_stop<
+        hpx::experimental::in_place_stop_source,
+        hpx::experimental::in_place_stop_callback>();
     test_stoken(std::chrono::seconds{0});
     test_stoken(std::chrono::milliseconds{500});
 

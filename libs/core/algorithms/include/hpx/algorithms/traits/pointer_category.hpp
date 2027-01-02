@@ -11,7 +11,9 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/type_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
+#endif
 
 // Select a copy tag type to enable optimization of copy/move operations if the
 // iterators are pointers and if the value_type is layout compatible.
@@ -112,18 +114,19 @@ namespace hpx::traits {
         inline constexpr bool iter_reference_is_volatile_v =
             std::is_volatile_v<std::remove_reference_t<iter_reference_t<Iter>>>;
 
+        // (memmove would bypass an iter_move of the source)
         HPX_CXX_CORE_EXPORT template <typename Source, typename Dest,
             bool Contiguous = iterators_are_contiguous_v<Source, Dest>>
         struct pointer_move_category
         {
-            using type =
-                std::conditional_t<!iter_reference_is_volatile_v<Source> &&
-                        !iter_reference_is_volatile_v<Dest> &&
-                        std::is_trivially_assignable_v<iter_reference_t<Dest>,
-                            std::remove_reference_t<iter_reference_t<Source>>>,
-                    pointer_category_helper_t<iter_value_t<Source>,
-                        iter_value_t<Dest>>,
-                    general_pointer_tag>;
+            using type = std::conditional_t<!has_custom_iter_move_v<Source> &&
+                    !iter_reference_is_volatile_v<Source> &&
+                    !iter_reference_is_volatile_v<Dest> &&
+                    std::is_trivially_assignable_v<iter_reference_t<Dest>,
+                        std::remove_reference_t<iter_reference_t<Source>>>,
+                pointer_category_helper_t<iter_value_t<Source>,
+                    iter_value_t<Dest>>,
+                general_pointer_tag>;
         };
 
         template <typename Source, typename Dest>

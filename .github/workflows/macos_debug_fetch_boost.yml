@@ -6,7 +6,25 @@
 
 name: macOS CI (Debug) with Boost Fetch
 
-on: [pull_request]
+# Pull requests are tested completely. Master gets a quick check only, with one
+# workflow each for Linux, macOS and Windows: linux_debug.yml,
+# macos_debug_fetch_boost.yml and windows_debug_vs2022.yml. The next push to it
+# cancels the runs of the older commit (see concurrency).
+on:
+  pull_request:
+    # changes of the documentation alone: its build, inspect and the
+    # formatting checks run without this filter
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.rst'
+  push:
+    branches:
+      - master
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.rst'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

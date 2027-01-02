@@ -242,7 +242,8 @@ int main()
     std::vector<hpx::id_type> const others = hpx::find_remote_localities();
     hpx::id_type const there = others.empty() ? here : others.front();
 
-    hpx::components::component_storage const storage(there);
+    hpx::components::component_storage const storage =
+        hpx::new_<hpx::components::component_storage>(there);
 
     test_create_and_load(here, there, storage);
     test_default_where(here, storage);

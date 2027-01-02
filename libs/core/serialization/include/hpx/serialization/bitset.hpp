@@ -9,6 +9,7 @@
 #include <hpx/serialization/serialization_fwd.hpp>
 
 #include <hpx/config.hpp>
+#include <hpx/serialization/traits/needs_preprocessing.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <bitset>
@@ -18,6 +19,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
+#include <type_traits>
 #endif
 
 namespace hpx::serialization {
@@ -54,3 +56,11 @@ namespace hpx::serialization {
         }
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    template <std::size_t N>
+    struct needs_preprocessing<std::bitset<N>> : std::false_type
+    {
+    };
+}    // namespace hpx::traits

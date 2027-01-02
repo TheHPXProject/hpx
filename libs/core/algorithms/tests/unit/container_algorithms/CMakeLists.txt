@@ -14,6 +14,7 @@ set(tests
     adjacentfind_binary_exception_range
     adjacentfind_range
     adjacentfind_exception_range
+    adl_range_access
     all_of_range
     any_of_range
     contains_range
@@ -104,6 +105,7 @@ set(tests
     rotate_copy_range
     search_range
     search_n_range
+    sentinel_return_types
     set_difference_range
     set_intersection_range
     set_operations_sentinel_range

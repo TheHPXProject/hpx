@@ -92,6 +92,12 @@ namespace hpx::agas::detail::impl {
         return naming::get_agas_client().resolve_name(name, ec);
     }
 
+    std::string get_locality_name(hpx::id_type const& locality, error_code& ec)
+    {
+        return naming::get_agas_client().get_locality_name(
+            locality.get_gid(), ec);
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     future<std::uint32_t> get_num_localities_async(components::component_type)
     {
@@ -480,6 +486,15 @@ namespace hpx::agas::detail::impl {
         }
     }
 
+    void release_name_of_locality(std::uint32_t const locality_id)
+    {
+        if (agas::addressing_service* agas_client =
+                naming::get_agas_client_ptr())
+        {
+            agas_client->release_locality_name(locality_id);
+        }
+    }
+
     // Returns the locality the given object lives on, asks the locality
     // managing its id (the cache may be outdated, the object may have been
     // migrated). Waits for a migration of the object to end.
@@ -595,6 +610,14 @@ namespace hpx::agas::detail::impl {
     }
 }    // namespace hpx::agas::detail::impl
 
+#if defined(HPX_HAVE_NETWORKING)
+namespace hpx::agas::server {
+
+    // routes a parcel through AGAS (see route.cpp)
+    void route_impl(primary_namespace& server, parcelset::parcel&& p);
+}    // namespace hpx::agas::server
+#endif
+
 namespace hpx::agas {
 
     // initialize AGAS interface function pointers in components_base module
@@ -617,6 +640,7 @@ namespace hpx::agas {
 
             detail::resolve_name_async = &detail::impl::resolve_name_async;
             detail::resolve_name = &detail::impl::resolve_name;
+            detail::get_locality_name = &detail::impl::get_locality_name;
 
             detail::get_num_localities_async =
                 &detail::impl::get_num_localities_async;
@@ -711,6 +735,12 @@ namespace hpx::agas {
 
 #if defined(HPX_HAVE_NETWORKING)
             detail::route = &detail::impl::route;
+
+            // Set here, not by a static object in route.cpp: nothing refers
+            // to that object, so a static link may leave it out, and the
+            // primary namespace would then call a null pointer for every
+            // parcel it routes
+            server::route = &server::route_impl;
 #endif
 
             detail::get_primary_ns_lva = &detail::impl::get_primary_ns_lva;
@@ -724,6 +754,11 @@ namespace hpx::agas {
             // requests for these objects would wait forever otherwise.
             parcelset::detail::add_locality_lost_handler(
                 &detail::impl::end_migrations_of_locality);
+
+            // A lost locality can't release its explicit name, a replacement
+            // could never take it (see hpx::find_locality).
+            parcelset::detail::add_locality_lost_handler(
+                &detail::impl::release_name_of_locality);
 
             // The calls to objects that can be migrated are abandoned if the
             // locality their object lives on is lost.

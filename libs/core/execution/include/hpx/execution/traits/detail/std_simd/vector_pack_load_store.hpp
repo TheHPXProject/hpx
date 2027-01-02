@@ -11,88 +11,59 @@
 #if defined(HPX_HAVE_DATAPAR_STD_SIMD)
 
 #include <hpx/execution/traits/detail/std_simd/vector_pack_simd.hpp>
+#include <hpx/execution/traits/vector_pack_load_store.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#include <type_traits>
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::traits {
 
-    // V can be a genuine pack or a scalar value_type (width-1 pack, see
-    // vector_pack_type<T, 1, Abi>); scalars take the plain load and store.
     // The value type of the range may differ from the one of the pack, as
-    // with the experimental simd backend (flag_convert).
+    // with the experimental simd backend (flag_convert). The scalars (packs
+    // of one lane, see vector_pack_type<T, 1>) take the primary templates.
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename V, typename ValueType,
-        typename Enable>
-    struct vector_pack_load
+    template <typename V, typename ValueType>
+    struct vector_pack_load<V, ValueType,
+        std::enable_if_t<detail::is_std_simd_pack_v<V>>>
     {
         template <typename Iter>
         HPX_HOST_DEVICE HPX_FORCEINLINE static V aligned(Iter& iter)
         {
-            if constexpr (datapar::experimental::is_simd_v<V>)
-            {
-                return std::simd::unchecked_load<V>(std::addressof(*iter),
-                    V::size(),
-                    std::simd::flag_aligned | std::simd::flag_convert);
-            }
-            else
-            {
-                return *iter;
-            }
+            return std::simd::unchecked_load<V>(std::addressof(*iter),
+                V::size(), std::simd::flag_aligned | std::simd::flag_convert);
         }
 
         template <typename Iter>
         HPX_HOST_DEVICE HPX_FORCEINLINE static V unaligned(Iter& iter)
         {
-            if constexpr (datapar::experimental::is_simd_v<V>)
-            {
-                return std::simd::unchecked_load<V>(
-                    std::addressof(*iter), V::size(), std::simd::flag_convert);
-            }
-            else
-            {
-                return *iter;
-            }
+            return std::simd::unchecked_load<V>(
+                std::addressof(*iter), V::size(), std::simd::flag_convert);
         }
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename V, typename ValueType,
-        typename Enable>
-    struct vector_pack_store
+    template <typename V, typename ValueType>
+    struct vector_pack_store<V, ValueType,
+        std::enable_if_t<detail::is_std_simd_pack_v<V>>>
     {
         template <typename Iter>
         HPX_HOST_DEVICE HPX_FORCEINLINE static void aligned(
             V& value, Iter& iter)
         {
-            if constexpr (datapar::experimental::is_simd_v<V>)
-            {
-                std::simd::unchecked_store(value, std::addressof(*iter),
-                    V::size(),
-                    std::simd::flag_aligned | std::simd::flag_convert);
-            }
-            else
-            {
-                *iter = value;
-            }
+            std::simd::unchecked_store(value, std::addressof(*iter), V::size(),
+                std::simd::flag_aligned | std::simd::flag_convert);
         }
 
         template <typename Iter>
         HPX_HOST_DEVICE HPX_FORCEINLINE static void unaligned(
             V& value, Iter& iter)
         {
-            if constexpr (datapar::experimental::is_simd_v<V>)
-            {
-                std::simd::unchecked_store(value, std::addressof(*iter),
-                    V::size(), std::simd::flag_convert);
-            }
-            else
-            {
-                *iter = value;
-            }
+            std::simd::unchecked_store(value, std::addressof(*iter), V::size(),
+                std::simd::flag_convert);
         }
     };
 }    // namespace hpx::parallel::traits

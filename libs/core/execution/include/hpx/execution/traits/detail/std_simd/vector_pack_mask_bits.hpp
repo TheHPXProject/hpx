@@ -21,16 +21,6 @@
 
 namespace hpx::parallel::traits {
 
-    namespace detail {
-
-        template <typename Mask>
-        inline constexpr bool is_std_simd_mask_v = false;
-
-        template <std::size_t Bytes, typename Abi>
-        inline constexpr bool
-            is_std_simd_mask_v<std::simd::basic_mask<Bytes, Abi>> = true;
-    }    // namespace detail
-
     ///////////////////////////////////////////////////////////////////////
     // std::simd's masks convert to and from unsigned integers and bitsets.
     HPX_CXX_CORE_EXPORT template <std::size_t Bytes, typename Abi>
@@ -51,6 +41,15 @@ namespace hpx::parallel::traits {
             }
             return bits;
         }
+    }
+
+    HPX_CXX_CORE_EXPORT template <std::size_t Bytes, typename Abi>
+    HPX_HOST_DEVICE HPX_FORCEINLINE void vector_pack_mask_store_bools(
+        std::simd::basic_mask<Bytes, Abi> const& msk, bool* flags) noexcept
+    {
+        detail::store_bits_as_bools<static_cast<std::size_t>(
+            std::simd::basic_mask<Bytes, Abi>::size())>(
+            vector_pack_mask_to_bits(msk), flags);
     }
 
     HPX_CXX_CORE_EXPORT template <typename Mask>

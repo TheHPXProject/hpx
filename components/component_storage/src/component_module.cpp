@@ -11,6 +11,7 @@
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/runtime_components.hpp>
 
+#include <hpx/components/component_storage/server/migrate_from_storage.hpp>
 #include <hpx/components/component_storage/server/migrate_to_storage.hpp>
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -33,6 +34,9 @@ HPX_DEFINE_GET_COMPONENT_TYPE(component_storage_type)
 HPX_REGISTER_ACTION(hpx::components::server::component_storage::store_action,
     component_storage_store_action)
 HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::confirm_store_action,
+    component_storage_confirm_store_action)
+HPX_REGISTER_ACTION(
     hpx::components::server::component_storage::migrate_to_here_action,
     component_storage_migrate_component_to_here_action)
 HPX_REGISTER_ACTION(
@@ -50,3 +54,21 @@ HPX_REGISTER_ACTION(
     component_storage_renew_credits_action)
 HPX_REGISTER_ACTION(hpx::components::server::component_storage::size_action,
     component_storage_size_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::allocate_restored_action,
+    component_storage_allocate_restored_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::untranslated_action,
+    component_storage_untranslated_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::bind_restored_action,
+    component_storage_bind_restored_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::component_storage::take_checkpoint_action,
+    component_storage_take_checkpoint_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::resurrect_any_component_here_action,
+    component_storage_resurrect_any_component_here_action)
+HPX_REGISTER_ACTION(
+    hpx::components::server::trigger_migrate_any_from_storage_here_action,
+    component_storage_trigger_migrate_any_from_storage_here_action)

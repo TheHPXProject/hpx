@@ -17,12 +17,15 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/hashing.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 
 #include <hpx/agas_base/server/symbol_namespace.hpp>
 #include <hpx/agas_base/symbol_namespace.hpp>
 
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <map>
 #include <string>
 #include <utility>
@@ -71,8 +74,7 @@ namespace hpx::agas {
         // converts this into an error reported through its error_code
         // overloads.
         //
-        // Requests that are handled locally return a ready future, they are
-        // never delayed by this.
+        // A local unbind may still await credits from a remote owner.
         template <typename T>
         T wait_for_symbol_namespace(hpx::future<T>&& f, char const* name)
         {
@@ -252,16 +254,10 @@ namespace hpx::agas {
 
         if (naming::get_locality_id_from_id(dest) == agas::get_locality_id())
         {
-            naming::gid_type const raw_gid = server_->unbind(HPX_MOVE(key));
-
-            if (naming::detail::has_credits(raw_gid))
-            {
-                return hpx::make_ready_future(hpx::id_type(
-                    raw_gid, hpx::id_type::management_type::managed));
-            }
-
-            return hpx::make_ready_future(hpx::id_type(
-                raw_gid, hpx::id_type::management_type::unmanaged));
+            auto removed = server_->try_unbind_async(key);
+            if (removed.valid())
+                return removed;
+            return hpx::make_ready_future(hpx::invalid_id);
         }
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -275,8 +271,6 @@ namespace hpx::agas {
 
     hpx::id_type symbol_namespace::unbind(std::string key) const
     {
-        // the future is ready if the key is handled locally, otherwise bound
-        // the wait for the remote symbol namespace
         return wait_for_symbol_namespace(
             unbind_async(HPX_MOVE(key)), "symbol_namespace::unbind");
     }
@@ -289,8 +283,14 @@ namespace hpx::agas {
 
         if (naming::get_locality_id_from_id(dest) == agas::get_locality_id())
         {
-            removed = hpx::make_ready_future(
-                server_->unbind_if_equals(key, expected));
+            auto result = server_->try_unbind_async(key, &expected);
+            if (!result.valid())
+                return hpx::make_ready_future(false);
+            return result.then(
+                hpx::launch::sync, [](hpx::future<hpx::id_type> f) {
+                    f.get();
+                    return true;
+                });
         }
         else
         {
@@ -352,11 +352,34 @@ namespace hpx::agas {
         }
 
         return hpx::dataflow(
-            hpx::unwrapping([](std::vector<return_type>&& data) {
+            [ids](std::vector<hpx::future<return_type>>&& data) {
                 std::map<std::string, hpx::id_type> result;
-                for (auto&& d : data)
+                for (std::size_t i = 0; i != data.size(); ++i)
                 {
-                    for (auto& [k, v] : d)
+                    auto& f = data[i];
+
+                    // A locality that was lost meanwhile is still listed
+                    // until its loss has been handled everywhere. The names
+                    // its part of the symbol namespace held are gone with
+                    // it: it adds none, instead of failing the whole query.
+                    // Only if the error names that locality, though: its
+                    // part may also fail because of another locality that
+                    // is lost (e.g. when it asks that one for credits of an
+                    // id). That error comes back from the locality that was
+                    // asked and names none, and skipping it would drop that
+                    // locality's names without notice. Any other error is
+                    // passed on.
+                    if (f.has_exception())
+                    {
+                        std::exception_ptr const e = f.get_exception_ptr();
+                        if (parcelset::is_locality_lost_error(e, ids[i]))
+                        {
+                            continue;
+                        }
+                        std::rethrow_exception(e);
+                    }
+
+                    for (auto& [k, v] : f.get())
                     {
                         bool const has_credits = naming::detail::has_credits(v);
                         result[k] = hpx::id_type(HPX_MOVE(v),
@@ -366,8 +389,8 @@ namespace hpx::agas {
                     }
                 }
                 return result;
-            }),
-            results);
+            },
+            HPX_MOVE(results));
 #else
         HPX_ASSERT(false);
         return hpx::make_ready_future(

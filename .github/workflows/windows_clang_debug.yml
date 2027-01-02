@@ -7,7 +7,14 @@
 
 name: Windows CI (ClangCL, Debug)
 
-on: [pull_request]
+on:
+  pull_request:
+    # changes of the documentation alone: its build, inspect and the
+    # formatting checks run without this filter
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.rst'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -19,7 +26,7 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
-    - uses: lukka/get-cmake@v4.5.1
+    - uses: lukka/get-cmake@v4.5.2
 
     - name: Install dependencies
       uses: ./.github/actions/setup-vcpkg

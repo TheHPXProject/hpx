@@ -10,6 +10,7 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/thread_support.hpp>
 
 #include <cstddef>
 

@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx {
@@ -229,6 +231,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/adjacent_difference.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -237,12 +240,14 @@ namespace hpx {
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <concepts>
-#include <cstddef>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -251,10 +256,30 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::adjacent_difference: writes the
+        // differences of the adjacent elements of a part. A named type, so
+        // that executors can recognize the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIter,
+            typename Op>
+        struct adjacent_difference_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            Op op_;
+
+            void operator()(ZipIter part_begin, std::size_t part_size)
+            {
+                sequential_adjacent_difference<ExPolicy>(
+                    part_begin, part_size, op_);
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct adjacent_difference
           : public algorithm<adjacent_difference<Iter>, Iter>
         {
+            static constexpr written_elements writes = written_elements::result;
+
             constexpr adjacent_difference() noexcept
               : algorithm<adjacent_difference, Iter>("adjacent_difference")
             {
@@ -328,20 +353,20 @@ namespace hpx::parallel {
                 // adjacent elements; its bytes are those of one element read
                 // and one written: the other element it reads is the one the
                 // previous iteration read, so only first is passed. Both the
-                // element-wise loop and the datapar kernel a part may take run
+                // element-wise loop and an overload a part may take run
                 // in the time of these bytes (measured on one core: 0.95 to
                 // 1.1 and 1.1 to 1.16 times), so the iteration is memory bound
-                auto const size = task_size_of_iteration_with<FwdIter2,
-                    iteration_factors::memory_bound,
+                auto const size = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter1>,
-                    task_size_argument_t<FwdIter1>>(op, first);
-                // (a part takes the datapar kernel where the sequential
-                // algorithm does, see datapar/adjacent_difference.hpp)
-                auto f1 = [op = HPX_FORWARD(Op, op)](zip_iterator part_begin,
-                              std::size_t part_size) mutable {
-                    sequential_adjacent_difference<std::decay_t<ExPolicy>>(
-                        part_begin, part_size, op);
-                };
+                    task_size_argument_t<FwdIter1>>(
+                    parts_iteration_cost_v<sequential_adjacent_difference_t<
+                                               policy_kind_t<ExPolicy>>,
+                        FwdIter1, FwdIter2, Op>,
+                    op, first, detail::writes(dest));
+                // (a part runs through the dispatch point of the sequential
+                // algorithm, so it takes an overload of it where that does)
+                auto f1 = adjacent_difference_iteration<std::decay_t<ExPolicy>,
+                    zip_iterator, std::decay_t<Op>>{HPX_FORWARD(Op, op)};
 
                 auto f2 = [dest, count](auto&&... data) mutable -> FwdIter2 {
                     static_assert(sizeof...(data) < 2);

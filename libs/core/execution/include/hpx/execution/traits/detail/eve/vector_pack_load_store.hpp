@@ -10,7 +10,9 @@
 
 #if defined(HPX_HAVE_DATAPAR_EVE)
 
+#include <hpx/execution/traits/detail/eve/vector_pack_backend.hpp>
 #include <hpx/execution/traits/detail/eve/vector_pack_simd.hpp>
+#include <hpx/execution/traits/vector_pack_load_store.hpp>
 
 #include <eve/eve.hpp>
 #include <eve/memory/aligned_ptr.hpp>
@@ -18,15 +20,16 @@
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#include <type_traits>
 #endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename V, typename ValueType,
-        typename Enable>
-    struct vector_pack_load
+    template <typename V, typename ValueType>
+    struct vector_pack_load<V, ValueType,
+        std::enable_if_t<detail::is_eve_pack_v<V>>>
     {
         template <typename Iter>
         HPX_HOST_DEVICE HPX_FORCEINLINE static V aligned(Iter& iter)
@@ -38,48 +41,42 @@ namespace hpx::parallel::traits {
         template <typename Iter>
         HPX_HOST_DEVICE HPX_FORCEINLINE static V unaligned(Iter& iter)
         {
-            // V can be a genuine SIMD pack or a scalar value_type (width-1
-            // pack, see vector_pack_type<T, 1, Abi>). eve::wide's pointer
-            // constructor only accepts actual SIMD types, so scalars take
-            // the plain-load path instead.
-            if constexpr (eve::is_simd_value<V>{})
-            {
-                return V(std::addressof(*iter));
-            }
-            else
-            {
-                return *iter;
-            }
+            return V(std::addressof(*iter));
         }
     };
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename V, typename ValueType,
-        typename Enable>
-    struct vector_pack_store
+    template <typename V, typename ValueType>
+    struct vector_pack_store<V, ValueType,
+        std::enable_if_t<detail::is_eve_pack_v<V>>>
     {
         template <typename Iter>
         HPX_HOST_DEVICE HPX_FORCEINLINE static void aligned(
             V& value, Iter& iter)
         {
-            eve::store(value,
-                eve::as_aligned(std::addressof(*iter), eve::lanes<V::size()>));
+            if constexpr (detail::eve_stores_v<V>)
+            {
+                eve::store(value,
+                    eve::as_aligned(
+                        std::addressof(*iter), eve::lanes<V::size()>));
+            }
+            else
+            {
+                detail::eve_store_lanes(value, std::addressof(*iter));
+            }
         }
 
         template <typename Iter>
         HPX_HOST_DEVICE HPX_FORCEINLINE static void unaligned(
             V& value, Iter& iter)
         {
-            // See vector_pack_load::unaligned above: eve::store only
-            // accepts genuine SIMD packs, so scalars take the plain-store
-            // path instead.
-            if constexpr (eve::is_simd_value<V>{})
+            if constexpr (detail::eve_stores_v<V>)
             {
                 eve::store(value, std::addressof(*iter));
             }
             else
             {
-                *iter = value;
+                detail::eve_store_lanes(value, std::addressof(*iter));
             }
         }
     };

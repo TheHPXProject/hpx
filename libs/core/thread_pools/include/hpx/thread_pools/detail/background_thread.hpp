@@ -1,4 +1,4 @@
-//  Copyright (c) 2023-2024 Hartmut Kaiser
+//  Copyright (c) 2023-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -9,6 +9,7 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/modules/tracing.hpp>
 #include <hpx/thread_pools/detail/scheduling_callbacks.hpp>
 #include <hpx/thread_pools/detail/scheduling_counters.hpp>
 
@@ -31,7 +32,7 @@ namespace hpx::threads::detail {
         {
         }
 
-        std::int64_t& timer;
+        single_writer_counter& timer;
     };
 #else
     HPX_CXX_CORE_EXPORT struct background_work_exec_time
@@ -87,4 +88,118 @@ namespace hpx::threads::detail {
         hpx::execution_base::this_thread::detail::agent_storage*
             context_storage,
         std::shared_ptr<bool>& running);
+
+    ///////////////////////////////////////////////////////////////////////////
+    // The background thread of one worker's scheduling loop, which runs the
+    // background work (of the parcel layer and of AGAS, see
+    // scheduling_callbacks::background_). It keeps what the functions above
+    // need from one call to the next; the arguments that change are passed
+    // to each call. A worker does background work only if its scheduler asks
+    // for it, if it is one of the first max_background_threads_ workers, and
+    // if there is background work at all. Otherwise all of this does nothing.
+    HPX_CXX_CORE_EXPORT class background_work
+    {
+    public:
+        background_work(threads::policies::scheduler_base& scheduler,
+            std::size_t const num_thread, scheduling_callbacks const& callbacks,
+            scheduling_counters& counters,
+            std::int64_t& idle_loop_count) noexcept
+          : scheduler_(scheduler)
+          , num_thread_(num_thread)
+          , callbacks_(callbacks)
+          , exec_time_(counters)
+          , idle_loop_count_(idle_loop_count)
+          , enabled_(
+                scheduler.has_scheduler_mode(
+                    policies::scheduler_mode::do_background_work, num_thread) &&
+                num_thread < callbacks.max_background_threads_ &&
+                !callbacks.background_.empty())
+        {
+        }
+
+        // The background thread refers to thread_ (see
+        // create_background_thread), so this stays where it was created.
+        background_work(background_work const&) = delete;
+        background_work(background_work&&) = delete;
+        background_work& operator=(background_work const&) = delete;
+        background_work& operator=(background_work&&) = delete;
+
+        // whether the background thread exists: it is stopped before the
+        // worker leaves its scheduling loop
+        [[nodiscard]] bool has_thread() const noexcept
+        {
+            return thread_ != nullptr;
+        }
+
+        // Creates the background thread. A step doesn't create it if it
+        // doesn't exist: a worker that stopped it waits for leaving, and calls
+        // this again if there are threads again.
+        void start()
+        {
+            if (enabled_)
+            {
+                create_background_thread(thread_, scheduler_, num_thread_,
+                    callbacks_, running_, idle_loop_count_);
+            }
+        }
+
+        // Runs the background thread until it yields. One that was
+        // suspended in the middle of its work is left to the scheduler and
+        // replaced by a new one (see call_and_create_background_thread).
+        // phase says whether the worker found no work in its last round or
+        // has run max_busy_loop_count threads since its last empty round
+        // (see scheduler_base::may_poll_network).
+        void step(thread_id_ref_type& next_thrd,
+            hpx::execution_base::this_thread::detail::agent_storage*
+                context_storage,
+            policies::background_phase const phase)
+        {
+            if (enabled_)
+            {
+                scheduler_.set_background_phase(num_thread_, phase);
+
+                [[maybe_unused]] hpx::tracing::background_work_region bg_zone(
+                    num_thread_);
+                call_and_create_background_thread(thread_, next_thrd,
+                    scheduler_, num_thread_, exec_time_, context_storage,
+                    callbacks_, running_, idle_loop_count_);
+            }
+        }
+
+        // Hands the polling role on if this worker holds it (see
+        // scheduler_base::release_polling_role): called when the worker starts
+        // a busy step and when it leaves its scheduling loop. Only a worker
+        // that does background work can hold it.
+        void release_polling_role() const noexcept
+        {
+            if (enabled_)
+            {
+                scheduler_.release_polling_role(num_thread_);
+            }
+        }
+
+        // Stops the background thread, if it exists (see
+        // stop_background_thread).
+        void stop(thread_id_ref_type& next_thrd,
+            hpx::execution_base::this_thread::detail::agent_storage*
+                context_storage)
+        {
+            if (thread_ != nullptr)
+            {
+                stop_background_thread(thread_, next_thrd, scheduler_,
+                    num_thread_, exec_time_, context_storage, running_);
+            }
+        }
+
+    private:
+        threads::policies::scheduler_base& scheduler_;
+        std::size_t const num_thread_;
+        scheduling_callbacks const& callbacks_;
+        background_work_exec_time exec_time_;
+        std::int64_t& idle_loop_count_;
+        bool const enabled_;
+
+        std::shared_ptr<bool> running_;
+        thread_id_ref_type thread_;
+    };
 }    // namespace hpx::threads::detail

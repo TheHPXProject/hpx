@@ -34,11 +34,10 @@ namespace hpx::parallel::traits {
     HPX_CXX_CORE_EXPORT template <typename T>
     using is_vector_pack_t = is_vector_pack<T>::type;
 
+    // everything that isn't a pack of a backend is a scalar (the packs of
+    // one lane are the element type itself, see vector_pack_type<T, 1>)
     HPX_CXX_CORE_EXPORT template <typename T, typename Enable = void>
-    struct is_scalar_vector_pack;
-
-    HPX_CXX_CORE_EXPORT template <typename T, typename Enable>
-    struct is_scalar_vector_pack : std::false_type
+    struct is_scalar_vector_pack : std::bool_constant<!is_vector_pack_v<T>>
     {
     };
 
@@ -56,8 +55,12 @@ namespace hpx::parallel::traits {
         is_non_scalar_vector_pack<T>::value;
 
     ///////////////////////////////////////////////////////////////////////////
+    // the alignment of a scalar; the backends specialize this for their packs
     HPX_CXX_CORE_EXPORT template <typename T, typename Enable = void>
-    struct vector_pack_alignment;
+    struct vector_pack_alignment
+    {
+        static constexpr std::size_t value = sizeof(T);
+    };
 
     template <typename... Vector>
     struct vector_pack_alignment<hpx::tuple<Vector...>,
@@ -74,8 +77,12 @@ namespace hpx::parallel::traits {
         vector_pack_alignment<T>::value;
 
     ///////////////////////////////////////////////////////////////////////////
+    // a scalar has one lane; the backends specialize this for their packs
     HPX_CXX_CORE_EXPORT template <typename T, typename Enable = void>
-    struct vector_pack_size;
+    struct vector_pack_size
+    {
+        static constexpr std::size_t value = 1;
+    };
 
     template <typename... Vector>
     struct vector_pack_size<hpx::tuple<Vector...>,

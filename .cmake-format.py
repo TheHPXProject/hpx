@@ -797,7 +797,7 @@ with section("parse"):
     'cache_line_size': {'pargs': {'nargs': 1}},
     'commit_docs': {'pargs': {'nargs': 1}},
     'create_cmake_test': {'pargs': {'nargs': 6}},
-    'create_pkgconfig_generation_test': {'pargs': {'nargs': 2}},
+    'create_standalone_build_test': {'pargs': {'nargs': 2}},
     'create_pkgconfig_test': {'pargs': {'nargs': 2}},
     'destructive_interference_size': {'pargs': {'nargs': 2}},
     'find_openshmem': {'pargs': {'nargs': 0}},
@@ -1181,7 +1181,12 @@ with section("parse"):
     'hpx_setup_ucx': {'pargs': {'nargs': 0}},
     'perftest_log': {'pargs': {'nargs': '*'}},
     'target_architecture': {'pargs': {'nargs': 1}},
-    'write_ctest_submission_results': {'pargs': {'nargs': 0}}
+    'write_ctest_submission_results': {'pargs': {'nargs': 0}},
+    'hpx_set_datapar_backends': {'pargs': {'nargs': 0}},
+    'hpx_add_tuner_area': {'pargs': {'nargs': '1+'}, 'kwargs': {'SOURCES': '+', 'HEADERS': '+'}},
+    'hpx_add_whole_archive_link_option': {'pargs': {'nargs': 2}},
+    'hpx_setup_iteration_factors': {'pargs': {'nargs': 1}},
+    'hpx_check_rvv_0_7_1_compiler': {'pargs': {'nargs': 0}}
   }
 
   # Specify property tags.

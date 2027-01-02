@@ -11,6 +11,7 @@
 #if defined(HPX_HAVE_DATAPAR_EVE)
 
 #include <hpx/execution/traits/detail/eve/vector_pack_simd.hpp>
+#include <hpx/execution/traits/vector_pack_reduce.hpp>
 
 #include <eve/module/core.hpp>
 #include <eve/wide.hpp>
@@ -23,7 +24,7 @@ namespace hpx::parallel::traits {
     HPX_HOST_DEVICE HPX_FORCEINLINE T reduce(
         Reduce r, eve::wide<T, Width> val) noexcept
     {
-        return eve::reduce(val, r);
+        return eve::reduce(val, detail::pack_reduction<T>(r));
     }
 }    // namespace hpx::parallel::traits
 

@@ -16,10 +16,12 @@
 /// \page hpx::supervision::testing::set_evict_peer_hook_for_testing
 /// \page hpx::supervision::testing::set_lifecycle_observer_hook_for_testing
 /// \page hpx::supervision::testing::set_evict_peer_wait_hook_for_testing
+/// \page hpx::supervision::testing::set_join_hook_for_testing
 /// \page hpx::supervision::testing::evict_peers_waiting_for_mirrors_for_testing
 /// \page hpx::supervision::testing::announce_for_testing
 /// \page hpx::supervision::testing::set_finalize_hook_for_testing
 /// \page hpx::supervision::testing::set_init_hook_for_testing
+/// \page hpx::supervision::testing::set_silence_probe_hook_for_testing
 /// \headerfile hpx/supervision_dispatch.hpp
 
 #pragma once
@@ -49,12 +51,11 @@ namespace hpx::supervision::testing {
     HPX_SUPERVISION_DISPATCH_EXPORT std::vector<server::peer_snapshot>
     local_snapshot_peers();
 
-    /// Overrides the timeout failure_detection_loop() passes to await_terminal()
-    /// on each sweep. Must be called before init() starts the loop to take
-    /// effect for that lifecycle; has no effect on a sweep already in flight.
-    /// Not part of the public dispatch API - exists only to make
-    /// failure-detection tests deterministic and fast instead of bound by the
-    /// real 60s default_discovery_timeout.
+    /// Sets this locality's failure-detection timeout, the same as
+    /// hpx::supervision::set_failure_detection_timeout() (the public way, see
+    /// there for what it sets). Call it before init() starts the loops, so
+    /// that the heartbeat uses it from the start; it has no effect on a sweep
+    /// already in flight. Kept for the existing tests.
     ///
     /// \param timeout  The new poll timeout.
     HPX_SUPERVISION_DISPATCH_EXPORT void
@@ -165,6 +166,17 @@ namespace hpx::supervision::testing {
     HPX_SUPERVISION_DISPATCH_EXPORT void set_evict_peer_wait_hook_for_testing(
         hpx::function<void()> hook);
 
+    /// Installs \p hook to be called by registry::join() on this locality after
+    /// it has reserved the peer's registry entry and read the state this
+    /// locality keeps for the peer, before it registers its observers with the
+    /// peer. An exception it throws makes the join fail. Pass an empty function
+    /// to remove the hook. Not part of the public dispatch API - exists only so
+    /// tests can make a join fail at that point deterministically.
+    ///
+    /// \param hook  The function to call, with no lock held.
+    HPX_SUPERVISION_DISPATCH_EXPORT void set_join_hook_for_testing(
+        hpx::function<void()> hook);
+
     /// Returns the number of registry::evict_peer() calls on this locality
     /// currently waiting for the lifecycle notifications being mirrored for
     /// the peer's entry to finish, including one held by the hook installed
@@ -200,6 +212,18 @@ namespace hpx::supervision::testing {
     /// \param hook  The function to call, with no lock held.
     HPX_SUPERVISION_DISPATCH_EXPORT void set_finalize_hook_for_testing(
         hpx::function<void()> hook);
+
+    /// Installs \p hook to be called by failure detection on this locality
+    /// each time it checks whether a peer it waited for stayed silent, right
+    /// before it reads the state it mirrors for the peer, with the peer's
+    /// locality. The hook runs on the thread of the probe, and the probe
+    /// waits for it. Pass an empty function to remove the hook. Not part of
+    /// the public dispatch API - exists only so tests can make the peer's
+    /// state change right before such a check deterministically.
+    ///
+    /// \param hook  The function to call, with no lock held.
+    HPX_SUPERVISION_DISPATCH_EXPORT void set_silence_probe_hook_for_testing(
+        hpx::function<void(hpx::id_type const&)> hook);
 
     /// Installs \p hook to be called by init() on this locality after it
     /// registered the name of its registry, before it discovers and joins the

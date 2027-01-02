@@ -273,6 +273,51 @@ namespace hpx::local::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////
+    std::size_t parse_unsigned_option(
+        std::string const& name, std::string const& value)
+    {
+        // from_string accepts a leading minus sign for unsigned types and
+        // wraps the value around, so reject it here
+        std::size_t result = 0;
+        bool valid = value.find('-') == std::string::npos;
+        if (valid)
+        {
+            try
+            {
+                result = hpx::util::from_string<std::size_t>(value);
+            }
+            catch (hpx::util::bad_lexical_cast const&)
+            {
+                valid = false;
+            }
+        }
+
+        if (!valid)
+        {
+            throw hpx::detail::command_line_error("Invalid value '" + value +
+                "' for " + name + ", expected a non-negative integer");
+        }
+        return result;
+    }
+
+    std::string get_complete_entry(util::manage_config const& cfgmap,
+        std::string const& key, std::string const& default_value)
+    {
+        // manage_config::get_value<std::string> reads the value through a
+        // stream and stops at the first whitespace
+        auto const it = cfgmap.config_.find(key);
+        return it != cfgmap.config_.end() ? it->second : default_value;
+    }
+
+    std::size_t get_unsigned_entry(util::manage_config const& cfgmap,
+        std::string const& key, std::size_t default_value)
+    {
+        std::string const value = get_complete_entry(cfgmap, key, "");
+        return value.empty() ? default_value :
+                               parse_unsigned_option(key, value);
+    }
+
+    ///////////////////////////////////////////////////////////////////////
     std::size_t handle_num_threads(util::manage_config const& cfgmap,
         hpx::util::runtime_configuration const& rtcfg,
         hpx::program_options::variables_map const& vm, bool use_process_mask)
@@ -284,7 +329,7 @@ namespace hpx::local::detail {
         std::size_t const init_cores =
             get_number_of_default_cores(use_process_mask);
 
-        auto threads_str = cfgmap.get_value<std::string>("hpx.os_threads",
+        auto threads_str = get_complete_entry(cfgmap, "hpx.os_threads",
             rtcfg.get_entry("hpx.os_threads", std::to_string(init_threads)));
 
         std::size_t threads;
@@ -298,8 +343,7 @@ namespace hpx::local::detail {
         }
         else
         {
-            threads = cfgmap.get_value<std::size_t>("hpx.os_threads",
-                hpx::util::from_string<std::size_t>(threads_str));
+            threads = parse_unsigned_option("hpx.os_threads", threads_str);
         }
 
         if (vm.count("hpx:threads"))
@@ -315,7 +359,7 @@ namespace hpx::local::detail {
             }
             else
             {
-                threads = hpx::util::from_string<std::size_t>(threads_str);
+                threads = parse_unsigned_option("--hpx:threads", threads_str);
             }
 
             if (threads == 0)
@@ -339,7 +383,7 @@ namespace hpx::local::detail {
 
         // make sure minimal requested number of threads is observed
         auto min_os_threads =
-            cfgmap.get_value<std::size_t>("hpx.force_min_os_threads", threads);
+            get_unsigned_entry(cfgmap, "hpx.force_min_os_threads", threads);
 
         if (min_os_threads == 0)
         {
@@ -367,14 +411,18 @@ namespace hpx::local::detail {
         hpx::program_options::variables_map const& vm, std::size_t num_threads,
         std::size_t num_default_cores)
     {
-        auto cores_str = cfgmap.get_value<std::string>("hpx.cores", "");
+        auto cores_str = get_complete_entry(cfgmap, "hpx.cores", "");
+        std::size_t num_cores = num_threads;
         if ("all" == cores_str)
         {
             cfgmap.config_["hpx.cores"] = std::to_string(num_default_cores);
+            num_cores = num_default_cores;
+        }
+        else if (!cores_str.empty())
+        {
+            num_cores = parse_unsigned_option("hpx.cores", cores_str);
         }
 
-        auto num_cores =
-            cfgmap.get_value<std::size_t>("hpx.cores", num_threads);
         if (vm.count("hpx:cores"))
         {
             cores_str = vm["hpx:cores"].as<std::string>();
@@ -384,8 +432,15 @@ namespace hpx::local::detail {
             }
             else
             {
-                num_cores = hpx::util::from_string<std::size_t>(cores_str);
+                num_cores = parse_unsigned_option("--hpx:cores", cores_str);
             }
+        }
+
+        if (num_cores == 0)
+        {
+            throw hpx::detail::command_line_error(
+                "Number of cores (--hpx:cores or hpx.cores) must be greater "
+                "than 0");
         }
 
         return num_cores;

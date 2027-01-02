@@ -11,15 +11,16 @@
 #if defined(HPX_HAVE_DATAPAR_EXPERIMENTAL_SIMD)
 
 #include <hpx/execution/traits/detail/simd/vector_pack_simd.hpp>
+#include <hpx/execution/traits/vector_pack_reduce.hpp>
 
 namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi, typename Reduce>
     HPX_HOST_DEVICE HPX_FORCEINLINE T reduce(
-        Reduce r, datapar::experimental::simd<T, Abi> val) noexcept
+        Reduce r, detail::ts_simd::simd<T, Abi> val) noexcept
     {
-        return datapar::experimental::reduce(val, r);
+        return detail::ts_simd::reduce(val, detail::pack_reduction<T>(r));
     }
 }    // namespace hpx::parallel::traits
 

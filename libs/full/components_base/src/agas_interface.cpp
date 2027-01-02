@@ -88,6 +88,12 @@ namespace hpx::agas {
         return detail::resolve_name(name, ec);
     }
 
+    std::string get_locality_name(
+        launch::sync_policy, hpx::id_type const& locality, error_code& ec)
+    {
+        return detail::get_locality_name(locality, ec);
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     hpx::future<std::uint32_t> get_num_localities(naming::component_type type)
     {

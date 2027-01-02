@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx { namespace ranges {
@@ -221,10 +223,12 @@ namespace hpx { namespace ranges {
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::ranges {
 
@@ -309,8 +313,9 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::swap_ranges<
                 swap_ranges_result<iterator_type1, iterator_type2>>()
-                .call(hpx::execution::seq, std::begin(rng1), std::end(rng1),
-                    std::begin(rng2), std::end(rng2));
+                .call(hpx::execution::seq, std::ranges::begin(rng1),
+                    std::ranges::end(rng1), std::ranges::begin(rng2),
+                    std::ranges::end(rng2));
         }
 
         template <typename ExPolicy, typename Rng1, typename Rng2>
@@ -336,8 +341,9 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::swap_ranges<
                 swap_ranges_result<iterator_type1, iterator_type2>>()
-                .call(HPX_FORWARD(ExPolicy, policy), std::begin(rng1),
-                    std::end(rng1), std::begin(rng2), std::end(rng2));
+                .call(HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng1),
+                    std::ranges::end(rng1), std::ranges::begin(rng2),
+                    std::ranges::end(rng2));
         }
     } swap_ranges{};
 }    // namespace hpx::ranges

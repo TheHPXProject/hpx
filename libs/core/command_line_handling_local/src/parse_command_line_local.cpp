@@ -160,13 +160,15 @@ namespace hpx::local::detail {
     ///////////////////////////////////////////////////////////////////////
     // Read all options from a given config file
     std::vector<std::string> read_config_file_options(
-        std::string const& filename, util::commandline_error_mode error_mode)
+        std::string const& filename,
+        [[maybe_unused]] hpx::program_options::options_description const& desc,
+        util::commandline_error_mode error_mode)
     {
 #if defined(HPX_COMMAND_LINE_HANDLING_HAVE_JSON_CONFIGURATION_FILES)
         filesystem::path const cfgfile(filename);
         if (cfgfile.extension() == ".json")
         {
-            return read_json_config_file_options(filename, error_mode);
+            return read_json_config_file_options(filename, desc, error_mode);
         }
 #endif
 
@@ -271,7 +273,7 @@ namespace hpx::local::detail {
                 ~util::commandline_error_mode::report_missing_config_file;
 
             std::vector<std::string> options = read_config_file_options(
-                hpx::filesystem::to_string(filename), mode);
+                hpx::filesystem::to_string(filename), desc_cfgfile, mode);
 
             if (handle_config_file_options(
                     options, desc_cfgfile, vm, ini, mode))
@@ -308,8 +310,8 @@ namespace hpx::local::detail {
             for (std::string const& cfg_file : cfg_files)
             {
                 // parse a single config file and store the results
-                std::vector<std::string> options =
-                    read_config_file_options(cfg_file, error_mode);
+                std::vector<std::string> options = read_config_file_options(
+                    cfg_file, desc_cfgfile, error_mode);
 
                 handle_config_file_options(
                     options, desc_cfgfile, vm, ini, error_mode);

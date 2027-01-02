@@ -10,6 +10,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/contracts.hpp>
 #include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/thread_support.hpp>
@@ -52,12 +53,13 @@ namespace hpx::lcos::local {
         }
 
     public:
-        explicit bounded_channel(std::size_t size)
+        /// \pre size != 0
+        explicit bounded_channel(std::size_t size) HPX_PRE(size != 0)
           : size_(size + 1)
           , buffer_(new T[size + 1])
           , closed_(false)
         {
-            HPX_ASSERT(size != 0);
+            HPX_CONTRACT_ASSERT(size != 0);
 
             head_.data_ = 0;
             tail_.data_ = 0;

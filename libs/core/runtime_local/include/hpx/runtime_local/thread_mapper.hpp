@@ -19,7 +19,6 @@
 #include <map>
 #include <string>
 #include <thread>
-#include <vector>
 #endif
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -55,9 +54,6 @@ namespace hpx::util {
 
         protected:
             friend class util::thread_mapper;
-
-            void invalidate();
-            bool is_valid() const;
 
         private:
             // label of this thread
@@ -140,15 +136,15 @@ namespace hpx::util {
         pid_t get_linux_thread_id(std::uint32_t tix) const;
 #endif
 
-        /// Returns the label of the specified registered thread.
-        std::string const& get_thread_label(std::uint32_t tix) const;
+        /// Returns an owning copy of the specified registered thread's label.
+        /// Keep the returned string alive while using a view of its contents.
+        std::string get_thread_label(std::uint32_t tix) const;
 
         /// Returns the type of the specified registered thread.
         runtime_local::os_thread_type get_thread_type(std::uint32_t tix) const;
 
-        /// Enumerates OS thread entries using the supplied function. Entries
-        /// for unregistered threads may remain; their native handle is
-        /// \a invalid_tid.
+        /// Enumerates currently registered OS threads using the supplied
+        /// function.
         bool enumerate_os_threads(
             hpx::function<bool(os_thread_data const&)> const& f) const;
 
@@ -158,14 +154,15 @@ namespace hpx::util {
     private:
         using mutex_type = hpx::spinlock;
 
-        using thread_map_type = std::vector<detail::os_thread_data>;
-        using label_map_type = std::map<std::string, std::size_t>;
+        using thread_map_type = std::map<std::uint32_t, detail::os_thread_data>;
+        using label_map_type = std::map<std::string, std::uint32_t>;
 
         // main lock
         mutable mutex_type mtx_ = mutex_type("thread_mapper");
 
         // mapping from thread IDs to thread indices
         thread_map_type thread_map_;
+        std::uint32_t next_index_ = 0;
 
         // mapping between HPX thread labels and thread indices
         label_map_type label_map_;

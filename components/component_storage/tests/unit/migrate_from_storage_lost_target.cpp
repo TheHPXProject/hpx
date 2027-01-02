@@ -176,7 +176,8 @@ void test_lost_before_commit(process::child& worker, hpx::id_type const& target)
     hpx::id_type const here = hpx::find_here();
     std::uint32_t const here_id = hpx::get_locality_id();
 
-    hpx::components::component_storage const storage(here);
+    hpx::components::component_storage const storage =
+        hpx::new_<hpx::components::component_storage>(here);
 
     hpx::id_type const object =
         hpx::new_<test_server>(here, 42).get();    // NOLINT

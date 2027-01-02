@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     // clang-format off
@@ -211,17 +213,20 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/generate.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -229,9 +234,32 @@ namespace hpx::parallel {
     // generate
     namespace detail {
 
+        // The chunk function of hpx::generate: fills a part with the values
+        // of calls of the generator. A named type, so that executors can
+        // recognize the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
+            typename Iter>
+        struct generate_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            ExPolicy policy_;
+            F f_;
+
+            auto operator()(Iter part_begin, std::size_t part_size)
+            {
+                auto part_end = part_begin;
+                std::advance(part_end, part_size);
+                return sequential_generate(policy_, part_begin, part_end, f_);
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct generate : public algorithm<generate<FwdIter>, FwdIter>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr generate() noexcept
               : algorithm<generate, FwdIter>("generate")
             {
@@ -252,13 +280,12 @@ namespace hpx::parallel {
                 ExPolicy&& policy, Iter first, Sent last, F&& f)
             {
                 // an iteration has the size of a call of the generator
-                auto const size = task_size_of_call<>(f);
-                auto f1 = [policy, f = HPX_FORWARD(F, f)](
-                              Iter part_begin, std::size_t part_size) mutable {
-                    auto part_end = part_begin;
-                    std::advance(part_end, part_size);
-                    return sequential_generate(policy, part_begin, part_end, f);
-                };
+                auto const size = task_size_of_call<ExPolicy>(
+                    parts_iteration_cost_v<sequential_generate_t,
+                        policy_kind_t<ExPolicy>, Iter, F>,
+                    f);
+                auto f1 = generate_iteration<std::decay_t<ExPolicy>,
+                    std::decay_t<F>, Iter>{policy, HPX_FORWARD(F, f)};
 
                 return util::partitioner<ExPolicy, Iter>::call(
                     HPX_FORWARD(ExPolicy, policy), first,
@@ -275,9 +302,30 @@ namespace hpx::parallel {
     // generate_n
     namespace detail {
 
+        // The chunk function of hpx::generate_n: fills a part with the values
+        // of calls of the generator.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename F,
+            typename FwdIter>
+        struct generate_n_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            ExPolicy policy_;
+            F f_;
+
+            auto operator()(FwdIter part_begin, std::size_t part_size)
+            {
+                return sequential_generate_n(
+                    policy_, part_begin, part_size, f_);
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct generate_n : public algorithm<generate_n<FwdIter>, FwdIter>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr generate_n() noexcept
               : algorithm<generate_n, FwdIter>("generate_n")
             {
@@ -296,12 +344,12 @@ namespace hpx::parallel {
                 ExPolicy&& policy, FwdIter first, std::size_t count, F&& f)
             {
                 // an iteration has the size of a call of the generator
-                auto const size = task_size_of_call<>(f);
-                auto f1 = [policy, f = HPX_FORWARD(F, f)](FwdIter part_begin,
-                              std::size_t part_size) mutable {
-                    return sequential_generate_n(
-                        policy, part_begin, part_size, f);
-                };
+                auto const size = task_size_of_call<ExPolicy>(
+                    parts_iteration_cost_v<sequential_generate_n_t,
+                        policy_kind_t<ExPolicy>, FwdIter, F>,
+                    f);
+                auto f1 = generate_n_iteration<std::decay_t<ExPolicy>,
+                    std::decay_t<F>, FwdIter>{policy, HPX_FORWARD(F, f)};
 
                 return util::partitioner<ExPolicy, FwdIter>::call(
                     HPX_FORWARD(ExPolicy, policy), first, count,

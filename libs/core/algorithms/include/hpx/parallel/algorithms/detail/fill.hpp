@@ -12,14 +12,16 @@
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 
+#include <cstddef>
+#include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <cstddef>
-#include <cstring>
 #include <iterator>
 #include <memory>
 #include <type_traits>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -59,8 +61,8 @@ namespace hpx::parallel::detail {
 
     // Stores count copies of the value, converted to the element type, at
     // first with memset where it can (see fill_memset_byte); returns whether
-    // it did. The sequential fill and fill_n and their datapar kernels try
-    // this first.
+    // it did. The sequential fill and fill_n and their overloads try this
+    // first.
     HPX_CXX_CORE_EXPORT template <typename Iter, typename T>
     constexpr bool fill_n_memset([[maybe_unused]] Iter first,
         [[maybe_unused]] std::size_t count,
@@ -126,8 +128,7 @@ namespace hpx::parallel::detail {
     }
 
     // The dispatch points are templates on the kind of the policy only (see
-    // policy_kind_t): the datapar overloads (see datapar/fill.hpp) ask it
-    // whether it is a vectorpack policy and for its lane count.
+    // policy_kind_t), which their overloads ask.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_fill_t final
       : hpx::detail::tag_dispatch<sequential_fill_t<ExPolicy>,
@@ -211,11 +212,10 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // The loop body of the parallel fill and fill_n: stores the value into a
-    // part as the sequential fill_n does for the policy (memset, a datapar
-    // kernel or the element-wise loop). A type of its own, so that the
-    // number of elements a call handles can be given for the datapar kernel
-    // (see datapar/fill.hpp). The value is kept decayed, so that a string
-    // literal is stored as a pointer, as std::fill does.
+    // part as the sequential fill_n does for the policy (memset, the loop or
+    // an overload). A type of its own, so that the number of elements a call
+    // handles can be given for the overloads. The value is kept decayed, so
+    // that a string literal is stored as a pointer, as std::fill does.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename T>
     struct fill_n_iteration
     {

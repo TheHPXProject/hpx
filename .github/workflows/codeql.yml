@@ -1,4 +1,4 @@
-# Copyright (c) 2024 The STE||AR Group
+# Copyright (c) 2024-2026 The STE||AR Group
 #
 # SPDX-License-Identifier: BSL-1.0
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -8,11 +8,19 @@ name: "CodeQL"
 
 on:
   push:
-    branches: [ "master", "release**" ]
+    branches: [ "release**" ]
   pull_request:
     branches: [ "master", "release**" ]
-#  schedule:
-#    - cron: '33 1 * * 4'
+    # changes of the documentation alone: its build, inspect and the
+    # formatting checks run without this filter
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.rst'
+  # master once a day: the code scanning alerts of pull requests are compared
+  # with those of master
+  schedule:
+    - cron: '33 1 * * *'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
@@ -54,7 +62,7 @@ jobs:
         queries: security-and-quality
 
     - name: Install CMake
-      uses: lukka/get-cmake@v4.5.1
+      uses: lukka/get-cmake@v4.5.2
 
     - name: Install Ninja
       uses: seanmiddleditch/gha-setup-ninja@master

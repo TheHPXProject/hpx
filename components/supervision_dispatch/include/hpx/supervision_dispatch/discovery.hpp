@@ -29,11 +29,11 @@
 
 namespace hpx::supervision {
 
-    // Default bound for discover_peers(): matches the supervision module's own
-    // default await_terminal() timeout (see default_await_terminal_timeout_ms
-    // in supervision_manager_server.cpp) - long enough to absorb AGAS/
-    // peer-startup jitter, short enough to keep a one-time discovery pass cheap
-    // and bounded.
+    // Default bound for discover_peers(): the same as the supervision module's
+    // default failure-detection timeout (see
+    // hpx::supervision::default_failure_detection_timeout), but independent
+    // of it - long enough to absorb AGAS/peer-startup jitter, short enough to
+    // keep a one-time discovery pass cheap and bounded.
     inline constexpr std::chrono::milliseconds default_discovery_timeout{60000};
 
     // Locality discovered_peer::join_epoch value meaning "never joined" (see

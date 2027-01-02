@@ -133,7 +133,7 @@ namespace {
     template <typename F>
     hpx::chrono::picoseconds time_of(F const& f)
     {
-        return traits::get_task_time<F>::call(f);
+        return traits::get_task_timing<F>::call(f).time;
     }
 
     template <typename F>
@@ -221,12 +221,13 @@ void test_same_annotations(F const& f, G const& g)
                                                   task_size::nano));
     HPX_TEST(time_of(f) == time_of(g));
     HPX_TEST(stacksize_of(f) == stacksize_of(g));
-    HPX_TEST_EQ(
-        traits::get_task_bytes<F>::call(f), traits::get_task_bytes<G>::call(g));
-    HPX_TEST_EQ(traits::get_task_bytes_factor<F>::call(f),
-        traits::get_task_bytes_factor<G>::call(g));
-    HPX_TEST_EQ(traits::get_task_footprint<F>::call(f),
-        traits::get_task_footprint<G>::call(g));
+    auto const timing_f = traits::get_task_timing<F>::call(f);
+    auto const timing_g = traits::get_task_timing<G>::call(g);
+    HPX_TEST_EQ(timing_f.bytes, timing_g.bytes);
+    HPX_TEST_EQ(timing_f.factor, timing_g.factor);
+    HPX_TEST_EQ(timing_f.footprint, timing_g.footprint);
+    HPX_TEST(timing_f.operations == timing_g.operations);
+    HPX_TEST(timing_f.core_cost == timing_g.core_cost);
     static_assert(traits::is_memory_bound_builtin_operation<F>::value ==
         traits::is_memory_bound_builtin_operation<G>::value);
 

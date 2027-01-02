@@ -232,6 +232,25 @@ namespace hpx::serialization {
                 "archive with another byte order");
         }
 
+        // The size comes from the message, it may be wrong: check it before
+        // allocating device memory.
+        auto storage = device_data_storage::in_archive;
+        if (size != 0)
+        {
+            std::uint8_t stored = 0;
+            ar >> stored;
+            storage = static_cast<device_data_storage>(stored);
+
+            if (storage == device_data_storage::in_archive)
+            {
+                ar.check_bytes_left(size, sizeof(T));
+            }
+            else
+            {
+                ar.check_array_size(size, sizeof(T));
+            }
+        }
+
         // The data goes to the GPU the vector's memory is on, if it has
         // memory (also an empty vector with capacity, whose memory resize
         // reuses), else to the GPU the receiving side asked for (the
@@ -255,10 +274,6 @@ namespace hpx::serialization {
         }
         if (size == 0)
             return;
-
-        std::uint8_t stored = 0;
-        ar >> stored;
-        auto const storage = static_cast<device_data_storage>(stored);
 
         std::size_t const bytes = size * sizeof(T);
         T* device_data = ::thrust::raw_pointer_cast(v.data());

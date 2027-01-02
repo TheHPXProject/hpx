@@ -63,6 +63,10 @@ int main()
     test_invalid("s/a");
     test_invalid("s/abc");
 
+    // the search part is empty
+    test_invalid("s//x/");
+    test_invalid("s///");
+
     // other malformed expressions
     test_invalid("");
     test_invalid("s");

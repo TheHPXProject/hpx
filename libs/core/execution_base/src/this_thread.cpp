@@ -269,8 +269,11 @@ namespace hpx::execution_base {
 
     namespace detail {
 
-        [[nodiscard]] agent_base& get_default_agent()
+        // Not inlined, and with a fence: a task that was suspended can
+        // continue on another worker, and has to use that one's (see #6540)
+        [[nodiscard]] HPX_NOINLINE agent_base& get_default_agent()
         {
+            HPX_COMPILER_FENCE;
             static thread_local default_agent agent;
             return agent;
         }
@@ -296,8 +299,11 @@ namespace hpx::execution_base {
                 agent_base* impl_;
             };
 
-            [[nodiscard]] agent_storage* get_agent_storage()
+            // Not inlined, and with a fence: a task that was suspended can
+            // continue on another worker, and has to use that one's (see #6540)
+            [[nodiscard]] HPX_NOINLINE agent_storage* get_agent_storage()
             {
+                HPX_COMPILER_FENCE;
                 static thread_local agent_storage storage;
                 return &storage;
             }

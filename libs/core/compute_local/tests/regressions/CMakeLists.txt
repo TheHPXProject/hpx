@@ -5,7 +5,7 @@
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 set(tests for_each_value_proxy)
-set(tests ${tests} parallel_fill_4132)
+set(tests ${tests} parallel_fill_4132 wrong_vector_length)
 
 set(for_each_value_proxy_PARAMETERS THREADS_PER_LOCALITY 4)
 set(parallel_fill_4132_PARAMETERS THREADS_PER_LOCALITY 4 RUN_SERIAL)

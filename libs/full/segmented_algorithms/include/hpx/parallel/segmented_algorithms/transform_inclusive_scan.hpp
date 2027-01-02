@@ -50,11 +50,17 @@ namespace hpx::segmented {
         if (first == last)
             return dest;
 
-        using value_type = typename std::iterator_traits<InIter>::value_type;
+        // the results have the type returned by conv, not the one of the input
+        using local_raw_iterator =
+            typename hpx::traits::segmented_iterator_traits<
+                InIter>::local_raw_iterator;
+        using value_type = std::decay_t<std::invoke_result_t<Conv&,
+            std::iter_reference_t<local_raw_iterator>>>;
 
         return hpx::parallel::detail::segmented_inclusive_scan(
             hpx::execution::seq, first, last, dest, value_type{},
-            HPX_FORWARD(Op, op), std::true_type{}, HPX_FORWARD(Conv, conv));
+            HPX_FORWARD(Op, op), std::true_type{}, HPX_FORWARD(Conv, conv),
+            std::false_type{});
     }
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename FwdIter1,
@@ -77,11 +83,17 @@ namespace hpx::segmented {
                 FwdIter2>::get(HPX_MOVE(dest));
 
         using is_seq = hpx::is_sequenced_execution_policy<ExPolicy>;
-        using value_type = typename std::iterator_traits<FwdIter1>::value_type;
+        // the results have the type returned by conv, not the one of the input
+        using local_raw_iterator =
+            typename hpx::traits::segmented_iterator_traits<
+                FwdIter1>::local_raw_iterator;
+        using value_type = std::decay_t<std::invoke_result_t<Conv&,
+            std::iter_reference_t<local_raw_iterator>>>;
 
         return hpx::parallel::detail::segmented_inclusive_scan(
             HPX_FORWARD(ExPolicy, policy), first, last, dest, value_type{},
-            HPX_FORWARD(Op, op), is_seq(), HPX_FORWARD(Conv, conv));
+            HPX_FORWARD(Op, op), is_seq(), HPX_FORWARD(Conv, conv),
+            std::false_type{});
     }
 
     HPX_CXX_EXPORT template <typename InIter, typename OutIter, typename T,

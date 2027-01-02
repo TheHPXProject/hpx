@@ -35,8 +35,5 @@ configure_extra_options+=" -DHPX_WITH_DATAPAR_BACKEND=STD_EXPERIMENTAL_SIMD"
 # gcc-15 still has issues with C++ modules
 # configure_extra_options+=" -DHPX_WITH_CXX_MODULES=ON"
 
-# The pwrapi library still needs to be set up properly on rostam
-# configure_extra_options+=" -DHPX_WITH_POWER_COUNTER=ON"
-
 # enable additional handshaking in MPI parcelport
 configure_extra_options+=" -DHPX_WITH_TESTS_COMMAND_LINE=--hpx:ini=hpx.parcel.mpi.ack_handshake!=1"

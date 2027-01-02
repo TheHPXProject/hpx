@@ -82,9 +82,12 @@ namespace hpx {
                 // delete the object once the shared_ptr goes out of scope
                 if (migrated_)
                 {
-                    HPX_ASSERT(
-                        traits::component_pin_support<Component>::pin_count(
-                            p) == ~0x0u);
+                    // only a migratable component is marked as migrated
+                    if constexpr (traits::component_supports_migration<
+                                      Component>::call())
+                    {
+                        HPX_ASSERT(p->was_migrated());
+                    }
 
                     components::component_type const type =
                         components::get_component_type<Component>();
@@ -125,15 +128,15 @@ namespace hpx {
                     "component id");
             }
 
+            // The shared_ptr pins the component, if requested. Pinned first:
+            // if creating the shared_ptr fails, it calls the deleter, which
+            // unpins the component.
             Component* p = get_lva<Component>::call(addr.address_);
-            std::shared_ptr<Component> ptr(p, Deleter(id));
-
-            // the shared_ptr pins the component, if requested
             if (pin_object)
             {
-                traits::component_pin_support<Component>::pin(ptr.get());
+                traits::component_pin_support<Component>::pin(p);
             }
-            return ptr;
+            return std::shared_ptr<Component>(p, Deleter(id));
         }
 
         ///////////////////////////////////////////////////////////////////////

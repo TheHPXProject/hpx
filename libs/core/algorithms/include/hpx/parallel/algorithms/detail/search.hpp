@@ -29,10 +29,12 @@
 #include <hpx/parallel/util/partitioner.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <optional>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
     /// \cond NOINTERNAL
@@ -83,8 +85,8 @@ namespace hpx::parallel::detail {
             util::const_loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
                 [diff, count, s_first, &tok, &curr, op = HPX_FORWARD(Pred, op),
                     proj1 = HPX_FORWARD(Proj1, proj1),
-                    proj2 = HPX_FORWARD(Proj2, proj2)](
-                    reference v, std::size_t i) mutable -> void {
+                    proj2 = HPX_FORWARD(Proj2, proj2)](reference v,
+                    std::size_t i) mutable HPX_LAMBDA_FORCEINLINE -> void {
                     ++curr;
                     if (HPX_INVOKE(op, HPX_INVOKE(proj1, v),
                             HPX_INVOKE(proj2, *s_first)))
@@ -166,7 +168,9 @@ namespace hpx::parallel::detail {
             std::size_t idx = 0;
             util::const_loop_idx_n<ExPolicy>(base_idx, it, part_size, tok,
                 [max_start, count, it, &value_proj, &tok, &idx, &pred, &proj](
-                    reference, std::size_t abs_idx) mutable -> void {
+                    reference,
+                    std::size_t abs_idx) mutable HPX_LAMBDA_FORCEINLINE
+                -> void {
                     if (static_cast<difference_type>(abs_idx) >= max_start)
                         return;
                     Iter start = it;
@@ -188,6 +192,34 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // search
+
+    // The chunk function of hpx::search: checks each position of a part for
+    // a match of the sequence and records the first match in the token. A
+    // named type, so that executors can recognize the chunks.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter2,
+        typename DifferenceType, typename SDifferenceType, typename Pred,
+        typename Proj1, typename Proj2>
+    struct search_iteration
+    {
+        using execution_policy_type = ExPolicy;
+
+        SDifferenceType diff_;
+        DifferenceType count_;
+        hpx::parallel::util::cancellation_token<DifferenceType> tok_;
+        FwdIter2 s_first_;
+        Pred op_;
+        Proj1 proj1_;
+        Proj2 proj2_;
+
+        template <typename FwdIter>
+        void operator()(FwdIter it, std::size_t part_size, std::size_t base_idx)
+        {
+            sequential_search_t<policy_kind_t<ExPolicy>>{}(it, s_first_,
+                base_idx, part_size, static_cast<std::size_t>(diff_),
+                static_cast<std::size_t>(count_), tok_, op_, proj1_, proj2_);
+        }
+    };
+
     HPX_CXX_CORE_EXPORT template <typename FwdIter, typename Sent>
     struct search final : public algorithm<search<FwdIter, Sent>, FwdIter>
     {
@@ -270,19 +302,18 @@ namespace hpx::parallel::detail {
 
             // an iteration has the size of the comparison of two elements:
             // most positions don't match the first element of the sequence
-            auto const size =
-                task_size_of_iteration<task_size_argument_t<FwdIter, Proj1>,
-                    task_size_argument_t<FwdIter2, Proj2>>(op, first, s_first);
-            auto f1 = [diff, count, tok, s_first, op = HPX_FORWARD(Pred, op),
-                          proj1 = HPX_FORWARD(Proj1, proj1),
-                          proj2 = HPX_FORWARD(Proj2, proj2)](FwdIter it,
-                          std::size_t part_size,
-                          std::size_t base_idx) mutable -> void {
-                sequential_search_t<policy_kind_t<policy_type>>{}(it, s_first,
-                    base_idx, part_size, static_cast<std::size_t>(diff),
-                    static_cast<std::size_t>(count), tok, HPX_FORWARD(Pred, op),
-                    HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2));
-            };
+            auto const size = task_size_of_iteration<ExPolicy,
+                task_size_argument_t<FwdIter, Proj1>,
+                task_size_argument_t<FwdIter2, Proj2>>(
+                parts_iteration_cost_v<
+                    sequential_search_t<policy_kind_t<ExPolicy>>, FwdIter,
+                    FwdIter2, Pred, Proj1, Proj2>,
+                op, first, s_first);
+            auto f1 = search_iteration<policy_type, FwdIter2, difference_type,
+                s_difference_type, std::decay_t<Pred>, std::decay_t<Proj1>,
+                std::decay_t<Proj2>>{diff, count, tok, s_first,
+                HPX_FORWARD(Pred, op), HPX_FORWARD(Proj1, proj1),
+                HPX_FORWARD(Proj2, proj2)};
 
             auto f2 = [=](auto&&... data) mutable -> FwdIter {
                 static_assert(sizeof...(data) < 2);
@@ -306,6 +337,43 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // search_n
+
+    // The chunk function of hpx::search_n: checks each starting position of a
+    // part for count elements matching the value and records the first match
+    // in the token. ValueProj is std::optional of the projected value with a
+    // scheduler executor (HasSchedulerExecutor).
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, bool HasSchedulerExecutor,
+        typename DifferenceType, typename Size, typename ValueProj,
+        typename Pred, typename Proj>
+    struct search_n_iteration
+    {
+        using execution_policy_type = ExPolicy;
+
+        DifferenceType max_start_;
+        Size count_;
+        ValueProj value_proj_;
+        Pred pred_;
+        Proj proj_;
+        hpx::parallel::util::cancellation_token<DifferenceType> tok_;
+
+        template <typename FwdIter>
+        void operator()(FwdIter it, std::size_t part_size, std::size_t base_idx)
+        {
+            if constexpr (HasSchedulerExecutor)
+            {
+                sequential_search_n_t<policy_kind_t<ExPolicy>>{}(it, base_idx,
+                    part_size, static_cast<std::ptrdiff_t>(max_start_), count_,
+                    *value_proj_, tok_, pred_, proj_);
+            }
+            else
+            {
+                sequential_search_n_t<policy_kind_t<ExPolicy>>{}(it, base_idx,
+                    part_size, static_cast<std::ptrdiff_t>(max_start_), count_,
+                    value_proj_, tok_, pred_, proj_);
+            }
+        }
+    };
+
     HPX_CXX_CORE_EXPORT template <typename FwdIter, typename Sent>
     struct search_n final : public algorithm<search_n<FwdIter, Sent>, FwdIter>
     {
@@ -438,32 +506,22 @@ namespace hpx::parallel::detail {
             hpx::parallel::util::cancellation_token<difference_type> tok(
                 max_start);
 
-            // an iteration compares up to count elements with the value
-            auto const size = hpx::threads::bulk_task_size(
-                task_size_of_iteration<task_size_argument_t<FwdIter, Proj>,
-                    projected_type const&>(pred, first)
-                    .size,
-                max_start == 0 ? 0 : static_cast<std::size_t>(count));
-            auto f1 = [max_start, count, value_proj,
-                          pred = HPX_FORWARD(Pred, pred),
-                          proj = HPX_FORWARD(Proj, proj),
-                          tok](FwdIter it, std::size_t part_size,
-                          std::size_t base_idx) mutable -> void {
-                if constexpr (has_scheduler_executor)
-                {
-                    sequential_search_n_t<policy_kind_t<policy_type>>{}(it,
-                        base_idx, part_size,
-                        static_cast<std::ptrdiff_t>(max_start), count,
-                        *value_proj, tok, pred, proj);
-                }
-                else
-                {
-                    sequential_search_n_t<policy_kind_t<policy_type>>{}(it,
-                        base_idx, part_size,
-                        static_cast<std::ptrdiff_t>(max_start), count,
-                        value_proj, tok, pred, proj);
-                }
-            };
+            // an iteration compares up to count elements with the value, unless
+            // the cost of the loop gives its time
+            constexpr auto cost = parts_iteration_cost_v<
+                sequential_search_n_t<policy_kind_t<ExPolicy>>, FwdIter, Pred,
+                Proj>;
+            auto const size = task_size_of_calls(cost,
+                task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<FwdIter, Proj>, projected_type const&>(
+                    cost, pred, first),
+                [&] {
+                    return max_start == 0 ? 0 : static_cast<std::size_t>(count);
+                });
+            auto f1 = search_n_iteration<policy_type, has_scheduler_executor,
+                difference_type, Size, decltype(value_proj), std::decay_t<Pred>,
+                std::decay_t<Proj>>{max_start, count, value_proj,
+                HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj), tok};
 
             auto f2 = [first, last, count, max_start, tok](
                           auto&&... data) mutable -> FwdIter {

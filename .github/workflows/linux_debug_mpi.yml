@@ -11,9 +11,14 @@ name: Linux (Debug, MPI parcelport)
 
 on:
   pull_request:
+    # changes of the documentation alone: its build, inspect and the
+    # formatting checks run without this filter
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.rst'
   push:
     branches:
-      - master
       - 'release**'
   workflow_dispatch:
 

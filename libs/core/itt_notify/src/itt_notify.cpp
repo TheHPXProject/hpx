@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -275,8 +275,8 @@ bool use_ittnotify_api = false;
     HPX_INTERNAL_ITT_SYNC(sync_acquired, obj)
 #define HPX_INTERNAL_ITT_SYNC_RELEASING(obj)                                   \
     HPX_INTERNAL_ITT_SYNC(sync_releasing, obj)
-#define HPX_INTERNAL_ITT_SYNC_RELEASED(obj)                                    \
-    ((void) 0)    //HPX_INTERNAL_ITT_SYNC(sync_released, obj)
+// the ITT API has no sync_released
+#define HPX_INTERNAL_ITT_SYNC_RELEASED(obj) ((void) (obj))
 #define HPX_INTERNAL_ITT_SYNC_DESTROY(obj)                                     \
     HPX_INTERNAL_ITT_SYNC(sync_destroy, obj)
 
@@ -325,12 +325,20 @@ namespace hpx::util::itt {
 
     namespace {
 
-        thread_local std::unique_ptr<___itt_domain> thread_domain_;
-    }
+        // Not inlined, and with a fence: a task that was suspended can
+        // continue on another worker, and has to use that one's (see #6540)
+        HPX_NOINLINE std::unique_ptr<___itt_domain>& get_thread_domain()
+        {
+            HPX_COMPILER_FENCE;
+            thread_local std::unique_ptr<___itt_domain> thread_domain_;
+            return thread_domain_;
+        }
+    }    // namespace
 
     thread_domain::thread_domain() noexcept
       : domain()
     {
+        auto& thread_domain_ = get_thread_domain();
         if (!thread_domain_)
         {
             thread_domain_.reset(

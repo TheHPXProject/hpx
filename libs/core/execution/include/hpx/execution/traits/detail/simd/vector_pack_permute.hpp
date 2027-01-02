@@ -26,33 +26,33 @@ namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_min(
         Vector lhs, Vector rhs) noexcept
     {
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
         return (std::experimental::min) (lhs, rhs);
 #else
-        return (hpx::datapar::experimental::min) (lhs, rhs);
+        return (detail::ts_simd::min) (lhs, rhs);
 #endif
     }
 
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_max(
         Vector lhs, Vector rhs) noexcept
     {
 #if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
         return (std::experimental::max) (lhs, rhs);
 #else
-        return (hpx::datapar::experimental::max) (lhs, rhs);
+        return (detail::ts_simd::max) (lhs, rhs);
 #endif
     }
 
 #if !defined(HPX_HAVE_DATAPAR_SVE)
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Vector, typename Generator>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_generate(
         Generator&& gen) noexcept
     {
@@ -67,7 +67,7 @@ namespace hpx::parallel::traits {
         return []<std::size_t... I>(Generator& g, std::index_sequence<I...>) {
             value_type const lanes[] = {static_cast<value_type>(
                 g(std::integral_constant<std::size_t, I>{}))...};
-            return Vector(lanes, hpx::datapar::experimental::element_aligned);
+            return Vector(lanes, detail::ts_simd::element_aligned);
         }(gen, std::make_index_sequence<vector_pack_size_v<Vector>>{});
 #else
         return []<std::size_t... I>(
@@ -90,7 +90,7 @@ namespace hpx::parallel::traits {
     // by value: with lane reads of a const& parameter GCC builds the pack from
     // single-element loads on AArch64
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_reverse(
         Vector v) noexcept
     {
@@ -100,12 +100,12 @@ namespace hpx::parallel::traits {
             return hpx::parallel::traits::get(v, size - 1 - decltype(i)::value);
         });
 #else
-        return hpx::datapar::experimental::reverse(v);
+        return detail::ts_simd::reverse(v);
 #endif
     }
 
     HPX_CXX_CORE_EXPORT template <std::size_t Group, typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_swap_adjacent(
         Vector v) noexcept
     {
@@ -118,12 +118,12 @@ namespace hpx::parallel::traits {
             return hpx::parallel::traits::get(v, decltype(i)::value ^ Group);
         });
 #else
-        return hpx::datapar::experimental::swap_adjacent<Group>(v);
+        return detail::ts_simd::swap_adjacent<Group>(v);
 #endif
     }
 
     HPX_CXX_CORE_EXPORT template <std::size_t Group, typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_blend_adjacent(
         Vector lhs, Vector rhs) noexcept
     {
@@ -140,24 +140,17 @@ namespace hpx::parallel::traits {
                 return hpx::parallel::traits::get(lhs, decltype(i)::value);
         });
 #else
-        return hpx::datapar::experimental::blend_adjacent<Group>(lhs, rhs);
+        return detail::ts_simd::blend_adjacent<Group>(lhs, rhs);
 #endif
     }
 
     ///////////////////////////////////////////////////////////////////////
     // the lanes of the lower halves of lhs and rhs, alternately: the
     // emulation, SVE and RVV provide it (lower_half), std::experimental::simd
-    // builds it with vector_pack_generate
-#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
-    HPX_CXX_CORE_EXPORT inline constexpr bool vector_pack_interleave_is_fast =
-        false;
-#else
-    HPX_CXX_CORE_EXPORT inline constexpr bool vector_pack_interleave_is_fast =
-        true;
-#endif
-
+    // builds it with vector_pack_generate (datapar_backend_traits'
+    // has_fast_interleave says which)
     HPX_CXX_CORE_EXPORT template <typename Vector>
-        requires(is_vector_pack_v<Vector>)
+        requires(detail::is_ts_simd_pack_v<Vector>)
     HPX_HOST_DEVICE HPX_FORCEINLINE Vector vector_pack_interleave_low(
         Vector const& lhs, Vector const& rhs) noexcept
     {
@@ -170,7 +163,7 @@ namespace hpx::parallel::traits {
                 return rhs[i / 2];
         });
 #else
-        return hpx::datapar::experimental::lower_half(lhs, rhs);
+        return detail::ts_simd::lower_half(lhs, rhs);
 #endif
     }
 }    // namespace hpx::parallel::traits

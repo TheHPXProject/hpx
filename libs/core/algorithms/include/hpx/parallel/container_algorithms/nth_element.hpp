@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx { namespace ranges {
@@ -301,12 +303,14 @@ namespace hpx { namespace ranges {
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::ranges {
 
@@ -390,8 +394,8 @@ namespace hpx::ranges {
                 "Requires at least random access iterator.");
 
             return hpx::parallel::detail::nth_element<iterator_type>().call(
-                hpx::execution::seq, std::begin(rng), nth, std::end(rng),
-                HPX_MOVE(pred), HPX_MOVE(proj));
+                hpx::execution::seq, std::ranges::begin(rng), nth,
+                std::ranges::end(rng), HPX_MOVE(pred), HPX_MOVE(proj));
         }
 
         template <typename ExPolicy, typename Rng,
@@ -419,8 +423,8 @@ namespace hpx::ranges {
                 "Requires at least random access iterator.");
 
             return hpx::parallel::detail::nth_element<iterator_type>().call(
-                HPX_FORWARD(ExPolicy, policy), std::begin(rng), nth,
-                std::end(rng), HPX_MOVE(pred), HPX_MOVE(proj));
+                HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng), nth,
+                std::ranges::end(rng), HPX_MOVE(pred), HPX_MOVE(proj));
         }
     } nth_element{};
 }    // namespace hpx::ranges

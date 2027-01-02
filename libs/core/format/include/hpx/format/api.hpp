@@ -327,7 +327,17 @@ namespace hpx::util {
 #else
                     using value_type = std::decay_t<decltype(elem)>;
 #endif
-                    detail::formatter<value_type>::call(os, spec, &elem);
+                    // The T const* formatters expect the pointer itself.
+                    if constexpr (std::is_pointer_v<value_type> &&
+                        std::is_const_v<std::remove_pointer_t<value_type>> &&
+                        std::is_convertible_v<value_type, void const*>)
+                    {
+                        detail::formatter<value_type>::call(os, spec, elem);
+                    }
+                    else
+                    {
+                        detail::formatter<value_type>::call(os, spec, &elem);
+                    }
                 }
             }
         };

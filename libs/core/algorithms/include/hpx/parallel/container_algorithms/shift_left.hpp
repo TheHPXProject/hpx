@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx { namespace ranges {
     // clang-format off
@@ -202,10 +204,12 @@ namespace hpx { namespace ranges {
 #include <hpx/parallel/algorithms/shift_left.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::ranges {
 
@@ -265,7 +269,8 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::shift_left<
                 std::ranges::iterator_t<Rng>>()
-                .call(hpx::execution::seq, std::begin(rng), std::end(rng), n);
+                .call(hpx::execution::seq, std::ranges::begin(rng),
+                    std::ranges::end(rng), n);
         }
 
         template <typename ExPolicy, typename Rng, typename Size>
@@ -285,8 +290,8 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::shift_left<
                 std::ranges::iterator_t<Rng>>()
-                .call(HPX_FORWARD(ExPolicy, policy), std::begin(rng),
-                    std::end(rng), n);
+                .call(HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng),
+                    std::ranges::end(rng), n);
         }
     } shift_left{};
 }    // namespace hpx::ranges

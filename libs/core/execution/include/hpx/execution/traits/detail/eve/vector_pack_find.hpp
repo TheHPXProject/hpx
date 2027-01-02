@@ -20,6 +20,7 @@ namespace hpx::parallel::traits {
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Mask>
+        requires(detail::is_eve_mask_v<Mask>)
     HPX_HOST_DEVICE HPX_FORCEINLINE int find_first_of(Mask msk) noexcept
     {
         auto tmp = eve::first_true(msk);
@@ -34,6 +35,7 @@ namespace hpx::parallel::traits {
     // itself takes a vector constant of all ones per call, the bits only an
     // integer operation.
     HPX_CXX_CORE_EXPORT template <typename Mask>
+        requires(detail::is_eve_mask_v<Mask>)
     HPX_HOST_DEVICE HPX_FORCEINLINE int find_first_not_of(
         Mask const& msk) noexcept
     {

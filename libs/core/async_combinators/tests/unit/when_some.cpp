@@ -8,13 +8,17 @@
 
 #include <hpx/future.hpp>
 #include <hpx/init.hpp>
+#include <hpx/latch.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/thread.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <forward_list>
 #include <list>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -444,6 +448,59 @@ using hpx::program_options::variables_map;
 
 using hpx::future;
 
+void test_when_some_concurrent_completion()
+{
+    constexpr std::size_t count = 8;
+    for (std::size_t ready : {0u, 2u, 8u})
+    {
+        for (int iteration = 0; iteration < 24; ++iteration)
+        {
+            std::vector<hpx::promise<void>> promises(count);
+            std::vector<hpx::future<void>> futures;
+            for (auto& promise : promises)
+            {
+                futures.push_back(promise.get_future());
+            }
+            for (std::size_t i = 0; i < ready; ++i)
+            {
+                promises[i].set_value();
+            }
+
+            hpx::latch start(static_cast<std::ptrdiff_t>(count - ready + 1));
+            std::vector<hpx::future<void>> producers;
+            for (std::size_t i = ready; i < count; ++i)
+            {
+                producers.push_back(hpx::async([&, i] {
+                    start.arrive_and_wait();
+                    if (i == count - 1)
+                        promises[i].set_exception(std::make_exception_ptr(
+                            std::runtime_error("test")));
+                    else
+                        promises[i].set_value();
+                }));
+            }
+            auto result = hpx::when_some(4, std::move(futures));
+            start.arrive_and_wait();
+            auto completed = result.get();
+            HPX_TEST_EQ(completed.indices.size(), std::size_t(4));
+            std::sort(completed.indices.begin(), completed.indices.end());
+            HPX_TEST(std::adjacent_find(completed.indices.begin(),
+                         completed.indices.end()) == completed.indices.end());
+            for (auto const index : completed.indices)
+            {
+                HPX_TEST_LT(index, count);
+                if (index < count)
+                    HPX_TEST(completed.futures[index].is_ready());
+            }
+            for (auto& producer : producers)
+                producer.get();
+            if (ready != count)
+                HPX_TEST_THROW(
+                    completed.futures.back().get(), std::runtime_error);
+        }
+    }
+}
+
 int hpx_main(variables_map&)
 {
     {
@@ -458,6 +515,7 @@ int hpx_main(variables_map&)
         test_when_some_indices_across_ranges();
         test_when_some_count_across_ranges();
         test_when_some_from_forward_list();
+        test_when_some_concurrent_completion();
     }
 
     hpx::local::finalize();

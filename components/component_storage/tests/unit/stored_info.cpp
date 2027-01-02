@@ -23,6 +23,19 @@
 #include <utility>
 #include <vector>
 
+// what the storage sends answers false for needs_preprocessing (one encode
+// pass for its parcels): numbers, blocks of bytes, ids without credits
+static_assert(
+    !hpx::traits::needs_preprocessing_v<hpx::components::server::stored_info>);
+static_assert(
+    !hpx::traits::needs_preprocessing_v<hpx::components::server::stored_data>);
+static_assert(!hpx::traits::needs_preprocessing_v<
+    hpx::components::server::renewed_credits>);
+static_assert(!hpx::traits::needs_preprocessing_v<
+    hpx::components::server::storage_checkpoint>);
+static_assert(!hpx::traits::needs_preprocessing_v<
+    std::vector<hpx::components::server::external_reference>>);
+
 ///////////////////////////////////////////////////////////////////////////////
 // Refers to other objects through its ids. The members in between have sizes
 // that keep the ids at odd offsets.
@@ -68,9 +81,7 @@ struct test_server
     template <typename Archive>
     void serialize(Archive& ar, unsigned)
     {
-        // clang-format off
         ar & name_ & ids_;
-        // clang-format on
     }
 
     std::string name_;
@@ -240,7 +251,8 @@ void test_take_out(hpx::id_type const& where)
 {
     // This uses a storage of its own: objects from the other tests may still be
     // deleted from theirs, which changes its size.
-    hpx::components::component_storage storage(where);
+    hpx::components::component_storage storage =
+        hpx::new_<hpx::components::component_storage>(where);
 
     hpx::id_type const object = hpx::new_<test_server>(
         hpx::find_here(), std::string("taken"), std::vector<hpx::id_type>{})
@@ -293,7 +305,8 @@ int main()
     // the storage is local and, if there is more than one locality, remote
     for (hpx::id_type const& where : hpx::find_all_localities())
     {
-        hpx::components::component_storage const storage(where);
+        hpx::components::component_storage const storage =
+            hpx::new_<hpx::components::component_storage>(where);
 
         test_positions(storage, where);
         test_no_ids(storage);

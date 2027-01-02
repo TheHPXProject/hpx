@@ -1,5 +1,5 @@
 //  Copyright (c)      2014 Thomas Heller
-//  Copyright (c) 2007-2024 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <memory>
@@ -113,16 +114,27 @@ namespace hpx::parcelset {
                 data_ == other->data_;
         }
 
+        // Ordered as impl<Impl>::less_than() orders: by the names of the
+        // types, then the endpoint of an active parcelport before an inactive
+        // one of the same name, then by the data.
         bool less_than(impl_base const& rhs) const override
         {
             auto const* other = dynamic_cast<inactive_impl const*>(&rhs);
             if (other == nullptr)
-                return std::less<>()(type(), rhs.type());
+            {
+                // the names, not their addresses (see impl_base::same_type())
+                return std::strcmp(type(), rhs.type()) < 0;
+            }
             return std::tie(type_, data_) <
                 std::tie(other->type_, other->data_);
         }
 
         bool valid() const override
+        {
+            return true;
+        }
+
+        bool inactive() const noexcept override
         {
             return true;
         }

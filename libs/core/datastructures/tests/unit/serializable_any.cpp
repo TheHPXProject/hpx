@@ -10,13 +10,59 @@
 #include <hpx/modules/testing.hpp>
 
 #include <cstdint>
+#include <initializer_list>
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <type_traits>
+#include <typeinfo>
 #include <unordered_map>
 #include <utility>
 
 #include "small_big_object.hpp"
+
+namespace {
+
+    struct ser_init_list_type
+    {
+        int sum = 0;
+
+        ser_init_list_type() = default;
+        ser_init_list_type(std::initializer_list<int> il, int scale)
+        {
+            for (int v : il)
+            {
+                sum += v * scale;
+            }
+        }
+
+        bool operator==(ser_init_list_type const& other) const
+        {
+            return sum == other.sum;
+        }
+
+        template <typename Archive>
+        void serialize(Archive& ar, unsigned const)
+        {
+            ar & sum;
+        }
+
+        friend std::ostream& operator<<(
+            std::ostream& os, ser_init_list_type const& v)
+        {
+            return os << v.sum;
+        }
+        friend std::istream& operator>>(std::istream& is, ser_init_list_type& v)
+        {
+            return is >> v.sum;
+        }
+    };
+
+    struct ser_no_default
+    {
+        explicit ser_no_default(int) {}
+    };
+}    // namespace
 
 struct compare_any
 {
@@ -148,6 +194,17 @@ int main()
             any2 = std::move(any1);
             HPX_TEST(any2.has_value());
             HPX_TEST(!any1.has_value());    // NOLINT
+        }
+
+        // in-place initializer_list construction and exclusion of
+        // in_place_type_t from the forwarding constructor
+        {
+            static_assert(!std::is_constructible_v<hpx::any,
+                std::in_place_type_t<ser_no_default>>);
+
+            auto a = hpx::util::make_any<ser_init_list_type, char, int>(
+                {1, 2, 3}, 4);
+            HPX_TEST_EQ(hpx::any_cast<ser_init_list_type const&>(a).sum, 24);
         }
     }
 

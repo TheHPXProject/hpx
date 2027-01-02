@@ -67,7 +67,7 @@ namespace hpx::execution::experimental {
             struct pending_reservations
             {
                 pending_reservations(
-                    limiting_executor& lim, std::size_t const n) noexcept
+                    limiting_executor const& lim, std::size_t const n) noexcept
                   : limiting_(lim)
                   , unstarted_(n)
                 {
@@ -93,14 +93,14 @@ namespace hpx::execution::experimental {
                     }
                 }
 
-                limiting_executor& limiting_;
+                limiting_executor const& limiting_;
                 std::atomic<std::size_t> unstarted_;
             };
 
         public:
             // Each invocation releases its own slot on exit. The last copy
             // of the wrapper releases slots whose invocations never started.
-            throttling_wrapper(limiting_executor& lim,
+            throttling_wrapper(limiting_executor const& lim,
                 BaseExecutor const& /* base */, F&& f,
                 std::size_t const num_invocations = 1)
               : limiting_(lim)
@@ -180,7 +180,7 @@ namespace hpx::execution::experimental {
                 return (limiting_.count_ > limiting_.lower_threshold_);
             }
 
-            limiting_executor& limiting_;
+            limiting_executor const& limiting_;
             F f_;
             std::shared_ptr<pending_reservations> reservations_;
         };
@@ -391,7 +391,7 @@ namespace hpx::execution::experimental {
         }
 
     private:
-        void count_up(std::size_t const n = 1) noexcept
+        void count_up(std::size_t const n = 1) const noexcept
         {
             count_ += n;
         }

@@ -6,6 +6,10 @@
 
 set(tests hostname_print_helper_7520 dbghelp_refresh_module_list_7608)
 
+if(APPLE AND HPX_WITH_STACKTRACES)
+  list(APPEND tests macos_backtrace_8784)
+endif()
+
 set(hostname_print_helper_7520_PARAMETERS THREADS_PER_LOCALITY 4)
 
 # Create test cases

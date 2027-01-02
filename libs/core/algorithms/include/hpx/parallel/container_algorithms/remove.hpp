@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx { namespace ranges {
     /// Removes all elements for which predicate \a pred returns true
@@ -60,14 +62,14 @@ namespace hpx { namespace ranges {
     /// execute in sequential order in the calling thread.
     ///
     /// \returns  The \a remove_if algorithm returns a \a
-    ///           subrange_t<FwdIter, Sent>.
+    ///           subrange_t<FwdIter>.
     ///           The \a remove_if algorithm returns an object {ret, last},
     ///           where ret is a past-the-end iterator for a new
     ///           subrange of the values all in valid but unspecified state.
     ///
     template <typename Iter, typename Sent, typename Pred,
         typename Proj = hpx::identity>
-    subrange_t<Iter, Sent> remove_if(
+    subrange_t<Iter> remove_if(
         Iter first, Sent sent, Pred&& pred, Proj&& proj = Proj());
 
     /// Removes all elements that are equal to \a value from the range
@@ -127,9 +129,9 @@ namespace hpx { namespace ranges {
     /// from the range [first, last) and returns a subrange [ret, last),
     /// where ret is a past-the-end iterator for the new end of the range.
     ///
-    /// \note   Complexity: Performs not more than \a last - \a first
-    ///         assignments, exactly \a last - \a first applications of
-    ///         the predicate \a pred and the projection \a proj.
+    /// \note   Complexity: Performs O(\a last - \a first) assignments and
+    ///         swaps, exactly \a last - \a first applications of the
+    ///         predicate \a pred and the projection \a proj.
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
     ///                     It describes the manner in which the execution
@@ -183,7 +185,7 @@ namespace hpx { namespace ranges {
     /// within each thread.
     ///
     /// \returns  The \a remove_if algorithm returns a \a
-    ///           hpx::future<subrange_t<FwdIter, Sent>>.
+    ///           hpx::future<subrange_t<FwdIter>>.
     ///           The \a remove_if algorithm returns an object {ret, last},
     ///           where ret is a past-the-end iterator for a new
     ///           subrange of the values all in valid but unspecified state.
@@ -191,7 +193,7 @@ namespace hpx { namespace ranges {
     template <typename ExPolicy, typename FwdIter, typename Sent, typename Pred,
         typename Proj = hpx::identity>
     typename parallel::util::detail::algorithm_result<ExPolicy,
-        subrange_t<FwdIter, Sent>>::type
+        subrange_t<FwdIter>>::type
     remove_if(ExPolicy&& policy, FwdIter first, Sent sent, Pred&& pred,
         Proj&& proj = Proj());
 
@@ -199,10 +201,10 @@ namespace hpx { namespace ranges {
     /// \a rng and and returns a subrange [ret, util::end(rng)), where ret
     /// is a past-the-end iterator for the new end of the range.
     ///
-    /// \note   Complexity: Performs not more than \a util::end(rng)
-    ///         - \a util::begin(rng) assignments, exactly
-    ///         \a util::end(rng) - \a util::begin(rng) applications of
-    ///         the operator==() and the projection \a proj.
+    /// \note   Complexity: Performs O(\a util::end(rng) - \a
+    ///         util::begin(rng)) assignments and swaps, exactly \a
+    ///         util::end(rng) - \a util::begin(rng) applications of the
+    ///         operator==() and the projection \a proj.
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
     ///                     It describes the manner in which the execution
@@ -300,7 +302,7 @@ namespace hpx { namespace ranges {
     /// execute in sequential order in the calling thread.
     ///
     /// \returns  The \a remove algorithm returns a \a
-    ///           subrange_t<FwdIter, Sent>.
+    ///           subrange_t<FwdIter>.
     ///           The \a remove algorithm returns an object {ret, last},
     ///           where ret is a past-the-end iterator for a new
     ///           subrange of the values all in valid but unspecified state.
@@ -308,7 +310,7 @@ namespace hpx { namespace ranges {
     template <typename Iter, typename Sent, typename Proj = hpx::identity,
         typename T = std::remove_cvref_t<
             std::invoke_result_t<Proj&, std::iter_value_t<Iter>&>>>
-    subrange_t<Iter, Sent> remove(
+    subrange_t<Iter> remove(
         Iter first, Sent last, T const& value, Proj&& proj = Proj());
 
     /// Removes all elements that are equal to \a value from the range
@@ -356,9 +358,9 @@ namespace hpx { namespace ranges {
     /// [first, last) and and returns a subrange [ret, last), where ret
     /// is a past-the-end iterator for the new end of the range.
     ///
-    /// \note   Complexity: Performs not more than \a last - \a first
-    ///         assignments, exactly \a last - \a first applications of
-    ///         the operator==() and the projection \a proj.
+    /// \note   Complexity: Performs O(\a last - \a first) assignments and
+    ///         swaps, exactly \a last - \a first applications of the
+    ///         operator==() and the projection \a proj.
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
     ///                     It describes the manner in which the execution
@@ -398,7 +400,7 @@ namespace hpx { namespace ranges {
     /// within each thread.
     ///
     /// \returns  The \a remove algorithm returns a \a
-    ///           hpx::future<subrange_t<FwdIter, Sent>>.
+    ///           hpx::future<subrange_t<FwdIter>>.
     ///           The \a remove algorithm returns an object {ret, last},
     ///           where ret is a past-the-end iterator for a new
     ///           subrange of the values all in valid but unspecified state.
@@ -408,7 +410,7 @@ namespace hpx { namespace ranges {
         typename T = std::remove_cvref_t<
             std::invoke_result_t<Proj&, std::iter_value_t<FwdIter>&>>>
     typename parallel::util::detail::algorithm_result<ExPolicy,
-        subrange_t<FwdIter, Sent>>::type
+        subrange_t<FwdIter>>::type
     remove(ExPolicy&& policy, FwdIter first, Sent last, T const& value,
         Proj&& proj = Proj());
 
@@ -416,10 +418,10 @@ namespace hpx { namespace ranges {
     /// \a rng and and returns a subrange [ret, util::end(rng)), where ret
     /// is a past-the-end iterator for the new end of the range.
     ///
-    /// \note   Complexity: Performs not more than \a util::end(rng)
-    ///         - \a util::begin(rng) assignments, exactly
-    ///         \a util::end(rng) - \a util::begin(rng) applications of
-    ///         the operator==() and the projection \a proj.
+    /// \note   Complexity: Performs O(\a util::end(rng) - \a
+    ///         util::begin(rng)) assignments and swaps, exactly \a
+    ///         util::end(rng) - \a util::begin(rng) applications of the
+    ///         operator==() and the projection \a proj.
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
     ///                     It describes the manner in which the execution
@@ -483,10 +485,12 @@ namespace hpx { namespace ranges {
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::ranges {
 
@@ -509,17 +513,17 @@ namespace hpx::ranges {
                 >
             )
         // clang-format on
-        static subrange_t<Iter, Sent> invoke_default(
+        static subrange_t<Iter> invoke_default(
             Iter first, Sent sent, Pred pred, Proj proj = Proj())
         {
-            static_assert(
-                std::input_iterator<Iter>, "Required at least input iterator.");
+            static_assert(std::forward_iterator<Iter>,
+                "Required at least forward iterator.");
 
-            return hpx::parallel::util::make_subrange<Iter, Sent>(
-                hpx::parallel::detail::remove_if<Iter>().call(
-                    hpx::execution::seq, first, sent, HPX_MOVE(pred),
-                    HPX_MOVE(proj)),
-                sent);
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::remove_if<Iter,
+                    hpx::parallel::util::in_out_result<Iter, Iter>>()
+                    .call(hpx::execution::seq, first, sent, HPX_MOVE(pred),
+                        HPX_MOVE(proj)));
         }
 
         template <typename Rng, typename Pred, typename Proj = hpx::identity>
@@ -533,19 +537,21 @@ namespace hpx::ranges {
                 >
             )
         // clang-format on
-        static subrange_t<std::ranges::iterator_t<Rng>,
-            std::ranges::sentinel_t<Rng>>
-        invoke_default(Rng&& rng, Pred pred, Proj proj = Proj())
+        static subrange_t<std::ranges::iterator_t<Rng>> invoke_default(
+            Rng&& rng, Pred pred, Proj proj = Proj())
         {
-            static_assert(std::input_iterator<std::ranges::iterator_t<Rng>>,
-                "Required at least input iterator.");
+            static_assert(std::forward_iterator<std::ranges::iterator_t<Rng>>,
+                "Required at least forward iterator.");
 
-            return hpx::parallel::util::make_subrange<
-                std::ranges::iterator_t<Rng>, std::ranges::sentinel_t<Rng>>(
-                hpx::parallel::detail::remove_if<std::ranges::iterator_t<Rng>>()
-                    .call(hpx::execution::seq, hpx::util::begin(rng),
-                        hpx::util::end(rng), HPX_MOVE(pred), HPX_MOVE(proj)),
-                hpx::util::end(rng));
+            auto first = hpx::util::begin(rng);
+            auto sent = hpx::util::end(rng);
+            using iterator_type = std::ranges::iterator_t<Rng>;
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::remove_if<iterator_type,
+                    hpx::parallel::util::in_out_result<iterator_type,
+                        iterator_type>>()
+                    .call(hpx::execution::seq, first, sent, HPX_MOVE(pred),
+                        HPX_MOVE(proj)));
         }
 
         template <typename ExPolicy, typename FwdIter, typename Sent,
@@ -561,19 +567,17 @@ namespace hpx::ranges {
                 >
             )
         // clang-format on
-        static typename parallel::util::detail::algorithm_result<ExPolicy,
-            subrange_t<FwdIter, Sent>>::type
-        invoke_default(ExPolicy&& policy, FwdIter first, Sent sent, Pred pred,
-            Proj proj = Proj())
+        static auto invoke_default(ExPolicy&& policy, FwdIter first, Sent sent,
+            Pred pred, Proj proj = Proj())
         {
             static_assert(std::forward_iterator<FwdIter>,
                 "Required at least forward iterator.");
 
-            return hpx::parallel::util::make_subrange<FwdIter, Sent>(
-                hpx::parallel::detail::remove_if<FwdIter>().call(
-                    HPX_FORWARD(ExPolicy, policy), first, sent, HPX_MOVE(pred),
-                    HPX_MOVE(proj)),
-                sent);
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::remove_if<FwdIter,
+                    hpx::parallel::util::in_out_result<FwdIter, FwdIter>>()
+                    .call(HPX_FORWARD(ExPolicy, policy), first, sent,
+                        HPX_MOVE(pred), HPX_MOVE(proj)));
         }
 
         template <typename ExPolicy, typename Rng, typename Pred,
@@ -588,21 +592,21 @@ namespace hpx::ranges {
                 >
             )
         // clang-format on
-        static parallel::util::detail::algorithm_result_t<ExPolicy,
-            subrange_t<std::ranges::iterator_t<Rng>,
-                std::ranges::sentinel_t<Rng>>>
-        invoke_default(
+        static auto invoke_default(
             ExPolicy&& policy, Rng&& rng, Pred pred, Proj proj = Proj())
         {
             static_assert(std::forward_iterator<std::ranges::iterator_t<Rng>>,
                 "Required at least forward iterator.");
 
-            return hpx::parallel::util::make_subrange<
-                std::ranges::iterator_t<Rng>, std::ranges::sentinel_t<Rng>>(
-                hpx::parallel::detail::remove_if<std::ranges::iterator_t<Rng>>()
-                    .call(HPX_FORWARD(ExPolicy, policy), hpx::util::begin(rng),
-                        hpx::util::end(rng), HPX_MOVE(pred), HPX_MOVE(proj)),
-                hpx::util::end(rng));
+            auto first = hpx::util::begin(rng);
+            auto sent = hpx::util::end(rng);
+            using iterator_type = std::ranges::iterator_t<Rng>;
+            return hpx::parallel::util::get_subrange(
+                hpx::parallel::detail::remove_if<iterator_type,
+                    hpx::parallel::util::in_out_result<iterator_type,
+                        iterator_type>>()
+                    .call(HPX_FORWARD(ExPolicy, policy), first, sent,
+                        HPX_MOVE(pred), HPX_MOVE(proj)));
         }
     } remove_if{};
 
@@ -622,11 +626,11 @@ namespace hpx::ranges {
                 std::sentinel_for<Sent, Iter>
             )
         // clang-format on
-        static subrange_t<Iter, Sent> invoke_default(
+        static subrange_t<Iter> invoke_default(
             Iter first, Sent last, T const& value, Proj proj = Proj())
         {
-            static_assert(
-                std::input_iterator<Iter>, "Required at least input iterator.");
+            static_assert(std::forward_iterator<Iter>,
+                "Required at least forward iterator.");
 
             return hpx::ranges::remove_if(
                 first, last,
@@ -643,12 +647,11 @@ namespace hpx::ranges {
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng>
             )
         // clang-format on
-        static subrange_t<std::ranges::iterator_t<Rng>,
-            std::ranges::sentinel_t<Rng>>
-        invoke_default(Rng&& rng, T const& value, Proj proj = Proj())
+        static subrange_t<std::ranges::iterator_t<Rng>> invoke_default(
+            Rng&& rng, T const& value, Proj proj = Proj())
         {
-            static_assert(std::input_iterator<std::ranges::iterator_t<Rng>>,
-                "Required at least input iterator.");
+            static_assert(std::forward_iterator<std::ranges::iterator_t<Rng>>,
+                "Required at least forward iterator.");
 
             return hpx::ranges::remove_if(
                 HPX_FORWARD(Rng, rng),
@@ -668,9 +671,7 @@ namespace hpx::ranges {
                 hpx::parallel::traits::is_projected_v<Proj, FwdIter>
             )
         // clang-format on
-        static typename parallel::util::detail::algorithm_result<ExPolicy,
-            subrange_t<FwdIter, Sent>>::type
-        invoke_default(ExPolicy&& policy, FwdIter first, Sent last,
+        static auto invoke_default(ExPolicy&& policy, FwdIter first, Sent last,
             T const& value, Proj proj = Proj())
         {
             static_assert(std::forward_iterator<FwdIter>,
@@ -693,10 +694,7 @@ namespace hpx::ranges {
                 hpx::parallel::traits::is_projected_range_v<Proj, Rng>
             )
         // clang-format on
-        static parallel::util::detail::algorithm_result_t<ExPolicy,
-            subrange_t<std::ranges::iterator_t<Rng>,
-                std::ranges::sentinel_t<Rng>>>
-        invoke_default(
+        static auto invoke_default(
             ExPolicy&& policy, Rng&& rng, T const& value, Proj proj = Proj())
         {
             static_assert(std::forward_iterator<std::ranges::iterator_t<Rng>>,

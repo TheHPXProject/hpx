@@ -38,6 +38,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <utility>
 #include <vector>
 #endif
@@ -64,8 +65,20 @@ namespace hpx::parcelset::policies::lcw {
 
         bool background_work(size_t num_thread) noexcept;
 
+        // The connections that return to the parcelport once their message is
+        // sent (those of immediate sends don't): the parcelport waits for them
+        // when it stops. add_pending() and finish_pending() are called when a
+        // message is started and when it is sent.
+        void add_pending(connection_ptr connection);
+        void finish_pending(connection_ptr connection);
+
+        // Return all pending connections with the given error, the parcelport
+        // doesn't wait for them anymore. Their write handlers aren't called:
+        // these may release memory that is still being sent.
+        void abandon(error_code const& reason);
+
         // connectionless interface
-        using buffer_type = std::vector<char>;
+        using buffer_type = parcelset::parcel_data_type;
         using chunk_type = serialization::serialization_chunk;
         using parcel_buffer_type = parcel_buffer<buffer_type, chunk_type>;
         using callback_fn_type =
@@ -76,6 +89,10 @@ namespace hpx::parcelset::policies::lcw {
             callback_fn_type&& callbackFn);
 
         parcelport* pp_;
+
+    private:
+        hpx::spinlock pending_mtx_;
+        std::set<connection_ptr> pending_;
     };
 
 }    // namespace hpx::parcelset::policies::lcw

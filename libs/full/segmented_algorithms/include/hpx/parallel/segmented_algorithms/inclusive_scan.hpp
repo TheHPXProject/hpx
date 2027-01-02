@@ -56,6 +56,7 @@ namespace hpx::parallel::detail {
       : public detail::algorithm<segmented_inclusive_scan_vector<Value>, Value>
     {
         using vector_type = Value;
+        using value_type = typename vector_type::value_type;
 
         constexpr segmented_inclusive_scan_vector() noexcept
           : segmented_inclusive_scan_vector::algorithm(
@@ -63,43 +64,47 @@ namespace hpx::parallel::detail {
         {
         }
 
-        template <typename ExPolicy, typename InIter, typename Op>
+        template <typename ExPolicy, typename InIter, typename Op,
+            typename Conv>
         static vector_type sequential(
-            ExPolicy&& policy, InIter first, InIter last, Op&& op)
+            ExPolicy&& policy, InIter first, InIter last, Op&& op, Conv&& conv)
         {
             vector_type result(std::distance(first, last));
 
-            // use first element as init value for inclusive_scan
+            // use first converted element as init value for inclusive_scan
             if (result.size() != 0)
             {
-                result[0] = *first;
-                inclusive_scan<typename vector_type::iterator>().sequential(
-                    HPX_FORWARD(ExPolicy, policy), first + 1, last,
-                    result.begin() + 1, *first, HPX_FORWARD(Op, op));
+                result[0] = HPX_INVOKE(conv, *first);
+                transform_inclusive_scan<typename vector_type::iterator>()
+                    .sequential(HPX_FORWARD(ExPolicy, policy), first + 1, last,
+                        result.begin() + 1, HPX_FORWARD(Conv, conv),
+                        value_type(result[0]), HPX_FORWARD(Op, op));
             }
             return result;
         }
 
-        template <typename ExPolicy, typename FwdIter, typename Op>
+        template <typename ExPolicy, typename FwdIter, typename Op,
+            typename Conv>
         static util::detail::algorithm_result_t<ExPolicy, vector_type> parallel(
-            ExPolicy&& /* policy */, FwdIter first, FwdIter last, Op&& op)
+            ExPolicy&& /* policy */, FwdIter first, FwdIter last, Op&& op,
+            Conv&& conv)
         {
             using result =
                 util::detail::algorithm_result<ExPolicy, vector_type>;
 
             vector_type res(std::distance(first, last));
 
-            // use first element as the init value for inclusive_scan
+            // use first converted element as the init value for inclusive_scan
             if (res.size() != 0)
             {
-                res[0] = *first;
+                res[0] = HPX_INVOKE(conv, *first);
             }
 
             return result::get(dataflow(
-                [=](vector_type r) {
-                    inclusive_scan<typename vector_type::iterator>().parallel(
-                        hpx::execution::par, first + 1, last, r.begin() + 1,
-                        *first, op);
+                [=](vector_type r) mutable {
+                    transform_inclusive_scan<typename vector_type::iterator>()
+                        .parallel(hpx::execution::par, first + 1, last,
+                            r.begin() + 1, conv, value_type(r[0]), op);
                     return r;
                 },
                 HPX_MOVE(res)));
@@ -111,10 +116,11 @@ namespace hpx::parallel::detail {
 
     // sequential segmented OutIter implementation
     template <typename ExPolicy, typename SegIter, typename OutIter, typename T,
-        typename Op, typename Conv>
+        typename Op, typename Conv, typename HasInit = std::true_type>
     util::detail::algorithm_result_t<ExPolicy, OutIter>
     segmented_inclusive_scan_seq(ExPolicy&& policy, SegIter first, SegIter last,
-        OutIter dest, T const& init, Op&& op, std::true_type, Conv&& conv)
+        OutIter dest, T const& init, Op&& op, std::true_type, Conv&& conv,
+        HasInit has_init = HasInit())
     {
         using traits_out = hpx::traits::segmented_iterator_traits<OutIter>;
 
@@ -122,26 +128,27 @@ namespace hpx::parallel::detail {
             transform_inclusive_scan<typename traits_out::local_raw_iterator>>(
             HPX_FORWARD(ExPolicy, policy), first, last, dest,
             HPX_FORWARD(Conv, conv), init, HPX_FORWARD(Op, op),
-            std::true_type());
+            std::true_type(), has_init);
     }
 
     // sequential non-segmented OutIter implementation
     template <typename ExPolicy, typename SegIter, typename OutIter, typename T,
-        typename Op, typename Conv>
+        typename Op, typename Conv, typename HasInit = std::true_type>
     util::detail::algorithm_result_t<ExPolicy, OutIter>
     segmented_inclusive_scan_seq(ExPolicy&& policy, SegIter first, SegIter last,
-        OutIter dest, T const& init, Op&& op, std::false_type,
-        Conv&& /* conv */)
+        OutIter dest, T const& init, Op&& op, std::false_type, Conv&& conv,
+        HasInit has_init = HasInit())
     {
         using vector_type = std::vector<T>;
 
         return segmented_scan_seq_non<
             segmented_inclusive_scan_vector<vector_type>>(
             HPX_FORWARD(ExPolicy, policy), first, last, dest, init,
-            HPX_FORWARD(Op, op), merge_inclusive_scan(),
-            // new init value is last element from
-            // segmented_inclusive_scan_vector + last init value
-            [op](vector_type v, T val) { return op(v.back(), val); });
+            HPX_FORWARD(Op, op), HPX_FORWARD(Conv, conv),
+            merge_inclusive_scan(),
+            // new init value is last init value + last element from
+            // segmented_inclusive_scan_vector (op may not be commutative)
+            [op](vector_type v, T val) { return op(val, v.back()); }, has_init);
     }
 
     ///////////////////////////////////////////////////////////////////////
@@ -149,10 +156,11 @@ namespace hpx::parallel::detail {
 
     // parallel segmented OutIter implementation
     template <typename ExPolicy, typename SegIter, typename OutIter, typename T,
-        typename Op, typename Conv>
+        typename Op, typename Conv, typename HasInit = std::true_type>
     util::detail::algorithm_result_t<ExPolicy, OutIter>
     segmented_inclusive_scan_par(ExPolicy&& policy, SegIter first, SegIter last,
-        OutIter dest, T const& init, Op&& op, std::true_type, Conv&& conv)
+        OutIter dest, T const& init, Op&& op, std::true_type, Conv&& conv,
+        HasInit has_init = HasInit())
     {
         using traits_out = hpx::traits::segmented_iterator_traits<OutIter>;
 
@@ -160,33 +168,36 @@ namespace hpx::parallel::detail {
             transform_inclusive_scan<typename traits_out::local_raw_iterator>>(
             HPX_FORWARD(ExPolicy, policy), first, last, dest,
             HPX_FORWARD(Conv, conv), init, HPX_FORWARD(Op, op),
-            std::true_type());
+            std::true_type(), has_init);
     }
 
     // parallel non-segmented OutIter implementation
     template <typename ExPolicy, typename SegIter, typename OutIter, typename T,
-        typename Op, typename Conv>
+        typename Op, typename Conv, typename HasInit = std::true_type>
     util::detail::algorithm_result_t<ExPolicy, OutIter>
     segmented_inclusive_scan_par(ExPolicy&& policy, SegIter first, SegIter last,
-        OutIter dest, T const& init, Op&& op, std::false_type, Conv&&)
+        OutIter dest, T const& init, Op&& op, std::false_type, Conv&& conv,
+        HasInit has_init = HasInit())
     {
         using vector_type = std::vector<T>;
 
         return segmented_scan_par_non<
             segmented_inclusive_scan_vector<vector_type>>(
             HPX_FORWARD(ExPolicy, policy), first, last, dest, init,
-            HPX_FORWARD(Op, op), merge_inclusive_scan(),
+            HPX_FORWARD(Op, op), HPX_FORWARD(Conv, conv),
+            merge_inclusive_scan(),
             // last T of scan is in the back
-            [](vector_type v) { return v.back(); });
+            [](vector_type v) { return v.back(); }, has_init);
     }
 
     ///////////////////////////////////////////////////////////////////////
     // sequential remote implementation
     template <typename ExPolicy, typename SegIter, typename OutIter, typename T,
-        typename Op, typename Conv>
+        typename Op, typename Conv, typename HasInit = std::true_type>
     util::detail::algorithm_result_t<ExPolicy, OutIter>
     segmented_inclusive_scan(ExPolicy&& policy, SegIter first, SegIter last,
-        OutIter dest, T const& init, Op&& op, std::true_type, Conv&& conv)
+        OutIter dest, T const& init, Op&& op, std::true_type, Conv&& conv,
+        HasInit has_init = HasInit())
     {
         using is_out_seg = typename hpx::traits::segmented_iterator_traits<
             OutIter>::is_segmented_iterator;
@@ -197,23 +208,24 @@ namespace hpx::parallel::detail {
         {
             return segmented_inclusive_scan_seq(HPX_FORWARD(ExPolicy, policy),
                 first, last, dest, init, HPX_FORWARD(Op, op), is_out_seg(),
-                HPX_FORWARD(Conv, conv));
+                HPX_FORWARD(Conv, conv), has_init);
         }
         else
         {
             return segmented_inclusive_scan_seq(HPX_FORWARD(ExPolicy, policy),
                 first, last, dest, init, HPX_FORWARD(Op, op), std::false_type(),
-                HPX_FORWARD(Conv, conv));
+                HPX_FORWARD(Conv, conv), has_init);
         }
     }
 
     ///////////////////////////////////////////////////////////////////////
     // parallel remote implementation
     template <typename ExPolicy, typename SegIter, typename OutIter, typename T,
-        typename Op, typename Conv>
+        typename Op, typename Conv, typename HasInit = std::true_type>
     util::detail::algorithm_result_t<ExPolicy, OutIter>
     segmented_inclusive_scan(ExPolicy&& policy, SegIter first, SegIter last,
-        OutIter dest, T const& init, Op&& op, std::false_type, Conv&& conv)
+        OutIter dest, T const& init, Op&& op, std::false_type, Conv&& conv,
+        HasInit has_init = HasInit())
     {
         using is_out_seg = typename hpx::traits::segmented_iterator_traits<
             OutIter>::is_segmented_iterator;
@@ -224,13 +236,13 @@ namespace hpx::parallel::detail {
         {
             return segmented_inclusive_scan_par(HPX_FORWARD(ExPolicy, policy),
                 first, last, dest, init, HPX_FORWARD(Op, op), is_out_seg(),
-                HPX_FORWARD(Conv, conv));
+                HPX_FORWARD(Conv, conv), has_init);
         }
         else
         {
             return segmented_inclusive_scan_par(HPX_FORWARD(ExPolicy, policy),
                 first, last, dest, init, HPX_FORWARD(Op, op), std::false_type(),
-                HPX_FORWARD(Conv, conv));
+                HPX_FORWARD(Conv, conv), has_init);
         }
     }
     /// \endcond
@@ -264,7 +276,8 @@ namespace hpx::segmented {
 
         return hpx::parallel::detail::segmented_inclusive_scan(
             hpx::execution::seq, first, last, dest, value_type{},
-            HPX_FORWARD(Op, op), std::true_type{}, hpx::identity_v);
+            HPX_FORWARD(Op, op), std::true_type{}, hpx::identity_v,
+            std::false_type{});
     }
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename FwdIter1,
@@ -291,7 +304,7 @@ namespace hpx::segmented {
 
         return hpx::parallel::detail::segmented_inclusive_scan(
             HPX_FORWARD(ExPolicy, policy), first, last, dest, value_type{},
-            HPX_FORWARD(Op, op), is_seq(), hpx::identity_v);
+            HPX_FORWARD(Op, op), is_seq(), hpx::identity_v, std::false_type{});
     }
 
     HPX_CXX_EXPORT template <typename InIter, typename OutIter, typename Op,

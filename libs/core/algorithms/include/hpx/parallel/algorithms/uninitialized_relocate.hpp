@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
 
@@ -414,19 +416,21 @@ namespace hpx {
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/clear_container.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
+#include <hpx/parallel/util/detail/transfer_task_size.hpp>
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner_with_cleanup.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -434,6 +438,32 @@ namespace hpx::parallel {
     // uninitialized_relocate
     namespace detail {
         /// \cond NOINTERNAL
+
+        ///////////////////////////////////////////////////////////////////////
+        // Whether the elements that one part has relocated have to be
+        // destroyed if another part fails.
+        HPX_CXX_CORE_EXPORT template <typename InIter, typename FwdIter>
+        inline constexpr bool relocating_needs_cleanup_v =
+            util::constructing_needs_cleanup_v<FwdIter,
+                hpx::experimental::util::detail::relocation_traits<InIter,
+                    FwdIter>::is_noexcept_relocatable_v>;
+
+        // The size of relocating an element: that of its bytes if they are
+        // copied, that of moving it otherwise (see get_transfer_task_size).
+        HPX_CXX_CORE_EXPORT template <typename InIter, typename FwdIter>
+        [[nodiscard]] hpx::threads::task_size_and_time
+        get_relocate_task_size() noexcept
+        {
+            using category = std::conditional_t<
+                hpx::traits::is_contiguous_iterator_v<InIter> &&
+                    hpx::traits::is_contiguous_iterator_v<FwdIter> &&
+                    hpx::experimental::util::detail::relocation_traits<InIter,
+                        FwdIter>::is_memcpyable,
+                hpx::traits::trivially_copyable_pointer_tag,
+                hpx::traits::general_pointer_tag>;
+            return util::detail::get_transfer_task_size<category, InIter,
+                FwdIter>();
+        }
 
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
@@ -459,27 +489,31 @@ namespace hpx::parallel {
             using zip_iter = ::hpx::util::zip_iterator<InIter, FwdIter>;
             using partition_result_type = std::pair<FwdIter, FwdIter>;
 
-            return util::partitioner_with_cleanup<ExPolicy,
+            return util::construct_partitioner<
+                relocating_needs_cleanup_v<InIter, FwdIter>, ExPolicy,
                 util::in_out_result<InIter, FwdIter>, partition_result_type>::
                 call(
                     HPX_FORWARD(ExPolicy, policy), zip_iter(first, dest), count,
-                    [](zip_iter t, std::size_t part_size) mutable
-                        -> partition_result_type {
-                        using hpx::get;
+                    hpx::threads::detail::with_task_size(
+                        [](zip_iter t, std::size_t part_size) mutable
+                            -> partition_result_type {
+                            using hpx::get;
 
-                        auto iters = t.get_iterator_tuple();
+                            auto iters = t.get_iterator_tuple();
 
-                        InIter part_source = get<0>(iters);
-                        FwdIter part_dest = get<1>(iters);
+                            InIter part_source = get<0>(iters);
+                            FwdIter part_dest = get<1>(iters);
 
-                        auto [part_source_advanced, part_dest_advanced] =
-                            hpx::experimental::util::
-                                uninitialized_relocate_n_primitive(
-                                    part_source, part_size, part_dest);
+                            auto [part_source_advanced, part_dest_advanced] =
+                                hpx::experimental::util::
+                                    uninitialized_relocate_n_primitive(
+                                        part_source, part_size, part_dest);
 
-                        // returns (dest begin, dest end)
-                        return std::make_pair(part_dest, part_dest_advanced);
-                    },
+                            // returns (dest begin, dest end)
+                            return std::make_pair(
+                                part_dest, part_dest_advanced);
+                        },
+                        get_relocate_task_size<InIter, FwdIter>()),
                     // finalize, called once if no error occurred
                     [first, dest, count](auto&&... data) mutable
                         -> util::in_out_result<InIter, FwdIter> {
@@ -627,7 +661,8 @@ namespace hpx::parallel {
                 }
             };
 
-            return util::partitioner_with_cleanup<ExPolicy,
+            return util::construct_partitioner<
+                relocating_needs_cleanup_v<InIter, FwdIter>, ExPolicy,
                 util::in_out_result<InIter, FwdIter>,
                 chain_group_result>::call(HPX_FORWARD(ExPolicy, policy),
                 counting_iter(0), d, processor, finalizer, cleanup);
@@ -761,7 +796,8 @@ namespace hpx::parallel {
                 }
             };
 
-            return util::partitioner_with_cleanup<ExPolicy,
+            return util::construct_partitioner<
+                relocating_needs_cleanup_v<BiIter1, BiIter2>, ExPolicy,
                 util::in_out_result<BiIter1, BiIter2>,
                 chain_group_result>::call(HPX_FORWARD(ExPolicy, policy),
                 counting_iter(0), d, processor, finalizer, cleanup);
@@ -798,27 +834,31 @@ namespace hpx::parallel {
             using zip_iter = ::hpx::util::zip_iterator<BiIter, FwdIter>;
             using partition_result_type = std::pair<FwdIter, FwdIter>;
 
-            return util::partitioner_with_cleanup<ExPolicy,
+            return util::construct_partitioner<
+                relocating_needs_cleanup_v<BiIter, FwdIter>, ExPolicy,
                 util::in_out_result<BiIter, FwdIter>, partition_result_type>::
                 call(
                     HPX_FORWARD(ExPolicy, policy), zip_iter(first, dest_first),
                     count,
-                    [](zip_iter t, std::size_t part_size) mutable
-                        -> partition_result_type {
-                        using hpx::get;
+                    hpx::threads::detail::with_task_size(
+                        [](zip_iter t, std::size_t part_size) mutable
+                            -> partition_result_type {
+                            using hpx::get;
 
-                        auto iters = t.get_iterator_tuple();
+                            auto iters = t.get_iterator_tuple();
 
-                        BiIter part_source = get<0>(iters);
-                        FwdIter part_dest = get<1>(iters);
+                            BiIter part_source = get<0>(iters);
+                            FwdIter part_dest = get<1>(iters);
 
-                        auto [part_source_advanced, part_dest_advanced] =
-                            hpx::experimental::util::
-                                uninitialized_relocate_n_primitive(
-                                    part_source, part_size, part_dest);
+                            auto [part_source_advanced, part_dest_advanced] =
+                                hpx::experimental::util::
+                                    uninitialized_relocate_n_primitive(
+                                        part_source, part_size, part_dest);
 
-                        return std::make_pair(part_dest, part_dest_advanced);
-                    },
+                            return std::make_pair(
+                                part_dest, part_dest_advanced);
+                        },
+                        get_relocate_task_size<BiIter, FwdIter>()),
                     [first, dest_first](auto&&... data) mutable
                         -> util::in_out_result<BiIter, FwdIter> {
                         static_assert(sizeof...(data) < 2);

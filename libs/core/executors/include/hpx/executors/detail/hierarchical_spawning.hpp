@@ -245,9 +245,25 @@ namespace hpx::parallel::execution::detail {
     {
         HPX_ASSERT(pool);
 
-        // this task only spawns the tasks running f and waits for them
-        return hpx::detail::async_launch_policy_dispatch<Launch>::call(policy,
-            desc, pool,
+        // This task spawns the tasks running f and waits for them. It runs the
+        // last element itself, so it starts on the core of the last part:
+        // anywhere else that core would have nothing to run, and another one
+        // would have two parts.
+        Launch spawn_policy = policy;
+        auto hint = hpx::execution::experimental::get_hint(policy);
+        if (hint.mode() == hpx::threads::thread_schedule_hint_mode::none)
+        {
+            hint.schedule_hint(
+                static_cast<std::int16_t>(first_thread + num_threads - 1));
+
+            // the caller must not run it while waiting for it
+            hint.runs_as_child_mode(hpx::threads::thread_execution_hint::none);
+            spawn_policy =
+                hpx::execution::experimental::with_hint(policy, hint);
+        }
+
+        return hpx::detail::async_launch_policy_dispatch<Launch>::call(
+            spawn_policy, desc, pool,
             hpx::threads::small_task([](hpx::threads::thread_description const&
                                              desc,
                                          threads::thread_pool_base* pool,
@@ -333,13 +349,13 @@ namespace hpx::parallel::execution::detail {
 
                         // launch a special thread to schedule work for each
                         // core, except the last one (it runs f as well, so it
-                        // needs the stack size of policy)
+                        // needs the stack size of policy, and the core)
                         if (t != num_threads - 1 &&
                             hierarchical_threshold != 0 &&
                             part_size > hierarchical_threshold)
                         {
                             hpx::detail::post_policy_dispatch<Launch>::call(
-                                policy, desc, pool,
+                                inner_post_policy, desc, pool,
                                 hpx::threads::small_task(HPX_MOVE(launcher)),
                                 true);
                         }

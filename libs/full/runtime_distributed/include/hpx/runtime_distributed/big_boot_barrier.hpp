@@ -25,6 +25,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <condition_variable>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
@@ -60,13 +61,29 @@ namespace hpx::agas {
         std::mutex mtx;
         std::size_t connected;
 
+        // set by abort() to release spin() on startup failure
+        bool aborted_;
+
         std::vector<parcelset::endpoints_type> localities;
 
         // root locality: ids of all registrations handled so far
         std::set<std::uint64_t> registrations;
 
+        // root locality: the refused registrations, by id, with the id the
+        // locality was given meanwhile and the reason, see send_refusal
+        struct refusal
+        {
+            std::uint32_t target_locality_id;
+            std::string reason;
+        };
+        std::map<std::uint64_t, refusal> refusals;
+
         // other localities: the registration has to be sent again
         bool try_again = false;
+
+        // other localities: why the root locality has refused to register
+        // this one, see refuse_registration
+        std::string refused;
 
         void spin();
 
@@ -123,6 +140,9 @@ namespace hpx::agas {
             std::uint32_t target_locality_id, parcelset::locality dest,
             parcelset::write_handler_type handler, Action act, Args&&... args);
 
+        // same as apply_cb, for the response to a locality that registers
+        // after the startup: a failure to send it is handled by the policy
+        // of the parcel handler instead of being fatal
         template <typename Action, typename... Args>
         void apply_late(std::uint32_t source_locality_id,
             std::uint32_t target_locality_id, parcelset::locality const& dest,
@@ -140,6 +160,19 @@ namespace hpx::agas {
 
         // Called if the root locality could not register this locality yet.
         void request_try_again();
+
+        // Tell the locality that has sent the given registration that it is
+        // refused, and why. It has been given the given id meanwhile.
+        void send_refusal(registration_header const& header,
+            std::uint32_t target_locality_id, std::string const& reason);
+
+        // Sends the refusal again if the given registration was refused
+        // before (its answer may have been lost), returns whether it was.
+        bool repeat_refusal(registration_header const& header);
+
+        // Called if the root locality has refused to register this locality,
+        // which stops then (see register_with_root).
+        void refuse_registration(std::string const& reason);
 
         void wait_bootstrap();
 
@@ -160,6 +193,9 @@ namespace hpx::agas {
             naming::address::address_type const& symbol_ns_ptr,
             bool is_connecting);
 
+        // Release all waiters in spin() after a startup failure.
+        void abort();
+
         void add_locality_endpoints(std::uint32_t locality_id,
             parcelset::endpoints_type const& endpoints);
     };
@@ -169,6 +205,8 @@ namespace hpx::agas {
         util::runtime_configuration const& ini_);
 
     HPX_CXX_EXPORT HPX_EXPORT void destroy_big_boot_barrier();
+
+    HPX_CXX_EXPORT HPX_EXPORT void abort_big_boot_barrier();
 
     HPX_CXX_EXPORT HPX_EXPORT big_boot_barrier& get_big_boot_barrier();
 }    // namespace hpx::agas

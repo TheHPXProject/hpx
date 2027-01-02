@@ -15,6 +15,7 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/memory.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/naming_base/gid_type.hpp>
 #include <hpx/naming_base/naming_base.hpp>
@@ -102,7 +103,11 @@ namespace hpx {
         /// Assigns an identifier by moving it.
         id_type& operator=(id_type&& o) noexcept = default;
 
-        ~id_type() = default;
+        // constexpr is spelled out for nvcc, which doesn't treat a destructor
+        // declared as defaulted as constexpr. Without it, the predefined
+        // distribution policies that hold an id_type can't be constexpr
+        // variables there.
+        constexpr ~id_type() = default;
 
         /// Returns the underlying global identifier.
         naming::gid_type& get_gid();
@@ -509,6 +514,24 @@ namespace hpx::traits {
     template <>
     struct is_remote_target<hpx::id_type> : std::true_type
     {
+    };
+}    // namespace hpx::traits
+
+///////////////////////////////////////////////////////////////////////////////
+namespace hpx::traits {
+
+    // An id_type may need the preprocessing pass (a managed one splits its
+    // credit there, one that moves its credit can't be saved in a single
+    // pass), an unmanaged one never does: it is saved as it is.
+    template <>
+    struct needs_preprocessing<hpx::id_type> : std::true_type
+    {
+        static bool call(hpx::id_type const& id) noexcept
+        {
+            return id &&
+                id.get_management_type() !=
+                hpx::id_type::management_type::unmanaged;
+        }
     };
 }    // namespace hpx::traits
 

@@ -16,6 +16,7 @@ set(parcelset_base_headers
     hpx/parcelset_base/device_conduit.hpp
     hpx/parcelset_base/locality.hpp
     hpx/parcelset_base/locality_lost_error.hpp
+    hpx/parcelset_base/log_noexcept.hpp
     hpx/parcelset_base/parcelset_base_fwd.hpp
     hpx/parcelset_base/locality_interface.hpp
     hpx/parcelset_base/parcelport.hpp

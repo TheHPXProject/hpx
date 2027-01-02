@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx {
@@ -115,18 +117,24 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
+#include <hpx/parallel/algorithms/detail/swap_ranges.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
-#include <hpx/parallel/algorithms/for_each.hpp>
+#include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
+#include <hpx/parallel/util/foreach_partitioner.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <cstddef>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -142,23 +150,54 @@ namespace hpx::parallel {
         decltype(auto) parallel_swap_ranges(
             ExPolicy&& policy, FwdIter1 first1, FwdIter2 first2, Size n)
         {
-            using zip_iterator = hpx::util::zip_iterator<FwdIter1, FwdIter2>;
-            using reference = typename zip_iterator::reference;
+            if constexpr (std::random_access_iterator<FwdIter1> &&
+                std::random_access_iterator<FwdIter2>)
+            {
+                // each part swaps its elements through the dispatch point of
+                // the loop (partitioned as for_each, which gives each part
+                // its index)
+                using result_type = swap_ranges_result<FwdIter1, FwdIter2>;
+                auto f = swap_ranges_iteration<std::decay_t<ExPolicy>, FwdIter1,
+                    FwdIter2>{first2};
+                auto const size = task_size_with_cost(
+                    parts_iteration_cost_v<
+                        sequential_swap_ranges_n_t<policy_kind_t<ExPolicy>>,
+                        FwdIter1, FwdIter2>,
+                    util::detail::element_access_size<2, FwdIter1, FwdIter2>());
+                return util::foreach_partitioner<ExPolicy>::call(
+                    HPX_FORWARD(ExPolicy, policy), first1,
+                    static_cast<std::size_t>(n),
+                    hpx::threads::detail::with_task_size(HPX_MOVE(f), size),
+                    [first2, n](FwdIter1 last1) {
+                        return result_type{last1, std::next(first2, n)};
+                    });
+            }
+            else
+            {
+                using zip_iterator =
+                    hpx::util::zip_iterator<FwdIter1, FwdIter2>;
 
-            return get_iter_in_in_result(for_each_n<zip_iterator>().call(
-                HPX_FORWARD(ExPolicy, policy), zip_iterator(first1, first2), n,
-                hpx::threads::detail::with_task_size(
-                    [](reference t) -> void {
-                        using hpx::get;
-                        std::ranges::swap(get<0>(t), get<1>(t));
-                    },
-                    util::detail::element_access_size<2, FwdIter1, FwdIter2>()),
-                hpx::identity_v));
+                return get_iter_in_in_result(
+                    util::foreach_partitioner<ExPolicy>::call(
+                        HPX_FORWARD(ExPolicy, policy),
+                        zip_iterator(first1, first2),
+                        static_cast<std::size_t>(n),
+                        hpx::threads::detail::with_task_size(
+                            iter_swap_iteration{},
+                            util::detail::element_access_size<2, FwdIter1,
+                                FwdIter2>()),
+                        [](zip_iterator&& last) -> zip_iterator {
+                            return HPX_MOVE(last);
+                        }));
+            }
         }
 
         template <typename IterPair>
         struct swap_ranges : public algorithm<swap_ranges<IterPair>, IterPair>
         {
+            static constexpr written_elements writes =
+                written_elements::arguments;
+
             constexpr swap_ranges() noexcept
               : algorithm<swap_ranges, IterPair>("swap_ranges")
             {
@@ -169,11 +208,25 @@ namespace hpx::parallel {
             static constexpr FwdIter2 sequential(
                 ExPolicy, FwdIter1 first1, Sent last1, FwdIter2 first2)
             {
-                while (first1 != last1)
+                // a range of known size goes through the dispatch point of
+                // the loop
+                if constexpr (std::forward_iterator<FwdIter1> &&
+                    std::sized_sentinel_for<Sent, FwdIter1>)
                 {
-                    std::ranges::iter_swap(first1++, first2++);
+                    return sequential_swap_ranges_n<ExPolicy>(first1, first2,
+                        static_cast<std::size_t>(last1 - first1))
+                        .in2;
                 }
-                return first2;
+                else
+                {
+                    while (first1 != last1)
+                    {
+                        std::ranges::iter_swap(first1, first2);
+                        ++first1;
+                        ++first2;
+                    }
+                    return first2;
+                }
             }
 
             template <typename ExPolicy, typename FwdIter1, typename Sent1,
@@ -182,11 +235,36 @@ namespace hpx::parallel {
                 ExPolicy, FwdIter1 first1, Sent1 last1, FwdIter2 first2,
                 Sent2 last2)
             {
-                while (first1 != last1 && first2 != last2)
+                if constexpr (std::forward_iterator<FwdIter1> &&
+                    std::sized_sentinel_for<Sent1, FwdIter1> &&
+                    std::forward_iterator<FwdIter2> &&
+                    std::sized_sentinel_for<Sent2, FwdIter2>)
                 {
-                    std::ranges::iter_swap(first1++, first2++);
+                    // (the distances are compared in their common type,
+                    // which narrows neither of them; only the shorter one,
+                    // which counts elements that exist, becomes a
+                    // std::size_t)
+                    auto const size1 = last1 - first1;
+                    auto const size2 = last2 - first2;
+                    using difference_type =
+                        std::common_type_t<decltype(size1), decltype(size2)>;
+                    return sequential_swap_ranges_n<ExPolicy>(first1, first2,
+                        static_cast<difference_type>(size1) <
+                                static_cast<difference_type>(size2) ?
+                            static_cast<std::size_t>(size1) :
+                            static_cast<std::size_t>(size2));
                 }
-                return swap_ranges_result<FwdIter1, FwdIter2>{first1, first2};
+                else
+                {
+                    while (first1 != last1 && first2 != last2)
+                    {
+                        std::ranges::iter_swap(first1, first2);
+                        ++first1;
+                        ++first2;
+                    }
+                    return swap_ranges_result<FwdIter1, FwdIter2>{
+                        first1, first2};
+                }
             }
 
             template <typename ExPolicy, typename FwdIter1, typename Sent,

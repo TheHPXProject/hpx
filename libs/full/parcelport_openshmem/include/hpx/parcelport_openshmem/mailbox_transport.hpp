@@ -14,15 +14,18 @@
 #include <hpx/modules/parcelport_mailbox.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <atomic>
 #endif
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <limits>
 #include <string>
+#include <vector>
 #endif
 
 #include <shmem.h>
@@ -36,6 +39,10 @@ namespace hpx::parcelset::policies::openshmem {
     public:
         static constexpr char const* name = "openshmem";
         static constexpr bool report_stalls = false;
+
+        // The pages are written from the pieces of a message, without
+        // staging them: shmem_putmem has read its source when it returns.
+        static constexpr bool direct_tx = true;
 
         // Default number of in-flight pages (chunks) allowed per
         // (sender,receiver) pair before the sender must wait for consumed slots
@@ -79,8 +86,10 @@ namespace hpx::parcelset::policies::openshmem {
                     num_pes);
             }
 
-            std::size_t const bytes =
-                mailbox::mailbox_layout{num_pes, 0, slots_per_dst, mtu}.bytes();
+            // the pages aren't staged (direct_tx): no staging ring
+            mailbox::mailbox_layout const layout{
+                num_pes, 0, slots_per_dst, mtu, 0, false};
+            std::size_t const bytes = layout.bytes();
 
             // The runtime's real symmetric heap size (SMA_SYMMETRIC_SIZE, as
             // understood by OpenMPI's oshmem) takes precedence over the
@@ -116,9 +125,9 @@ namespace hpx::parcelset::policies::openshmem {
                     // ignore infinity and what doesn't fit: the limit is the
                     // largest std::size_t plus one, a power of two, which a
                     // double represents exactly
-                    constexpr double limit = 2.0 *
-                        static_cast<double>(
-                            (std::numeric_limits<std::size_t>::max)() / 2 + 1);
+                    constexpr std::size_t half =
+                        ((std::numeric_limits<std::size_t>::max)() >> 1) + 1;
+                    constexpr double limit = 2.0 * static_cast<double>(half);
                     if (v < limit)
                     {
                         symmetric_memory_size = static_cast<std::size_t>(v);
@@ -189,7 +198,7 @@ namespace hpx::parcelset::policies::openshmem {
             {
                 std::fprintf(stderr,
                     "openshmem: warning: symmetric memory mapping is %zu "
-                    "bytes (about 2 * npes * slots * mtu + 8 * npes^2 "
+                    "bytes (about npes * slots * mtu + 8 * npes^2 "
                     "with npes=%zu slots=%zu mtu=%zu), more than three "
                     "quarters of the configured symmetric segment (%zu "
                     "bytes).  Lower hpx.parcel.openshmem.slots (build-time "
@@ -216,6 +225,19 @@ namespace hpx::parcelset::policies::openshmem {
                 base + layout.produced_offset());
             consumed_beg_ = reinterpret_cast<std::uint32_t*>(
                 base + layout.consumed_offset());
+
+            // the heaps this PE reaches with loads and stores (the PEs on
+            // its node, if the library maps their memory), null for the
+            // others
+            peer_heaps_.resize(num_pes_);
+            std::ranges::generate(peer_heaps_, [this, pe = 0]() mutable {
+                return static_cast<unsigned char*>(shmem_ptr(heap_, pe++));
+            });
+
+            // with all PEs mapped, nothing reaches this PE through the
+            // library: the pages and the counters are all stored by the CPU
+            all_mapped_ = std::ranges::none_of(peer_heaps_,
+                [](unsigned char const* p) { return p == nullptr; });
 
             // Publish the zeroed state to all PEs before any peer drives
             // progress against us.
@@ -277,7 +299,7 @@ namespace hpx::parcelset::policies::openshmem {
             return true;
         }
 
-        // Sends the pages of a batch as they are staged.
+        // Writes the pages of a batch from the pieces of the message.
         class batch
         {
         public:
@@ -287,30 +309,51 @@ namespace hpx::parcelset::policies::openshmem {
             batch(mailbox_transport& transport, std::size_t dst) noexcept
               : transport_(transport)
               , dst_(dst)
+              , peer_heap_(transport.peer_heaps_[dst])
             {
             }
 
-            void put_page(std::size_t, unsigned char* const to,
-                unsigned char const* const from,
-                std::size_t const count) noexcept
+            // n aligned words to the address to of a page. The words are in
+            // the message or in the connection's word buffer, which is used
+            // again right after this returns: so they are copied into the
+            // peer's heap if it is mapped here, put with the blocking
+            // shmem_putmem otherwise, which has read them when it returns.
+            // publish orders both before the counter.
+            void put_words(std::size_t, unsigned char* const to,
+                std::uint64_t const* const words, std::size_t const n) noexcept
             {
-                if (dst_ == transport_.my_pe_)
+                std::size_t const bytes = n * sizeof(std::uint64_t);
+                if (peer_heap_ != nullptr)
                 {
-                    shmem_putmem(to, from, count, static_cast<int>(dst_));
+                    std::memcpy(peer_heap_ +
+                            (to -
+                                static_cast<unsigned char*>(transport_.heap_)),
+                        words, bytes);
+                    return;
                 }
-                else
-                {
-                    shmem_putmem_nbi(to, from, count, static_cast<int>(dst_));
-                }
+                shmem_putmem(to, words, bytes, static_cast<int>(dst_));
             }
 
             void publish(std::size_t, std::uint32_t* const counter,
                 std::uint32_t const value) noexcept
             {
-                // order all pages of the batch before the produced counter
-                shmem_fence();
-                shmem_uint32_atomic_set(counter, value, static_cast<int>(dst_));
-                shmem_fence();
+                // order all pages of the batch before the produced counter:
+                // in a mapped heap the counter is a release store after the
+                // stores of the pages (the receiver loads it with acquire),
+                // otherwise the puts are ordered with shmem_fence. An atomic
+                // of the library would go through the network card on some
+                // systems, even inside a node.
+                if (peer_heap_ != nullptr)
+                {
+                    transport_.store_counter(peer_heap_, counter, value);
+                }
+                else
+                {
+                    shmem_fence();
+                    shmem_uint32_atomic_set(
+                        counter, value, static_cast<int>(dst_));
+                    shmem_fence();
+                }
 
                 if (dst_ != transport_.my_pe_)
                 {
@@ -321,11 +364,17 @@ namespace hpx::parcelset::policies::openshmem {
         private:
             mailbox_transport& transport_;
             std::size_t dst_;
+            unsigned char* peer_heap_;    // null: not mapped here
         };
 
         void put_credit(std::size_t const src, std::uint32_t* const counter,
             std::uint32_t const value) noexcept
         {
+            if (unsigned char* const peer_heap = peer_heaps_[src])
+            {
+                store_counter(peer_heap, counter, value);
+                return;
+            }
             shmem_uint32_atomic_set(counter, value, static_cast<int>(src));
             shmem_fence();
         }
@@ -336,6 +385,19 @@ namespace hpx::parcelset::policies::openshmem {
         }
 
     private:
+        // Stores a counter into the mapped heap of a peer: counter is its
+        // address in the symmetric heap.
+        void store_counter(unsigned char* const peer_heap,
+            std::uint32_t* const counter,
+            std::uint32_t const value) const noexcept
+        {
+            auto* const mapped = reinterpret_cast<std::uint32_t*>(peer_heap +
+                (reinterpret_cast<unsigned char*>(counter) -
+                    static_cast<unsigned char*>(heap_)));
+            std::atomic_ref<std::uint32_t>(*mapped).store(
+                value, std::memory_order_release);
+        }
+
         // Legacy delivery push: a remote atomic_fetch to the peer "pushes" the
         // peer's inbound stores into our local symmetric memory.  Each call is
         // two blocking network round trips, issued per probed peer on every
@@ -364,10 +426,11 @@ namespace hpx::parcelset::policies::openshmem {
         // Local progress, throttled: every progress_interval_-th call only
         // (1 = every call, 0 = never).  The call is a blocking transport entry
         // that cost ~5 us on a busy hub rank, and one io thread spins on it.
+        // Not needed if all PEs are mapped (see allocate).
         void maybe_local_progress() const noexcept
         {
             std::uint32_t const interval = progress_interval_;
-            if (interval == 0)
+            if (interval == 0 || all_mapped_)
             {
                 return;
             }
@@ -380,6 +443,7 @@ namespace hpx::parcelset::policies::openshmem {
         }
 
         void* heap_ = nullptr;
+        std::vector<unsigned char*> peer_heaps_;    // see allocate()
         std::size_t num_pes_ = 0;
         std::size_t my_pe_ = 0;
         std::uint32_t* produced_beg_ = nullptr;
@@ -387,6 +451,7 @@ namespace hpx::parcelset::policies::openshmem {
 
         std::size_t symmetric_memory_size_ = 0;
         bool remote_delivery_ = false;
+        bool all_mapped_ = false;    // see allocate()
         std::uint32_t progress_interval_ = 1;
         mutable std::atomic<std::uint32_t> progress_calls_{0};
     };

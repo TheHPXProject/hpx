@@ -16,13 +16,15 @@ namespace hpx::util {
 
     ///////////////////////////////////////////////////////////////////////////
     //
-    //  tick_counter - a timer
+    //  tick_counter - a timer, adds the elapsed ticks to an integer or, if
+    //  other threads use it at the same time, to an atomic
     //
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT class tick_counter
+    HPX_CXX_CORE_EXPORT template <typename Counter = std::uint64_t>
+    class tick_counter
     {
     public:
-        explicit tick_counter(std::uint64_t& output)
+        explicit tick_counter(Counter& output)
           : start_time_(take_time_stamp())
           , output_(output)
         {
@@ -46,6 +48,6 @@ namespace hpx::util {
 
     private:
         std::uint64_t const start_time_;
-        std::uint64_t& output_;
+        Counter& output_;
     };
 }    // namespace hpx::util

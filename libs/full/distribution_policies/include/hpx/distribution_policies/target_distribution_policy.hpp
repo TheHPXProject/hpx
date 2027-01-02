@@ -226,7 +226,7 @@ namespace hpx::components {
 
     /// A predefined instance of the \a target_distribution_policy. It will
     /// represent the local locality and will place all items to create here.
-    HPX_CXX_EXPORT HPX_EXPORT extern target_distribution_policy const target;
+    HPX_CXX_EXPORT inline constexpr target_distribution_policy target{};
 }    // namespace hpx::components
 
 /// \cond NOINTERNAL
