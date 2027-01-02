@@ -382,18 +382,17 @@ def build_cmd(options, args):
             else ['--hpx:ini=hpx.parcel.lcw.priority=1000', '--hpx:ini=hpx.parcel.lcw.enable=1', '--hpx:ini=hpx.parcel.bootstrap=lcw'] if pp == 'lcw'
             else ['--hpx:ini=hpx.parcel.gasnet.priority=1000', '--hpx:ini=hpx.parcel.gasnet.enable=1', '--hpx:ini=hpx.parcel.bootstrap=gasnet', '--hpx:ini=hpx.max_idle_loop_count=0', '--hpx:ini=hpx.parcel.mpi.enable!=0', '--hpx:ini=hpx.parcel.lci.enable!=0', '--hpx:ini=hpx.parcel.lcw.enable!=0', '--hpx:ini=hpx.parcel.tcp.enable!=0', '--hpx:ini=hpx.parcel.openshmem.enable!=0'] if pp == 'gasnet'
             else ['--hpx:ini=hpx.parcel.tcp.priority=1000', '--hpx:ini=hpx.parcel.tcp.enable=1'] if pp == 'tcp'
-            # openshmem: parcels are injected from the parcelport's io thread
-            # and do not wake an idle HPX worker thread, which adds ~80 ms per
-            # message hop and makes round-trip heavy tests (collectives,
-            # migration) exceed their timeouts; max_idle_loop_count=0 keeps
-            # idle workers polling. The other parcelports are switched off: in
+            # openshmem: idle workers poll the parcelport while they back off,
+            # max_idle_loop_count=0 would make every round without work a step
+            # of the backoff and slow down every message. The other
+            # parcelports are switched off: in
             # a build that also has MPI, LCI or LCW they would call MPI_Init a
             # second time, after the OpenSHMEM runtime already initialised
             # MPI, and abort. GASNet is switched off as well, each of the two
             # would otherwise start its runtime inside the other's job. The
             # 'key!=value' form is accepted also when that parcelport (and
             # with it the key) is not part of the build.
-            else ['--hpx:ini=hpx.parcel.openshmem.priority=1000', '--hpx:ini=hpx.parcel.openshmem.enable=1', '--hpx:ini=hpx.parcel.bootstrap=openshmem', '--hpx:ini=hpx.max_idle_loop_count=0', '--hpx:ini=hpx.parcel.mpi.enable!=0', '--hpx:ini=hpx.parcel.lci.enable!=0', '--hpx:ini=hpx.parcel.lcw.enable!=0', '--hpx:ini=hpx.parcel.tcp.enable!=0', '--hpx:ini=hpx.parcel.gasnet.enable!=0'] if pp == 'openshmem'
+            else ['--hpx:ini=hpx.parcel.openshmem.priority=1000', '--hpx:ini=hpx.parcel.openshmem.enable=1', '--hpx:ini=hpx.parcel.bootstrap=openshmem', '--hpx:ini=hpx.parcel.mpi.enable!=0', '--hpx:ini=hpx.parcel.lci.enable!=0', '--hpx:ini=hpx.parcel.lcw.enable!=0', '--hpx:ini=hpx.parcel.tcp.enable!=0', '--hpx:ini=hpx.parcel.gasnet.enable!=0'] if pp == 'openshmem'
             else [])
         cmd += select_parcelport(options.parcelport)
         # GASNet starts only when it is enabled and bootstraps the job

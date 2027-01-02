@@ -134,6 +134,13 @@ Breaking changes
   disconnected. Specializations of ``hpx::traits::action_message_handler`` have
   to return the same type.
 
+- ``hpx::ranges::remove``, ``remove_if``, ``unique``, and ``rotate`` now
+  return ``subrange_t<Iter>`` instead of ``subrange_t<Iter, Sent>`` if the
+  sentinel has a different type than the iterator, as the algorithms in
+  ``std::ranges`` do. ``result.end()`` is therefore an iterator and not the
+  sentinel anymore. Code that uses iterator pairs or common ranges is not
+  affected.
+
 - A ``hpx::components::component_storage`` client created from the id of a
   storage refers to that storage, like any other client. Before, it created a
   new storage, also where |hpx| creates clients from ids (``hpx::new_`` for
@@ -146,6 +153,12 @@ Breaking changes
   ``std::string`` so unregistration cannot invalidate the result. Store the
   string before taking a ``std::string_view`` of it, and update explicitly
   typed member-function pointers to use the new return type.
+
+- The scheduler mode ``delay_exit`` has been removed from
+  ``hpx::threads::policies::scheduler_mode``. The worker threads of a thread
+  pool that is stopping now always stay until no work is left on any of them.
+  Remove the flag where it was used; its bit (``0x4``) is ignored in
+  ``hpx.default_scheduler_mode``.
 
 - The execution-policy overloads of ``hpx::ranges::all_of``, ``any_of``,
   ``none_of``, ``count``, ``count_if``, ``contains``, ``equal``,
@@ -166,6 +179,12 @@ Breaking changes
   copyable search values in their asynchronous operation state. Noncopyable
   lvalues, including arrays, are borrowed and must remain valid until the
   returned future becomes ready, even if the future is discarded.
+- With ``par(task)``, the future returned by a parallel algorithm now also
+  holds an ``hpx::exception_list`` if a function passed to the algorithm throws
+  while the results of the tasks are combined, or while the size of the chunks
+  is measured. Before, it could hold the original exception in these cases. Code
+  that catches the original exception has to catch ``hpx::exception_list``
+  instead, as for ``par``. ``std::bad_alloc`` is still passed on as it is.
 - The task size facilities (``hpx::threads::task_size``,
   ``hpx::task_size_duration``, ``hpx::bulk_task_size``,
   ``hpx::traits::get_task_size`` and ``hpx::traits::get_task_size_for``) moved
@@ -297,7 +316,9 @@ Breaking changes
   with ``HPX_WITH_FETCH_RVV=ON``. The vector length is fixed at compile time,
   for instance with ``HPX_WITH_DATAPAR_ARCH=RVV512``; unless cross-compiling,
   it is detected if it isn't given. It is the default backend on RISC-V where
-  the library is found or fetched and the vector length is known.
+  the library is found or fetched and the vector length is known. With GCC 15
+  and ``HPX_WITH_DATAPAR_ARCH=RVV0_7_1`` it supports the version 0.7.1 of
+  the vector extension as well, for instance on the T-Head C920 (experimental).
 - Without C++26 ``std::simd``, ``STD_EXPERIMENTAL_SIMD`` is the default backend
   of the data-parallel algorithms where the standard library supports
   ``<experimental/simd>`` (libstdc++, except on RISC-V). Otherwise it is

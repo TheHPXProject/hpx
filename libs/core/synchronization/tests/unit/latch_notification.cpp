@@ -8,9 +8,10 @@
 // specifically target:
 //   - the acq_rel counter update in count_down()/arrive_and_wait(),
 //   - the explicit notified_ flag guarding the robust predicate loop in
-//     wait()/arrive_and_wait(), and
+//     wait()/arrive_and_wait(),
 //   - the notify_waiters() loop that repeatedly calls notify_one() until all
-//     blocked waiters have been released.
+//     blocked waiters have been released, and
+//   - safe destruction after wait() or try_wait() observes completion.
 //
 // None of these are single-shot assertions: races only show up with repetition,
 // so most tests below loop many times, recreating the latch (and, where
@@ -32,6 +33,7 @@
 #include <chrono>
 #include <cstddef>
 #include <iostream>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -116,11 +118,11 @@ void test_no_lost_wakeups()
 // asserts none of the waiters hang (no lost wakeup) and none observe a
 // still-blocking predicate forever.
 //
-// It also documents the current contract that try_wait() (and thus is_ready())
-// only inspects counter_, not notified_: as soon as the last count_down() has
-// decremented the counter, try_wait() reports ready even though
-// notify_waiters() might not (yet) have released any concurrently blocked
-// waiters.
+// Once the last count_down() has decremented counter_ to zero, set notified_,
+// and released the internal lock, try_wait() (and thus is_ready()) reports
+// ready. Checking the lock and notified_ in try_wait() ensures that
+// count_down() has set notified_ and released the mutex before try_wait()
+// returns true.
 void test_last_decrementer_notification()
 {
     for (constexpr std::size_t decrementer_counts[] = {2, 4, 8, 16};
@@ -172,12 +174,10 @@ void test_last_decrementer_notification()
     }
 }
 
-void test_try_wait_only_checks_counter()
+void test_try_wait_after_count_down()
 {
-    // As soon as count_down() has decremented counter_ to 0, try_wait() must
-    // report ready -- this holds even though the internal notified_ flag and
-    // any pending notify_waiters() work are separate from what try_wait()
-    // inspects.
+    // Once count_down() has decremented counter_ to 0 and completed
+    // notification, try_wait() reports ready.
     hpx::latch l(1);
     HPX_TEST(!l.try_wait());
 
@@ -361,6 +361,49 @@ void test_memory_ordering_sanity()
     }
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// 6. Destruction immediately after wait() / try_wait() returns.
+//
+// Once wait() returns or try_wait() returns true, count_down() has already
+// set notified_ and released the internal mutex, so destroying the latch
+// immediately afterward must not race with count_down() returning on another
+// thread.
+void test_destroy_on_release()
+{
+    // 6a. Destroy immediately after wait() returns.
+    for (std::size_t iter = 0; iter != num_iterations * 4; ++iter)
+    {
+        auto l = std::make_unique<hpx::latch>(1);
+        hpx::latch* raw = l.get();
+
+        hpx::future<void> f =
+            hpx::async(hpx::launch::task, [raw]() { raw->count_down(1); });
+
+        l->wait();
+        l.reset();    // destroy latch immediately while count_down() returns
+
+        expect_ready(f);
+    }
+
+    // 6b. Destroy immediately after try_wait() returns true.
+    for (std::size_t iter = 0; iter != num_iterations * 4; ++iter)
+    {
+        auto l = std::make_unique<hpx::latch>(1);
+        hpx::latch* raw = l.get();
+
+        hpx::future<void> f =
+            hpx::async(hpx::launch::task, [raw]() { raw->count_down(1); });
+
+        while (!l->try_wait())
+        {
+            hpx::this_thread::yield();
+        }
+        l.reset();    // destroy latch immediately while count_down() returns
+
+        expect_ready(f);
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 #define RUN_TEST(func)                                                         \
     std::cout << #func << std::endl;                                           \
@@ -370,11 +413,12 @@ int hpx_main()
 {
     RUN_TEST(test_no_lost_wakeups);
     RUN_TEST(test_last_decrementer_notification);
-    RUN_TEST(test_try_wait_only_checks_counter);
+    RUN_TEST(test_try_wait_after_count_down);
     RUN_TEST(test_count_down_arrive_and_wait_interleaving);
     RUN_TEST(test_reset_rearm);
     RUN_TEST(test_reset_if_needed_and_count_up);
     RUN_TEST(test_memory_ordering_sanity);
+    RUN_TEST(test_destroy_on_release);
 
     HPX_TEST_EQ(hpx::local::finalize(), 0);
     return 0;

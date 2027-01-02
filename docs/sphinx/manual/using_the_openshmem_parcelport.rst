@@ -19,7 +19,8 @@ Basic information
 The OpenSHMEM parcelport transports parcels with `OpenSHMEM`_. Every locality
 is one OpenSHMEM processing element (PE). Parcels are moved as pages with
 one-sided puts into ring buffers allocated in the symmetric heap of the
-receiving PE.
+receiving PE. A page is written straight from the parcel's data, without a
+copy on the sending side.
 
 The parcelport supports the OpenSHMEM implementation of `Open MPI`_ (OSHMEM).
 It requests ``SHMEM_THREAD_MULTIPLE``; if the implementation provides only
@@ -112,22 +113,23 @@ are not part of the build:
        --hpx:ini=hpx.parcel.lci.enable!=0 \
        --hpx:ini=hpx.parcel.lcw.enable!=0 \
        --hpx:ini=hpx.parcel.tcp.enable!=0 \
-       --hpx:ini=hpx.parcel.gasnet.enable!=0 \
-       --hpx:ini=hpx.max_idle_loop_count=0
+       --hpx:ini=hpx.parcel.gasnet.enable!=0
 
-Pass each setting in its own ``--hpx:ini`` option. Parcels arriving through
-OpenSHMEM do not wake idle worker threads; ``hpx.max_idle_loop_count=0`` keeps
-them polling, which avoids a delay of about 80 ms per message for applications
-with many round trips.
+Pass each setting in its own ``--hpx:ini`` option. Idle worker threads go on
+polling the parcelport while they back off, so the idle settings need no
+change. Don't set ``hpx.max_idle_loop_count=0``: every round without work then
+takes a step of the backoff, which made a message between two localities on
+one node take about 0.5 ms instead of 4 us.
 
 ``oshrun`` accepts the options of Open MPI's ``mpirun`` (host lists, mapping and
 binding, ``-x`` to forward environment variables). The size of the symmetric
 heap of every PE is set with the environment variable ``SMA_SYMMETRIC_SIZE``
 (for example ``-x SMA_SYMMETRIC_SIZE=1G``); Open MPI's default is 256 MiB.
-In a job of ``n`` PEs, the parcelport takes ``2 * n * slots * mtu`` bytes for its
+In a job of ``n`` PEs, the parcelport takes ``n * slots * mtu`` bytes for its
 ring buffers and ``8 * n * n`` bytes for counters from the heap of every PE, so
 large jobs or a large ``mtu`` need a larger heap. For example, two PEs with 8
-slots and an ``mtu`` of 1 MiB need slightly more than 32 MiB.
+slots and an ``mtu`` of 1 MiB need slightly more than 16 MiB, with the 64 KiB
+selected on one node about 1 MiB.
 
 ``hpxrun.py`` supports the parcelport with ``-p openshmem -r oshrun``:
 
@@ -260,10 +262,12 @@ localities if ``mtu`` or ``slots`` are invalid on any of them.
 .. option:: --hpx:ini=hpx.parcel.openshmem.mtu=<bytes>
 
    Size of a page, the unit in which parcels are transferred. ``0`` selects it
-   automatically: as large as 1 MiB, but smaller for large jobs, so that the
-   ring buffers stay within 128 MiB of the symmetric heap. It is never smaller
-   than 64 KiB, though: with 8 slots, the ring buffers of jobs with more than
-   128 localities take more than 128 MiB (1 MiB for each locality). Any other
+   automatically. If all localities share a node, 64 KiB: the receiver copies
+   a page once all of it has arrived, so smaller pages let it copy while the
+   sender writes the next ones. Otherwise as large as 1 MiB, but smaller for
+   large jobs, so that the ring buffers stay within 64 MiB of the symmetric
+   heap. It is never smaller than 64 KiB, though: with 8 slots, the ring buffers of jobs with more than
+   128 localities take more than 64 MiB (512 KiB for each locality). Any other
    value must be a multiple of 64 and at least 4096. A message can have at most
    1048576 pages. The default value is ``HPX_WITH_PARCELPORT_OPENSHMEM_MTU``.
 
@@ -275,7 +279,12 @@ localities if ``mtu`` or ``slots`` are invalid on any of them.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.checksum=<0|1>
 
-   Verify a checksum over every received page. The default value is ``1``.
+   Verify a checksum over every received page. The default value is ``0``:
+   OpenSHMEM delivers each page completely before the counter that publishes it,
+   and the headers of the pages are checked in any case. The checksum costs a
+   pass over every page on the sending and on the receiving side (about
+   160 us per MiB on each side on a Skylake core); turn it on to look for
+   damaged pages.
 
 .. option:: --hpx:ini=hpx.parcel.openshmem.uniform_check=<0|1>
 

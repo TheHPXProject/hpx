@@ -9,10 +9,15 @@
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <cstdint>
+#include <initializer_list>
 #include <iostream>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <typeinfo>
 #include <unordered_map>
 #include <utility>
 
@@ -134,12 +139,138 @@ namespace {
             HPX_TEST(caught);
         }
     }
+
+    struct init_list_only
+    {
+        int sum = 0;
+
+        init_list_only(std::initializer_list<int> il)
+        {
+            for (int v : il)
+            {
+                sum += v;
+            }
+        }
+
+        init_list_only(std::initializer_list<int> il, int factor)
+        {
+            for (int v : il)
+            {
+                sum += v * factor;
+            }
+        }
+    };
+
+    struct no_default_ctor
+    {
+        int x;
+        explicit no_default_ctor(int v)
+          : x(v)
+        {
+        }
+    };
+
+    struct throwing_copy
+    {
+        int tag = 0;
+        bool should_throw = false;
+
+        explicit throwing_copy(int t, bool thr = false)
+          : tag(t)
+          , should_throw(thr)
+        {
+        }
+
+        throwing_copy(throwing_copy const& other)
+          : tag(other.tag)
+          , should_throw(other.should_throw)
+        {
+            if (should_throw)
+            {
+                throw std::runtime_error("copy failed");
+            }
+        }
+
+        throwing_copy& operator=(throwing_copy const&) = default;
+
+        friend std::ostream& operator<<(
+            std::ostream& os, throwing_copy const& v)
+        {
+            return os << v.tag;
+        }
+        friend std::istream& operator>>(std::istream& is, throwing_copy& v)
+        {
+            return is >> v.tag;
+        }
+    };
+
+    struct wide_big_streamable
+    {
+        std::uint64_t a = 0;
+        std::uint64_t b = 0;
+
+        friend std::wostream& operator<<(
+            std::wostream& os, wide_big_streamable const& v)
+        {
+            return os << v.a << L',' << v.b;
+        }
+        friend std::wistream& operator>>(
+            std::wistream& is, wide_big_streamable& v)
+        {
+            wchar_t comma = 0;
+            return is >> v.a >> comma >> v.b;
+        }
+    };
+
+    void test_in_place_and_streamable_assignment()
+    {
+        static_assert(!std::is_constructible_v<hpx::any_nonser,
+            std::in_place_type_t<no_default_ctor>>);
+        static_assert(!std::is_constructible_v<hpx::util::streamable_any_nonser,
+            std::in_place_type_t<no_default_ctor>>);
+
+        // initializer_list in-place construction without default constructor
+        {
+            hpx::any_nonser a1(std::in_place_type<init_list_only>, {1, 2, 3});
+            HPX_TEST_EQ(hpx::any_cast<init_list_only const&>(a1).sum, 6);
+
+            auto a2 = hpx::make_any_nonser<init_list_only, int>({1, 2, 3}, 10);
+            HPX_TEST_EQ(hpx::any_cast<init_list_only const&>(a2).sum, 60);
+        }
+
+        // throwing assignment on streamable_any_nonser must propagate and keep
+        // the existing value intact instead of calling std::terminate
+        {
+            hpx::util::streamable_any_nonser sa(throwing_copy(11, false));
+            throwing_copy bad(99, true);
+            bool caught = false;
+            try
+            {
+                sa = bad;
+            }
+            catch (std::runtime_error const&)
+            {
+                caught = true;
+            }
+            HPX_TEST(caught);
+            HPX_TEST_EQ(hpx::any_cast<throwing_copy const&>(sa).tag, 11);
+        }
+
+        // wide streaming on large object exercises streaming_base<..., wchar_t>
+        {
+            hpx::util::streamable_wany_nonser wa(wide_big_streamable{12, 34});
+            std::wstringstream wss;
+            wss << wa;
+            HPX_TEST(wss.str() == L"12,34");
+        }
+    }
 }    // namespace
 
 ///////////////////////////////////////////////////////////////////////////////
 int main()
 {
     test_any_cast_returns_value();
+    test_in_place_and_streamable_assignment();
 
     {
         hpx::util::streamable_any_nonser any1(big_object(30, 40));

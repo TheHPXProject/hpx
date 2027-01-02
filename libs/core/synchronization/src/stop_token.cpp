@@ -95,24 +95,24 @@ namespace hpx::detail {
     {
         std::uint64_t old_state = state_.load(std::memory_order_acquire);
 
-        if (stop_requested(old_state))
-            return false;
-
         do
         {
-            for (std::size_t k = 0; is_locked(old_state); ++k)
+            for (std::size_t k = 0;; ++k)
             {
+                if (stop_requested(old_state))
+                    return false;
+
+                if (!is_locked(old_state))
+                    break;
+
                 hpx::execution_base::this_thread::yield_k(
                     k, "stop_state::lock_and_request_stop");
                 old_state = state_.load(std::memory_order_acquire);
-
-                if (stop_requested(old_state))
-                    return false;
             }
         } while (!state_.compare_exchange_weak(old_state,
             old_state | stop_state::stop_requested_flag |
                 stop_state::locked_flag,
-            std::memory_order_acquire, std::memory_order_relaxed));
+            std::memory_order_acq_rel, std::memory_order_acquire));
         return true;
     }
 
@@ -121,26 +121,10 @@ namespace hpx::detail {
     {
         std::uint64_t old_state = state_.load(std::memory_order_acquire);
 
-        if (stop_requested(old_state))
-        {
-            cb->execute();
-            cb->callback_finished_executing_.store(
-                true, std::memory_order_release);
-            return false;
-        }
-        else if (!stop_possible(old_state))
-        {
-            return false;
-        }
-
         do
         {
-            for (std::size_t k = 0; is_locked(old_state); ++k)
+            for (std::size_t k = 0;; ++k)
             {
-                hpx::execution_base::this_thread::yield_k(
-                    k, "stop_state::add_callback");
-                old_state = state_.load(std::memory_order_acquire);
-
                 if (stop_requested(old_state))
                 {
                     cb->execute();
@@ -152,10 +136,17 @@ namespace hpx::detail {
                 {
                     return false;
                 }
+
+                if (!is_locked(old_state))
+                    break;
+
+                hpx::execution_base::this_thread::yield_k(
+                    k, "stop_state::add_callback");
+                old_state = state_.load(std::memory_order_acquire);
             }
         } while (!state_.compare_exchange_weak(old_state,
             old_state | stop_state::locked_flag, std::memory_order_acquire,
-            std::memory_order_relaxed));
+            std::memory_order_acquire));
 
         return true;
     }

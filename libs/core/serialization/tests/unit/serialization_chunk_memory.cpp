@@ -65,7 +65,7 @@ std::vector<serialization_chunk const*> pointer_chunks(
     return result;
 }
 
-int main()
+void test_chunk_memory()
 {
     // pointer chunks are host memory unless marked
     HPX_TEST(!hpx::serialization::create_pointer_chunk(nullptr, 1)
@@ -73,9 +73,10 @@ int main()
     HPX_TEST(hpx::serialization::create_pointer_chunk(
         static_cast<void*>(nullptr), 1, chunk_memory::device)
             .is_device_memory());
+}
 
-    two_chunks const out;
-
+void test_preprocessing(two_chunks const& out)
+{
     // a preprocessing archive only counts the bytes, so it accepts device
     // memory even though it has no chunk list
     {
@@ -89,12 +90,15 @@ int main()
         HPX_TEST_EQ(chunks.count, std::size_t(2));
         HPX_TEST_EQ(chunks.bytes, 2 * size);
     }
+}
 
+void test_send_and_receive(two_chunks const& out, std::uint32_t const flags)
+{
     std::vector<char> buffer;
     std::vector<serialization_chunk> chunks;
     {
         hpx::serialization::output_archive archive(
-            buffer, 0U, &chunks, nullptr, threshold);
+            buffer, flags, &chunks, nullptr, threshold);
         archive << out;
     }
 
@@ -132,6 +136,21 @@ int main()
     HPX_TEST(placed[1]->is_device_memory());
     HPX_TEST_EQ(placed[0]->data(), static_cast<void const*>(in.host.data()));
     HPX_TEST_EQ(placed[1]->data(), static_cast<void const*>(in.device.data()));
+}
+
+int main()
+{
+    two_chunks const out;
+
+    test_chunk_memory();
+    test_preprocessing(out);
+    test_send_and_receive(out, 0U);
+
+    // the sender may have zero-copy receive turned off, that has no effect
+    // on how this end receives the chunks
+    test_send_and_receive(out,
+        static_cast<std::uint32_t>(
+            hpx::serialization::archive_flags::disable_receive_data_chunking));
 
     return hpx::util::report_errors();
 }

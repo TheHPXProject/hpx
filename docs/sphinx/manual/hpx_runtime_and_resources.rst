@@ -96,6 +96,10 @@ through a single long period. In fast idle mode, with
 ``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale``, it also chooses how many empty
 scheduling loop iterations each worker thread runs before a backoff step
 (``hpx.idle_backoff_rounds_scale``), from the idle periods that ended in them.
+With ``hpx.scheduler_tuner.adaptive-spin.tune_sentinel`` it also turns the
+pool's sentinel (``hpx.scheduler_policy.idle_sentinel``) off while its spins
+cost more than the wake ups its finds saved, and on again to see whether it
+pays.
 The ``polling-rule`` part sets how many worker threads may hold the role of
 polling the network at once (``hpx.polling_workers``, see :ref:`ini_hpx`):
 it raises the number while the holders' tasks keep them from polling, and

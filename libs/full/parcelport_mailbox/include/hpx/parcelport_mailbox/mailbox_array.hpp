@@ -36,7 +36,7 @@
 namespace hpx::parcelset::policies::mailbox {
 
     // Max number of source PEs probed per receive-scan pass. The scan window
-    // slides over the arena (one source per call), see
+    // moves on by its own size with each call, see
     // try_detect_pe_notification().
     inline constexpr std::size_t default_probe_window = 8;
 
@@ -407,10 +407,14 @@ namespace hpx::parcelset::policies::mailbox {
             // this arena.  A fixed low-to-high scan serves the busiest
             // low-index peer (typically the AGAS console, PE 0) exclusively,
             // the windows of the others fill, and with 3+ localities bootstrap
-            // deadlocks.
+            // deadlocks.  The start moves on by a whole window: consecutive
+            // passes look at the next sources, so every source is looked at
+            // within ceil(width / window) passes (moving on by one source
+            // took up to width - window + 1 passes).
             std::size_t const slot = (std::min) (arena_idx, num_pes() - 1);
             std::size_t const start =
-                scan_rotate_[slot].fetch_add(1, std::memory_order_relaxed) %
+                scan_rotate_[slot].fetch_add(static_cast<std::uint32_t>(window),
+                    std::memory_order_relaxed) %
                 width;
 
             transport_.progress();

@@ -101,7 +101,13 @@ namespace hpx::serialization {
             constexpr auto endian_flags = static_cast<std::uint32_t>(
                 hpx::serialization::archive_flags::endian_big |
                 hpx::serialization::archive_flags::endian_little);
-            flags_ = (header.flags & ~endian_flags) |
+            // Whether the data of zero-copy chunks arrives after the
+            // de-serialization is decided by this end (see
+            // detail::allow_zero_copy_receive), not by the sender.
+            constexpr auto receive_flag =
+                static_cast<std::uint32_t>(hpx::serialization::archive_flags::
+                        disable_receive_data_chunking);
+            flags_ = (header.flags & ~(endian_flags | receive_flag)) |
                 static_cast<std::uint32_t>(header.endian_big ?
                         hpx::serialization::archive_flags::endian_big :
                         hpx::serialization::archive_flags::endian_little);

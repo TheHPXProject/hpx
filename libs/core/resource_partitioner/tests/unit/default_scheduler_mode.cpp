@@ -142,6 +142,9 @@ namespace {
 
     void test_unknown_mode()
     {
+        // was part of the default mode, and is ignored
+        HPX_TEST(!refused(std::to_string(configured | 0x4)));
+
         HPX_TEST(refused(std::to_string(std::uint32_t(1) << 31)));
         HPX_TEST(refused(std::to_string(std::uint64_t(1) << 32)));
         HPX_TEST(refused("fast"));

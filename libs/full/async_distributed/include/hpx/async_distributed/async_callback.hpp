@@ -87,8 +87,13 @@ namespace hpx::detail {
                     extract_action<Action>::remote_result_type>::type>
         call(hpx::id_type const& id, Callback&& cb, Ts&&... ts)
         {
+            // the thread gets the action's priority and stack size, as with
+            // hpx::async<Action> or hpx::post_cb<Action>
+            constexpr hpx::launch::async_policy policy(
+                actions::action_priority<Action>(),
+                actions::action_stacksize<Action>());
             return async_cb_action_dispatch<Action,
-                hpx::launch::async_policy>::call(launch::async, id,
+                hpx::launch::async_policy>::call(policy, id,
                 HPX_FORWARD(Callback, cb), HPX_FORWARD(Ts, ts)...);
         }
     };
@@ -112,8 +117,11 @@ namespace hpx::detail {
             static_assert(traits::is_valid_action_v<Action, component_type>,
                 "The action to invoke is not supported by the target");
 
+            constexpr hpx::launch::async_policy policy(
+                actions::action_priority<Action>(),
+                actions::action_stacksize<Action>());
             return async_cb_action_dispatch<Action,
-                hpx::launch::async_policy>::call(launch::async, c.get_id(),
+                hpx::launch::async_policy>::call(policy, c.get_id(),
                 HPX_FORWARD(Callback, cb), HPX_FORWARD(Ts, ts)...);
         }
     };
@@ -129,8 +137,11 @@ namespace hpx::detail {
                     extract_action<Action>::remote_result_type>::type>
         call(DistPolicy const& policy, Callback&& cb, Ts&&... ts)
         {
+            constexpr hpx::launch::async_policy launch_policy(
+                actions::action_priority<Action>(),
+                actions::action_stacksize<Action>());
             return async_cb_action_dispatch<Action,
-                hpx::launch::async_policy>::call(launch::async, policy,
+                hpx::launch::async_policy>::call(launch_policy, policy,
                 HPX_FORWARD(Callback, cb), HPX_FORWARD(Ts, ts)...);
         }
     };

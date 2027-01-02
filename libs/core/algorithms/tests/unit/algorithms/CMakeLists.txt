@@ -72,6 +72,7 @@ set(tests
     for_loop_reduction
     for_loop_reduction_async
     for_loop_strided
+    for_loop_strided_chunk_size
     generate
     generaten
     heap_operations
@@ -88,6 +89,7 @@ set(tests
     iterator_customizations
     lexicographical_compare
     make_heap
+    make_heap_bands
     max_element
     merge
     merge_move_iterator

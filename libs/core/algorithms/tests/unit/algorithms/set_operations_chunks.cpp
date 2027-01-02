@@ -4,10 +4,10 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// The parallel set operations split their inputs into chunks: the results have
-// to be those of the standard algorithms however the inputs are split, for
-// inputs of different lengths and for runs of equal elements longer than a
-// chunk.
+// The parallel set operations and includes split their inputs into chunks: the
+// results have to be those of the standard algorithms however the inputs are
+// split, for inputs of different lengths and for runs of equal elements longer
+// than a chunk.
 
 #include <hpx/algorithm.hpp>
 #include <hpx/execution.hpp>
@@ -17,9 +17,12 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <forward_list>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <random>
+#include <ranges>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -87,6 +90,59 @@ void test_operations(Policy const& policy, std::vector<T> const& a,
         [](auto... args) { return std::set_symmetric_difference(args...); });
 }
 
+template <typename Policy, typename T, typename Comp>
+void test_includes(Policy const& policy, std::vector<T> const& a,
+    std::vector<T> const& b, Comp const& comp)
+{
+    auto const test = [&](std::vector<T> const& second) {
+        bool const expected = std::includes(
+            a.begin(), a.end(), second.begin(), second.end(), comp);
+        HPX_TEST_EQ(hpx::includes(policy, a.begin(), a.end(), second.begin(),
+                        second.end(), comp),
+            expected);
+        HPX_TEST_EQ(hpx::includes(policy(hpx::execution::task), a.begin(),
+                        a.end(), second.begin(), second.end(), comp)
+                        .get(),
+            expected);
+    };
+
+    test(b);
+
+    // a part of the first range, which includes it
+    std::vector<T> some;
+    std::bernoulli_distribution flip(0.5);
+    std::copy_if(a.begin(), a.end(), std::back_inserter(some),
+        [&](T const&) { return flip(gen); });
+    test(some);
+
+    // only a few of them, which are searched for
+    some.clear();
+    std::sample(a.begin(), a.end(), std::back_inserter(some), 5, gen);
+    test(some);
+    if (!some.empty())
+    {
+        some.insert(some.begin(), some.front());
+        test(some);
+        some.erase(some.begin());
+    }
+    some.insert(
+        std::upper_bound(some.begin(), some.end(), make_value<T>(3), comp),
+        make_value<T>(3));
+    test(some);
+
+    // one element more than the first range has of a value
+    if (!a.empty())
+    {
+        std::uniform_int_distribution<std::size_t> dist(0, a.size() - 1);
+        auto const range =
+            std::equal_range(a.begin(), a.end(), a[dist(gen)], comp);
+        some.assign(range.first, range.second);
+        test(some);
+        some.push_back(some.front());
+        test(some);
+    }
+}
+
 template <typename T, typename Policy>
 void test_inputs(Policy const& policy)
 {
@@ -103,10 +159,64 @@ void test_inputs(Policy const& policy)
 
                 // a comparison whose size is known, and one of unknown size
                 test_operations(policy, a, b, std::less<T>());
-                test_operations(
-                    policy, a, b, [](T const& x, T const& y) { return x < y; });
+                auto const less = [](T const& x, T const& y) { return x < y; };
+                test_operations(policy, a, b, less);
+
+                test_includes(policy, a, b, std::less<T>());
+                test_includes(policy, a, b, less);
             }
         }
+    }
+}
+
+// Compares numbers with keys and keys with each other, but not two numbers.
+struct key
+{
+    int value;
+};
+
+struct key_less
+{
+    bool operator()(int const x, key const y) const
+    {
+        return x < y.value;
+    }
+    bool operator()(key const x, int const y) const
+    {
+        return x.value < y;
+    }
+    bool operator()(key const x, key const y) const
+    {
+        return x.value < y.value;
+    }
+};
+
+// The elements of the first range aren't compared with each other, and the
+// ranges don't need random access.
+template <typename Policy>
+void test_includes_requirements(Policy const& policy)
+{
+    auto const a = make_input<int>(3000, 500);
+    std::forward_list<int> const list(a.begin(), a.end());
+
+    for (std::ptrdiff_t const step : {2, 1000})
+    {
+        std::vector<key> keys;
+        for (std::ptrdiff_t i = 0; i < std::ssize(a); i += step)
+        {
+            keys.push_back(key{a[static_cast<std::size_t>(i)]});
+        }
+        std::forward_list<key> const key_list(keys.begin(), keys.end());
+
+        HPX_TEST(hpx::includes(
+            policy, a.begin(), a.end(), keys.begin(), keys.end(), key_less()));
+        HPX_TEST(hpx::includes(policy, list.begin(), list.end(),
+            key_list.begin(), key_list.end(), key_less()));
+
+        // larger than all the others
+        keys.push_back(key{5000});
+        HPX_TEST(!hpx::includes(
+            policy, a.begin(), a.end(), keys.begin(), keys.end(), key_less()));
     }
 }
 
@@ -163,6 +273,36 @@ void test_parameters(Executor const& exec)
     HPX_TEST_EQ(calls.load(), std::size_t(2));
 }
 
+// Inputs that return their elements by value: the results can't refer to those.
+template <typename Policy>
+void test_values(Policy const& policy)
+{
+    std::vector<int> const a = make_input<int>(20011, 5000);
+    std::vector<int> const b = make_input<int>(15013, 5000);
+    auto const view1 = a | std::views::transform(make_value<std::string>);
+    auto const view2 = b | std::views::transform(make_value<std::string>);
+
+    auto const test = [&](auto const& parallel, auto const& standard) {
+        std::vector<std::string> expected;
+        standard(view1.begin(), view1.end(), view2.begin(), view2.end(),
+            std::back_inserter(expected));
+
+        std::vector<std::string> result(a.size() + b.size());
+        result.erase(parallel(policy, view1.begin(), view1.end(), view2.begin(),
+                         view2.end(), result.begin()),
+            result.end());
+        HPX_TEST(result == expected);
+    };
+
+    test(hpx::set_union, [](auto... args) { std::set_union(args...); });
+    test(hpx::set_intersection,
+        [](auto... args) { std::set_intersection(args...); });
+    test(hpx::set_difference,
+        [](auto... args) { std::set_difference(args...); });
+    test(hpx::set_symmetric_difference,
+        [](auto... args) { std::set_symmetric_difference(args...); });
+}
+
 template <typename Executor>
 void test_executor(Executor const& exec)
 {
@@ -176,6 +316,9 @@ void test_executor(Executor const& exec)
     test_inputs<int>(policy.with(ex::guided_chunk_size(10)));
     test_inputs<std::string>(policy.with(ex::static_chunk_size(97)));
     test_inputs<int>(policy.with(ex::num_cores(2)));
+    test_includes_requirements(policy);
+    test_includes_requirements(policy.with(ex::static_chunk_size(97)));
+    test_values(policy.with(ex::static_chunk_size(97)));
 
     if (hpx::get_num_worker_threads() > 1)
     {

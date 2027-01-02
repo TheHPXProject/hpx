@@ -6,6 +6,7 @@
 
 set(tests
     all_counters
+    arithmetics_counters
     coroutine_stack_counters
     counter_raw_values
     path_elements

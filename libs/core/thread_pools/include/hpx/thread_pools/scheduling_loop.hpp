@@ -207,15 +207,14 @@ namespace hpx::threads::detail {
     // before the measurement.
     template <typename SchedulingPolicy>
     HPX_NOINLINE std::int64_t call_outer(scheduling_callbacks& params,
-        SchedulingPolicy& scheduler, std::size_t num_thread, bool may_exit,
+        SchedulingPolicy& scheduler, std::size_t num_thread,
         std::int64_t idle_loop_count, std::int64_t busy_loop_count)
     {
         if (params.outer_.empty())
         {
             return -1;
         }
-        if (!may_exit &&
-            scheduler.has_scheduler_mode(
+        if (scheduler.has_scheduler_mode(
                 policies::scheduler_mode::fast_idle_mode, num_thread))
         {
             return fast_idle_rate::step(params.outer_, scheduler, num_thread,
@@ -225,66 +224,168 @@ namespace hpx::threads::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    // A worker that took over (see scheduling_loop) calls this whenever it
-    // finds no thread to run, instead of idling and of the checks for exiting
-    // that the other workers do. Returns true if the worker has to leave the
-    // scheduling loop, false if it has to go on: work is left, or was moved
-    // to this worker, or a step of the background work was done.
-    template <typename SchedulingPolicy, typename Leave>
-    bool take_over_step(SchedulingPolicy& scheduler,
-        std::size_t const num_thread, std::atomic<hpx::state> const& state,
-        background_work& background, thread_id_ref_type& next_thrd,
-        hpx::execution_base::this_thread::detail::agent_storage*
-            context_storage,
-        Leave& leave)
+    // What a worker does in its scheduling loop while its pool is stopping. The
+    // workers leave together once no thread is left (see
+    // scheduler_base::wait_for_leaving). Until then they run, steal, and do
+    // background work as if the pool was running. The functions called from the
+    // loop are out of line, so that they don't slow it down while the pool is
+    // running.
+    template <typename SchedulingPolicy>
+    class leaving_worker
     {
-        // the check for terminating in the scheduling loop is skipped
-        if (state.load(std::memory_order_relaxed) == hpx::state::terminating)
+    public:
+        leaving_worker(
+            SchedulingPolicy& scheduler, std::size_t const num_thread) noexcept
+          : scheduler_(scheduler)
+          , num_thread_(num_thread)
         {
+            scheduler_.SchedulingPolicy::enter_scheduling_loop();
+        }
+
+        // A worker that exits the loop in any other way (terminating, an
+        // exception) is no longer counted either, so that the others don't
+        // wait for it.
+        ~leaving_worker()
+        {
+            if (!waiting_)
+                scheduler_.SchedulingPolicy::abandon_scheduling_loop();
+        }
+
+        leaving_worker(leaving_worker const&) = delete;
+        leaving_worker(leaving_worker&&) = delete;
+        leaving_worker& operator=(leaving_worker const&) = delete;
+        leaving_worker& operator=(leaving_worker&&) = delete;
+
+        // whether this worker has no work and waits until all may leave
+        [[nodiscard]] bool is_waiting() const noexcept
+        {
+            return waiting_;
+        }
+
+        // One round of a waiting worker. Ends the waiting if there are threads
+        // again. Returns true if the worker is to exit its scheduling loop.
+        HPX_NOINLINE bool wait(std::atomic<hpx::state>& this_state,
+            scheduling_callbacks& params, std::int64_t& idle_loop_count,
+            std::int64_t const busy_loop_count,
+            hpx::execution_base::this_thread::detail::agent_storage*&
+                context_storage)
+        {
+            if (scheduler_.SchedulingPolicy::may_leave())
+            {
+                // Another worker may have ended threads of this one's queues
+                // after this one had started to wait. No worker runs threads
+                // anymore. What something outside the pool adds later, as it
+                // held the last reference to a thread, is left to the
+                // destructor of the queue.
+                scheduler_.SchedulingPolicy::cleanup_terminated(
+                    num_thread_, true);
+
+                this_state.store(hpx::state::stopped);
+                return true;
+            }
+            if (this_state.load(std::memory_order_relaxed) ==
+                hpx::state::terminating)
+            {
+                return true;
+            }
+
+            if (scheduler_.has_work_for(num_thread_,
+                    scheduler_.has_scheduler_mode(
+                        policies::scheduler_mode::enable_stealing,
+                        num_thread_)))
+            {
+                // before this worker touches any queue
+                scheduler_.SchedulingPolicy::resume_work();
+                waiting_ = false;
+                return false;
+            }
+
+            // neither poll nor do background work, that could create threads
+            if (++idle_loop_count <= scheduler_.idle_round_limit(num_thread_,
+                                         params.max_idle_loop_count_))
+            {
+                return false;
+            }
+
+            if (std::int64_t const start = call_outer(params, scheduler_,
+                    num_thread_, idle_loop_count, busy_loop_count);
+                start >= 0)
+            {
+                idle_loop_count = start;
+                context_storage = hpx::execution_base::this_thread::detail::
+                    get_agent_storage();
+            }
+
+            // A thread of another worker may need this one's background work,
+            // see try_to_wait.
+            if (has_threads())
+            {
+                scheduler_.SchedulingPolicy::resume_work();
+                waiting_ = false;
+            }
+            // normally the last worker to wait has done this
+            else if (!scheduler_.SchedulingPolicy::check_waiting_workers())
+            {
+                waiting_ = false;
+            }
+            return false;
+        }
+
+        // Called if this worker found nothing to run. It starts to wait for the
+        // others once no thread is left. While there are threads it goes on,
+        // even if it can't run any of them: a thread may be suspended until the
+        // background work of this very worker reports that a parcel has been
+        // sent, as some parcelports give each worker a network device or a
+        // completion queue of its own. Returns true if the rest of the round is
+        // to be skipped.
+        HPX_NOINLINE bool try_to_wait(background_work& background,
+            thread_id_ref_type& next_thrd,
+            hpx::execution_base::this_thread::detail::agent_storage*
+                context_storage,
+            bool const enable_stealing)
+        {
+            if (!scheduler_.SchedulingPolicy::cleanup_terminated(
+                    num_thread_, true) ||
+                scheduler_.has_work_for(num_thread_, enable_stealing) ||
+                has_threads())
+            {
+                restart(background);
+                return false;
+            }
+
+            if (background.has_thread())
+            {
+                // it may create threads
+                background.stop(next_thrd, context_storage);
+                return true;
+            }
+
+            // a waiting worker doesn't poll
+            background.release_polling_role();
+            waiting_ = scheduler_.SchedulingPolicy::wait_for_leaving();
             return true;
         }
 
-        // A scheduler with work stealing can't reach (e.g. queues only the
-        // worker that has left runs) moves it to this worker's queues in
-        // take_over_work.
-        if constexpr (requires { scheduler.take_over_work(num_thread); })
+        // Start the background work again if this worker has stopped it to wait,
+        // but there were threads again.
+        HPX_NOINLINE static void restart(background_work& background)
         {
-            if (scheduler.take_over_work(num_thread))
-                return false;
-        }
-
-        // The work left may wait for the background work: a thread suspended
-        // until a parcel has been sent (e.g. a termination detection token,
-        // see runtime_support) resumes only when a parcelport that is
-        // progressed by the background work reports it, or when its wait
-        // times out. No other worker is left to do it, so this one goes on
-        // with it while threads other than background threads are left
-        // (leave_scheduling_loop doesn't count those either). The background
-        // thread is stopped before leaving, as in the idle path of the
-        // scheduling loop: it may create threads, and nobody would run them
-        // once the last worker has left.
-        if (background.enabled() &&
-            scheduler.SchedulingPolicy::get_thread_count() >
-                scheduler.SchedulingPolicy::get_background_thread_count())
-        {
-            // it was stopped before leave() was tried
             if (!background.has_thread())
-            {
                 background.start();
-            }
-            background.step(
-                next_thrd, context_storage, policies::background_phase::idle);
-            return false;
         }
 
-        if (background.has_thread())
+    private:
+        // whether any worker has threads, apart from the background threads
+        [[nodiscard]] bool has_threads() const
         {
-            background.stop(next_thrd, context_storage);
-            return false;
+            return scheduler_.SchedulingPolicy::get_thread_count() >
+                scheduler_.SchedulingPolicy::get_background_thread_count();
         }
 
-        return leave();
-    }
+        SchedulingPolicy& scheduler_;
+        std::size_t const num_thread_;
+        bool waiting_ = false;
+    };
 
     ///////////////////////////////////////////////////////////////////////////
     template <typename SchedulingPolicy>
@@ -312,55 +413,7 @@ namespace hpx::threads::detail {
             [&idle_rate] { idle_rate.take_snapshot(); });
 #endif
 
-        // spin for some time after queues have become empty
-        bool may_exit = false;
-
-        // This worker was the last to leave and found work on the queues of
-        // workers that have left already (see leave_scheduling_loop). It
-        // runs and steals as if the pool was running until no work is left.
-        bool take_over = false;
-        scheduler.SchedulingPolicy::enter_scheduling_loop();
-
-        // a worker that exits the loop in any other way (terminating, an
-        // exception) is no longer counted either, so that the last worker
-        // still checks for work left
-        bool left = false;
-        auto abandon = hpx::experimental::scope_exit([&] {
-            if (!left)
-                scheduler.SchedulingPolicy::abandon_scheduling_loop();
-        });
-
-        auto const leave = [&]() {
-            if (scheduler.SchedulingPolicy::leave_scheduling_loop())
-            {
-                left = true;
-                this_state.store(hpx::state::stopped);
-                return true;
-            }
-            if (!take_over)
-            {
-                take_over = true;
-                may_exit = false;
-                idle_loop_count = 0;
-            }
-            return false;
-        };
-
-        // A bound thread created on this worker runs only here: while one is
-        // alive the worker must not leave, even if it is not queued yet (a
-        // woken thread is marked pending before it is queued)
-        auto const has_live_bound_threads = [&]() {
-            if constexpr (requires {
-                              scheduler.has_live_bound_threads(num_thread);
-                          })
-            {
-                return scheduler.has_live_bound_threads(num_thread);
-            }
-            else
-            {
-                return false;
-            }
-        };
+        leaving_worker<SchedulingPolicy> leaving(scheduler, num_thread);
 
         // do background work in parcel layer and in agas
         background_work background(
@@ -389,6 +442,20 @@ namespace hpx::threads::detail {
         {
             publish_loop_counts();
 
+            hpx::state const loop_state =
+                this_state.load(std::memory_order_relaxed);
+            bool const stopping = loop_state == hpx::state::stopping;
+            if (HPX_UNLIKELY(loop_state >= hpx::state::stopping) &&
+                leaving.is_waiting())
+            {
+                if (leaving.wait(this_state, params, idle_loop_count,
+                        busy_loop_count, context_storage))
+                {
+                    break;
+                }
+                continue;
+            }
+
             thread_id_ref_type thrd;
             if (HPX_UNLIKELY(next_thrd))
             {
@@ -397,30 +464,23 @@ namespace hpx::threads::detail {
             }
 
             // Get the next HPX thread from the queue
-            bool running = take_over ||
-                this_state.load(std::memory_order_relaxed) <
-                    hpx::state::pre_sleep;
+            bool running = stopping || loop_state < hpx::state::pre_sleep;
 
-            // extract the stealing mode once per loop iteration (except during
-            // shutdown). A worker that took over has to steal: the work left
-            // is on the queues of workers that have left.
-            bool enable_stealing = take_over ||
-                (!may_exit &&
-                    scheduler.has_scheduler_mode(
-                        policies::scheduler_mode::enable_stealing, num_thread));
+            // extract the stealing mode once per loop iteration
+            bool const enable_stealing = scheduler.has_scheduler_mode(
+                policies::scheduler_mode::enable_stealing, num_thread);
 
             // stealing staged threads is enabled if:
             // - fast idle mode is on: same as normal stealing
             // - fast idle mode off: only after normal stealing has failed for
             //                       a while (see steal_staged_threshold)
-            // - right away for a worker that took over
             bool enable_stealing_staged = enable_stealing;
-            if (!take_over && enable_stealing_staged &&
+            if (enable_stealing_staged &&
                 !scheduler.has_scheduler_mode(
                     policies::scheduler_mode::fast_idle_mode, num_thread))
             {
                 enable_stealing_staged =
-                    !may_exit && idle_loop_count > steal_staged_threshold;
+                    idle_loop_count > steal_staged_threshold;
             }
 
             if (HPX_LIKELY(thrd ||
@@ -438,8 +498,6 @@ namespace hpx::threads::detail {
 
                 // stop do_some_work from notifying this (now busy) worker
                 scheduler.reset_idle_backoff(num_thread);
-
-                may_exit = false;
 
                 // Only pending HPX threads will be executed. Any non-pending
                 // HPX threads are leftovers from a set_state() call for a
@@ -722,63 +780,20 @@ namespace hpx::threads::detail {
                         idle_loop_count, enable_stealing_staged, added,
                         &next_thrd))
                 {
-                    hpx::tracing::os_thread_sleep(num_thread);
-
-                    // Clean up terminated threads before trying to exit
-                    bool can_exit =
-                        scheduler.SchedulingPolicy::cleanup_terminated(
+                    // Clean up terminated threads, then suspend this worker if
+                    // it was asked to
+                    if (scheduler.SchedulingPolicy::cleanup_terminated(
                             num_thread, true) &&
+                        this_state.load(std::memory_order_relaxed) ==
+                            hpx::state::pre_sleep &&
                         scheduler.SchedulingPolicy::get_queue_length(
-                            num_thread) == 0;
-
-                    auto const current_state =
-                        this_state.load(std::memory_order_relaxed);
-
-                    if (current_state == hpx::state::pre_sleep)
+                            num_thread) == 0)
                     {
-                        if (can_exit)
-                        {
-                            scheduler.SchedulingPolicy::suspend(num_thread);
-                        }
-                    }
-                    else
-                    {
-                        can_exit = can_exit &&
-                            (current_state > hpx::state::pre_sleep) &&
-                            scheduler.SchedulingPolicy::get_thread_count(
-                                thread_schedule_state::suspended,
-                                thread_priority::default_, num_thread) == 0 &&
-                            !has_live_bound_threads();
-
-                        if (can_exit)
-                        {
-                            if (!scheduler.has_scheduler_mode(
-                                    policies::scheduler_mode::delay_exit,
-                                    num_thread))
-                            {
-                                // If this is an inner scheduler, try to exit
-                                // immediately
-                                if (background.has_thread())
-                                {
-                                    background.stop(next_thrd, context_storage);
-                                }
-                                else
-                                {
-                                    if (leave())
-                                        break;
-                                }
-                            }
-                            else
-                            {
-                                // Otherwise, keep idling for some time
-                                if (!may_exit)
-                                    idle_loop_count = 0;
-                                may_exit = true;
-                            }
-                        }
+                        hpx::tracing::os_thread_sleep(num_thread);
+                        scheduler.SchedulingPolicy::suspend(num_thread);
                     }
                 }
-                else if (!may_exit && added != 0 &&
+                else if (added != 0 &&
                     scheduler.has_scheduler_mode(
                         policies::scheduler_mode::fast_idle_mode, num_thread))
                 {
@@ -796,14 +811,11 @@ namespace hpx::threads::detail {
                     continue;
                 }
 
-                // a worker that took over leaves once all work is done
-                if (take_over)
+                // nothing to do in a pool that is stopping
+                if (HPX_UNLIKELY(stopping) && added == 0 &&
+                    leaving.try_to_wait(background, next_thrd, context_storage,
+                        enable_stealing))
                 {
-                    if (take_over_step(scheduler, num_thread, this_state,
-                            background, next_thrd, context_storage, leave))
-                    {
-                        break;
-                    }
                     continue;
                 }
 
@@ -835,22 +847,25 @@ namespace hpx::threads::detail {
                 // finding work alone doesn't
                 background.release_polling_role();
 
+                if (HPX_UNLIKELY(this_state.load(std::memory_order_relaxed) ==
+                        hpx::state::stopping))
+                {
+                    leaving.restart(background);
+                }
+
                 background.step(next_thrd, context_storage,
                     policies::background_phase::busy);
             }
             // fast idle mode takes the next backoff step sooner (see
-            // scheduler_base::idle_round_limit), but not while the worker is
-            // about to exit: the checks below run in every round until then
-            else if (idle_loop_count >
-                (may_exit ? params.max_idle_loop_count_ :
-                            scheduler.idle_round_limit(
-                                num_thread, params.max_idle_loop_count_)))
+            // scheduler_base::idle_round_limit)
+            else if (idle_loop_count > scheduler.idle_round_limit(num_thread,
+                                           params.max_idle_loop_count_))
             {
                 // call back into invoking context (out of line, in fast idle
                 // mode through the budget, which chooses where the count of
                 // the next run of rounds starts)
                 if (std::int64_t const start = call_outer(params, scheduler,
-                        num_thread, may_exit, idle_loop_count, busy_loop_count);
+                        num_thread, idle_loop_count, busy_loop_count);
                     start >= 0)
                 {
                     idle_loop_count = start;
@@ -874,51 +889,6 @@ namespace hpx::threads::detail {
                 // so its idle rate goes to 10000 instead of having no data.
                 idle_rate.take_snapshot();
 #endif
-            }
-            else if (may_exit)
-            {
-                if (idle_loop_count > params.max_idle_loop_count_)
-                    idle_loop_count = 0;
-
-                // call back into invoking context
-                if (!params.outer_.empty() && params.outer_())
-                {
-                    context_storage = hpx::execution_base::this_thread::detail::
-                        get_agent_storage();
-                }
-
-                // break if we were idling after 'may_exit'
-                HPX_ASSERT(this_state.load(std::memory_order_relaxed) !=
-                    hpx::state::pre_sleep);
-
-                if (background.has_thread())
-                {
-                    background.stop(next_thrd, context_storage);
-                }
-                else
-                {
-                    auto const current_state =
-                        this_state.load(std::memory_order_relaxed);
-
-                    bool const can_exit =
-                        (current_state == hpx::state::stopping ||
-                            current_state == hpx::state::terminating) &&
-                        scheduler.SchedulingPolicy::cleanup_terminated(true) &&
-                        scheduler.SchedulingPolicy::get_thread_count(
-                            thread_schedule_state::suspended,
-                            thread_priority::default_, num_thread) == 0 &&
-                        scheduler.SchedulingPolicy::get_queue_length(
-                            num_thread) == 0 &&
-                        !has_live_bound_threads();
-
-                    if (can_exit)
-                    {
-                        if (leave())
-                            break;
-                    }
-                }
-
-                may_exit = false;
             }
 
             // the registered polling functions (one load and a branch if

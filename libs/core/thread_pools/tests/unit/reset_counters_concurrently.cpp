@@ -18,6 +18,7 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/topology.hpp>
+#include <hpx/thread.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -90,6 +91,76 @@ namespace {
         return reported;
     }
 
+#if defined(HPX_HAVE_THREAD_IDLE_RATES)
+    // Averages and rates must not be negative after a reset, also if no thread
+    // ended since then or a phase ends while the counters are read.
+    void test_averages()
+    {
+        using pool_type = hpx::threads::thread_pool_base;
+        using getter_type = std::int64_t (pool_type::*)(std::size_t, bool);
+        getter_type const getters[] = {
+            &pool_type::avg_idle_rate,
+            &pool_type::get_thread_duration,
+            &pool_type::get_thread_phase_duration,
+            &pool_type::get_thread_overhead,
+            &pool_type::get_thread_phase_overhead,
+            &pool_type::get_cumulative_thread_overhead,
+#if defined(HPX_HAVE_THREAD_CREATION_AND_CLEANUP_RATES)
+            &pool_type::avg_creation_idle_rate,
+            &pool_type::avg_cleanup_idle_rate,
+#endif
+#if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS)
+            &pool_type::get_background_overhead,
+            &pool_type::get_background_send_overhead,
+            &pool_type::get_background_receive_overhead,
+#endif
+        };
+
+        auto& pool = hpx::resource::get_thread_pool("default");
+        auto const run_burst = [](int const yields) {
+            std::vector<hpx::future<void>> burst;
+            burst.reserve(tasks_per_burst);
+            for (std::size_t t = 0; t != tasks_per_burst; ++t)
+            {
+                burst.push_back(hpx::async([yields] {
+                    for (int y = 0; y != yields; ++y)
+                        hpx::this_thread::yield();
+                }));
+            }
+            hpx::wait_all(burst);
+        };
+
+        // threads that yield have more phases than there are threads
+        run_burst(10);
+        pool.get_thread_overhead(all, true);
+        run_burst(0);
+        HPX_TEST_LTE(std::int64_t(0), pool.get_thread_overhead(all, false));
+
+        std::atomic<bool> stop{false};
+        std::atomic<int> readers{0};
+        auto const read = [&] {
+            for (bool first = true; !stop.load(std::memory_order_relaxed);
+                first = false)
+            {
+                for (getter_type const getter : getters)
+                    HPX_TEST_LTE(std::int64_t(0), (pool.*getter)(all, true));
+                if (first)
+                    ++readers;
+            }
+        };
+        std::thread reader1(read);
+        std::thread reader2(read);
+        while (readers != 2)
+            std::this_thread::yield();
+
+        for (std::size_t b = 0; b != bursts; ++b)
+            run_burst(1);
+        stop.store(true, std::memory_order_relaxed);
+        reader1.join();
+        reader2.join();
+    }
+#endif
+
     int hpx_main()
     {
         for (int i = 0; i != 3; ++i)
@@ -102,6 +173,9 @@ namespace {
                 // the runtime may run a few threads of its own
                 HPX_TEST_LTE(n, tasks + 16);
             }
+#if defined(HPX_HAVE_THREAD_IDLE_RATES)
+        test_averages();
+#endif
         return hpx::local::finalize();
     }
 }    // namespace

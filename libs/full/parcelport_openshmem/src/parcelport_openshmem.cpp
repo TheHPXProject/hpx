@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <ranges>
 #include <string>
 
 #include <shmem.h>
@@ -95,15 +96,20 @@ namespace hpx::parcelset {
                 }
             }
 
-            // Page size.  0 (the default) selects it automatically: as large
-            // as 1 MiB (fewer atomics/fences/loop iterations per byte, about
-            // 25% faster on 8 nodes than 64 KiB), but shrunk as the job grows
-            // so that the symmetric rx+tx rings (npes * slots * mtu * 2) stay
-            // within 128 MiB, half of the default 256 MiB symmetric heap. The
-            // result depends only on npes and slots, so it is identical on
-            // every PE, as the wire protocol requires.
+            // Page size.  0 (the default) selects it automatically. If all
+            // PEs share a node, 64 KiB: the receiver copies a page out of its
+            // ring once the whole page is there, so small pages let it copy
+            // while the sender writes the next ones (4 MiB one way 43% faster
+            // than with 1 MiB pages on a Xeon, 30% on a GB10). Otherwise as
+            // large as 1 MiB (fewer atomics/fences/loop iterations per byte,
+            // about 25% faster on 8 nodes than 64 KiB), but shrunk as the job
+            // grows so that the symmetric receive ring (npes * slots * mtu,
+            // the pages aren't staged) stays within 64 MiB, a quarter of the
+            // default 256 MiB symmetric heap. The result depends only on
+            // npes, slots and whether all PEs share a node, so it is identical
+            // on every PE, as the wire protocol requires.
             static std::size_t mtu(util::runtime_configuration const& ini,
-                std::size_t num_pes, std::size_t slots)
+                std::size_t num_pes, std::size_t slots, bool one_node)
             {
                 std::size_t const configured =
                     get_size_setting(ini, "hpx.parcel.openshmem.mtu", 0);
@@ -124,12 +130,16 @@ namespace hpx::parcelset {
                     return configured;
                 }
 
-                constexpr std::size_t budget = std::size_t(128) << 20;
+                constexpr std::size_t budget = std::size_t(64) << 20;
                 constexpr std::size_t max_mtu = std::size_t(1) << 20;
                 constexpr std::size_t min_mtu = std::size_t(64) << 10;
+                if (one_node)
+                {
+                    return min_mtu;
+                }
 
                 std::size_t const denom =
-                    (std::max) (std::size_t(1), num_pes * slots * 2);
+                    (std::max) (std::size_t(1), num_pes * slots);
                 std::size_t m = (std::min) (max_mtu, budget / denom);
                 // round down to a power of two
                 std::size_t p = min_mtu;
@@ -196,20 +206,6 @@ namespace hpx::parcelset {
                 util::runtime_configuration const& ini, std::size_t num_pes,
                 std::size_t my_pe)
             {
-                page_settings settings;
-                std::exception_ptr error;
-                try
-                {
-                    settings.slots = slots(ini);
-                    settings.mtu = mtu(ini, num_pes, settings.slots);
-                    mailbox_transport::check_geometry(num_pes, settings.slots,
-                        settings.mtu, symmetric_memory_size(ini));
-                }
-                catch (...)
-                {
-                    error = std::current_exception();
-                }
-
                 // mtu, slots, checksum, whether this PE has valid settings, and
                 // whether any PE has failed; the memory has a fixed size
                 constexpr std::size_t count = 5;
@@ -222,6 +218,31 @@ namespace hpx::parcelset {
                     HPX_THROW_EXCEPTION(hpx::error::out_of_memory,
                         "openshmem::parcelport::get_page_settings",
                         "shmem_malloc failed on PE {}", my_pe);
+                }
+
+                // All PEs share a node if this PE can reach the memory of each
+                // of them with loads and stores. Every PE comes to the same
+                // answer; a library that maps no memory of other PEs gives
+                // the page size for several nodes.
+                bool const one_node = std::ranges::all_of(
+                    std::views::iota(std::size_t(0), num_pes),
+                    [shared](std::size_t const pe) {
+                        return shmem_ptr(shared, static_cast<int>(pe)) !=
+                            nullptr;
+                    });
+
+                page_settings settings;
+                std::exception_ptr error;
+                try
+                {
+                    settings.slots = slots(ini);
+                    settings.mtu = mtu(ini, num_pes, settings.slots, one_node);
+                    mailbox_transport::check_geometry(num_pes, settings.slots,
+                        settings.mtu, symmetric_memory_size(ini));
+                }
+                catch (...)
+                {
+                    error = std::current_exception();
                 }
 
                 shared[0] = settings.mtu;
@@ -391,10 +412,11 @@ struct hpx::traits::plugin_config_data<
                // Milliseconds without a completed send until stopping the
                // parcelport gives up on the parcels not sent yet (0: never).
                "flush_timeout = 30000\n"
-               // checksum guard over received pages.  Leave on unless profiling
-               // shows the pass; setting it to 0 removes the corruption
-               // tripwire and must be identical on every PE.
-               "checksum = 1\n"
+               // checksum over received pages, off: OpenSHMEM delivers a page
+               // completely before the counter that publishes it, the headers
+               // are checked anyway. Turn it on to look for a damaged page; it
+               // must be identical on every PE.
+               "checksum = 0\n"
                // Compare mtu, slots and checksum across all PEs at startup.
                "uniform_check = 1\n"
                // Max source PEs probed per receive-scan pass (0 = all).

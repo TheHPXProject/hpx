@@ -118,7 +118,7 @@ int main()
 
     // Test: auto-registration static member exists
     // Verifies that reflect_component_action has invocation_count_registrar_
-    // enabling automatic registration without HPX_REGISTER_ACTION.
+    // which registers the invocation counts of the action.
     {
         HPX_COMPONENT_ACTION(app::compute_server, compute, compute_action);
         using registrar_type =

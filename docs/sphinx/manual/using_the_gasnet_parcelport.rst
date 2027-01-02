@@ -243,7 +243,12 @@ unless ``hpx.parcel.gasnet.uniform_check`` is ``0``. Invalid values of ``mtu`` a
 
 .. option:: --hpx:ini=hpx.parcel.gasnet.checksum=<0|1>
 
-   Verify a checksum over every received page. The default value is ``1``.
+   Verify a checksum over every received page. The default value is ``0``:
+   GASNet delivers each page completely before the counter that publishes it,
+   and the headers of the pages are checked in any case. The checksum costs a
+   pass over every page on the sending and on the receiving side (about
+   160 us per MiB on each side on a Skylake core); turn it on to look for
+   damaged pages.
 
 .. option:: --hpx:ini=hpx.parcel.gasnet.uniform_check=<0|1>
 

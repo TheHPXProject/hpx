@@ -88,6 +88,14 @@ int main(int, char*[])
         HPX_TEST_EQ((hpx::util::format("{:x}", format_join(vs, ""))), "2a2b");
         HPX_TEST_EQ(
             (hpx::util::format("{:04x}", format_join(vs, ","))), "002a,002b");
+
+        std::vector<char const*> const words = {"red", "blue"};
+        HPX_TEST(
+            hpx::util::format("{}", format_join(words, ", ")) == "red, blue");
+
+        std::vector<int const*> const ptrs = {&vs[0], &vs[1]};
+        HPX_TEST(hpx::util::format("{}", format_join(ptrs, ",")) ==
+            hpx::util::format("{},{}", ptrs[0], ptrs[1]));
     }
 
     {

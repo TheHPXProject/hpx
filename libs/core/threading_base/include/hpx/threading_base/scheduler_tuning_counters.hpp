@@ -230,6 +230,11 @@ namespace hpx::threads::policies {
         /// before this step (after the steps before it ran out)
         rounds_found_work,
 
+        /// a worker spun through this step as the sentinel, whether or not
+        /// it found work (last, so that the columns of older records keep
+        /// their places)
+        sentinel_spun,
+
         count
     };
 

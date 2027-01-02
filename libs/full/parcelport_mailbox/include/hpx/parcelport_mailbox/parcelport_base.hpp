@@ -127,10 +127,11 @@ namespace hpx::parcelset::policies::mailbox {
                 std::string("hpx.parcel.") + Policy::name + "." + key, dflt);
         }
 
-        // checksum guard over received pages.  Off is only slightly faster on
-        // checksum-heavy workloads and removes the corruption tripwire, so
-        // leave it on unless profiling says otherwise.  Must be identical on
-        // every PE (sender and receiver must agree).
+        // checksum over received pages. Each parcelport's ini gives the
+        // default: off where the library delivers complete pages (OpenSHMEM,
+        // GASNet), on where a page may be damaged on its way. It costs a pass
+        // over every page on both sides. Must be identical on every PE
+        // (sender and receiver must agree); on if the entry is missing.
         static bool checksum(util::runtime_configuration const& ini)
         {
             return get_setting(ini, "checksum", true);
