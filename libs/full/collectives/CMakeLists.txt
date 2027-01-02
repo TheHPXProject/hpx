@@ -24,6 +24,10 @@ set(collectives_headers
     hpx/collectives/create_communicator.hpp
     hpx/collectives/detail/channel_communicator.hpp
     hpx/collectives/detail/communicator.hpp
+    hpx/collectives/detail/engine/fwd.hpp
+    hpx/collectives/detail/engine/message.hpp
+    hpx/collectives/detail/engine/op_state.hpp
+    hpx/collectives/detail/engine/registry.hpp
     hpx/collectives/detail/engine/schedule.hpp
     hpx/collectives/detail/flattened_data.hpp
     hpx/collectives/detail/hierarchical_all_to_all_helpers.hpp
@@ -70,6 +74,7 @@ set(collectives_sources
     channel_communicator.cpp
     create_communicator.cpp
     detail/channel_communicator_server.cpp
+    detail/engine/registry.cpp
     detail/engine/schedule.cpp
     detail/hierarchical_helpers.cpp
     exclusive_scan.cpp
@@ -90,6 +95,10 @@ add_hpx_module(
   MACRO_HEADERS ${collectives_macros_headers}
   EXCLUDE_FROM_GLOBAL_HEADER "hpx/collectives.hpp"
   ADD_TO_GLOBAL_HEADER
+    "hpx/collectives/detail/engine/fwd.hpp"
+    "hpx/collectives/detail/engine/message.hpp"
+    "hpx/collectives/detail/engine/op_state.hpp"
+    "hpx/collectives/detail/engine/registry.hpp"
     "hpx/collectives/detail/engine/schedule.hpp"
     "hpx/collectives/detail/flattened_data.hpp"
     "hpx/collectives/detail/hierarchical_all_to_all_helpers.hpp"
@@ -106,6 +115,7 @@ add_hpx_module(
     hpx_components
     hpx_components_base
     hpx_naming_base
+    hpx_parcelset_base
     hpx_performance_counters
     hpx_runtime_components
     hpx_runtime_distributed
