@@ -1782,7 +1782,8 @@ namespace hpx::parallel {
                         ++dest_false;
                     }
                 }
-                return Result(first, dest_true, dest_false);
+                return Result(
+                    HPX_MOVE(first), HPX_MOVE(dest_true), HPX_MOVE(dest_false));
             }
 
             template <typename ExPolicy, typename InIter, typename Sent,

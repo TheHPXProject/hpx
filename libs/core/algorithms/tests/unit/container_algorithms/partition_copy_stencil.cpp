@@ -12,11 +12,15 @@
 #include <hpx/modules/testing.hpp>
 
 #include <atomic>
+#include <concepts>
 #include <cstddef>
 #include <forward_list>
 #include <iterator>
 #include <numeric>
+#include <ranges>
+#include <sstream>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 struct stencil_element
@@ -91,6 +95,50 @@ void test_exceptions(Policy policy)
     }
 }
 
+template <bool MoveOnlyPayload>
+void test_move_only_input()
+{
+    std::istringstream stream(MoveOnlyPayload ? "10 20 30 40" : "0 1 0 1");
+    auto input = std::views::istream<int>(stream);
+    using iterator = decltype(input.begin());
+    static_assert(std::input_iterator<iterator>);
+    static_assert(!std::copy_constructible<iterator>);
+
+    int payload[] = {10, 20, 30, 40};
+    int stencil[] = {0, 1, 0, 1};
+    std::vector<int> selected(2);
+    std::vector<int> rejected(2);
+    int calls = 0;
+    auto pred = [&calls](int value) {
+        ++calls;
+        return value != 0;
+    };
+    auto check = [&](auto result, auto const& end) {
+        HPX_TEST(result.in == end);
+        HPX_TEST(result.out1 == selected.end());
+        HPX_TEST(result.out2 == rejected.end());
+    };
+    if constexpr (MoveOnlyPayload)
+    {
+        auto result = hpx::ranges::partition_copy(input.begin(), input.end(),
+            std::begin(stencil), selected.begin(), rejected.begin(), pred);
+        static_assert(std::same_as<decltype(result),
+            hpx::ranges::partition_copy_result<iterator,
+                std::vector<int>::iterator, std::vector<int>::iterator>>);
+        check(std::move(result), input.end());
+    }
+    else
+    {
+        check(
+            hpx::ranges::partition_copy(std::begin(payload), std::end(payload),
+                input.begin(), selected.begin(), rejected.begin(), pred),
+            std::end(payload));
+    }
+    HPX_TEST((selected == std::vector<int>{20, 40}));
+    HPX_TEST((rejected == std::vector<int>{10, 30}));
+    HPX_TEST_EQ(calls, 4);
+}
+
 int hpx_main()
 {
     namespace ex = hpx::execution;
@@ -135,6 +183,8 @@ int hpx_main()
     HPX_TEST((appended_true == std::vector<long>{2, 3, 5}));
     HPX_TEST((appended_false == std::vector<long>{1, 4}));
 
+    test_move_only_input<true>();
+    test_move_only_input<false>();
     test_exceptions(ex::seq);
     test_exceptions(parallel);
     test_exceptions(ex::seq(ex::task));

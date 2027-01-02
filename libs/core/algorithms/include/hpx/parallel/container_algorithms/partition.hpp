@@ -1313,10 +1313,9 @@ namespace hpx::ranges {
             typename OutFalse, typename Pred, typename Proj = hpx::identity>
             requires std::indirectly_copyable<InIter, OutTrue> &&
             std::indirectly_copyable<InIter, OutFalse> &&
-            parallel::traits::is_projected_v<Proj, StencilIter> &&
-            parallel::traits::is_indirect_callable_v<
-                hpx::execution::sequenced_policy, Pred,
-                parallel::traits::projected<Proj, StencilIter>>
+            requires(Pred& pred, Proj& proj, StencilIter& stencil) {
+                static_cast<bool>(HPX_INVOKE(pred, HPX_INVOKE(proj, *stencil)));
+            }
         static partition_copy_result<InIter, OutTrue, OutFalse> invoke_default(
             InIter first, Sent last, StencilIter stencil, OutTrue dest_true,
             OutFalse dest_false, Pred pred, Proj proj = Proj())
@@ -1324,8 +1323,9 @@ namespace hpx::ranges {
             using result_type = hpx::tuple<InIter, OutTrue, OutFalse>;
             return parallel::util::make_in_out_out_result(
                 parallel::detail::stencil_partition_copy<result_type>().call(
-                    hpx::execution::seq, first, last, stencil, dest_true,
-                    dest_false, HPX_MOVE(pred), HPX_MOVE(proj)));
+                    hpx::execution::seq, HPX_MOVE(first), HPX_MOVE(last),
+                    HPX_MOVE(stencil), HPX_MOVE(dest_true),
+                    HPX_MOVE(dest_false), HPX_MOVE(pred), HPX_MOVE(proj)));
         }
 
         /// Copies payload elements according to a separate stencil, using
