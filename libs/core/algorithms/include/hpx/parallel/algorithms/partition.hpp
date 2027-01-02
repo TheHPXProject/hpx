@@ -1751,6 +1751,127 @@ namespace hpx::parallel {
                     HPX_MOVE(f4));
             }
         };
+        HPX_CXX_CORE_EXPORT template <typename Result>
+        struct stencil_partition_copy
+          : algorithm<stencil_partition_copy<Result>, Result>
+        {
+            static constexpr bool uses_legacy_futures = true;
+
+            constexpr stencil_partition_copy() noexcept
+              : algorithm<stencil_partition_copy, Result>("partition_copy")
+            {
+            }
+
+            template <typename ExPolicy, typename InIter, typename Sent,
+                typename StencilIter, typename OutTrue, typename OutFalse,
+                typename Pred, typename Proj>
+            static constexpr Result sequential(ExPolicy, InIter first,
+                Sent last, StencilIter stencil, OutTrue dest_true,
+                OutFalse dest_false, Pred&& pred, Proj&& proj)
+            {
+                for (; first != last; ++first, ++stencil)
+                {
+                    if (HPX_INVOKE(pred, HPX_INVOKE(proj, *stencil)))
+                    {
+                        *dest_true = *first;
+                        ++dest_true;
+                    }
+                    else
+                    {
+                        *dest_false = *first;
+                        ++dest_false;
+                    }
+                }
+                return Result(
+                    HPX_MOVE(first), HPX_MOVE(dest_true), HPX_MOVE(dest_false));
+            }
+
+            template <typename ExPolicy, typename InIter, typename Sent,
+                typename StencilIter, typename OutTrue, typename OutFalse,
+                typename Pred, typename Proj>
+            static decltype(auto) parallel(ExPolicy&& policy, InIter first,
+                Sent last, StencilIter stencil, OutTrue dest_true,
+                OutFalse dest_false, Pred&& pred, Proj&& proj)
+            {
+                using result = util::detail::algorithm_result<ExPolicy, Result>;
+                if (first == last)
+                {
+                    return result::get(Result(first, dest_true, dest_false));
+                }
+
+                auto end = first;
+                auto const count = static_cast<std::size_t>(
+                    detail::advance_and_get_distance(end, last));
+                using true_position = output_position<OutTrue>;
+                using false_position = output_position<OutFalse>;
+                using positions = std::pair<true_position, false_position>;
+                using part_iterator =
+                    hpx::util::zip_iterator<InIter, StencilIter, bool*>;
+
+                // A chunk carries its flag position even for forward iterators.
+                // The final scan step owns the flags until all copies finish.
+                std::shared_ptr<bool[]> flags(new bool[count]);
+                part_iterator const parts(first, stencil, flags.get());
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<StencilIter, Proj>>(
+                    iteration_factors::partition_copy, pred, stencil);
+
+                auto classify = [pred = HPX_FORWARD(Pred, pred),
+                                    proj = HPX_FORWARD(Proj, proj)](
+                                    part_iterator const& part,
+                                    std::size_t part_size) mutable {
+                    auto const& iterators = part.get_iterator_tuple();
+                    auto selection = hpx::get<1>(iterators);
+                    bool* const flag = hpx::get<2>(iterators);
+                    std::size_t selected = 0;
+                    for (std::size_t i = 0; i != part_size; ++i, ++selection)
+                    {
+                        bool const keep = static_cast<bool>(
+                            HPX_INVOKE(pred, HPX_INVOKE(proj, *selection)));
+                        flag[i] = keep;
+                        selected += keep;
+                    }
+                    return positions(true_position::elements(selected),
+                        false_position::elements(part_size - selected));
+                };
+
+                auto combine = [](positions const& before,
+                                   positions const& chunk) {
+                    return positions(
+                        true_position::next(before.first, chunk.first),
+                        false_position::next(before.second, chunk.second));
+                };
+
+                auto copy = [dest_true, dest_false](part_iterator const& part,
+                                std::size_t part_size, positions const& place) {
+                    auto const& iterators = part.get_iterator_tuple();
+                    auto const& input = hpx::get<0>(iterators);
+                    bool const* const flag = hpx::get<2>(iterators);
+                    partition_copy_n(input, part_size,
+                        place.first.get(dest_true),
+                        place.second.get(dest_false),
+                        [flag](std::size_t i, auto const&) { return flag[i]; });
+                };
+
+                auto finish = [end, dest_true, dest_false,
+                                  flags = HPX_MOVE(flags)](
+                                  std::vector<positions>&& items,
+                                  std::vector<hpx::future<void>>&&) {
+                    HPX_UNUSED(flags);
+                    return Result(end, items.back().first.get(dest_true),
+                        items.back().second.get(dest_false));
+                };
+
+                return util::scan_partitioner<ExPolicy, Result, positions,
+                    void>::call(HPX_FORWARD(ExPolicy, policy), parts, count,
+                    positions(true_position::start(dest_true),
+                        false_position::start(dest_false)),
+                    hpx::threads::detail::with_task_size(
+                        HPX_MOVE(classify), size),
+                    HPX_MOVE(combine), HPX_MOVE(copy), HPX_MOVE(finish));
+            }
+        };
+
         /// \endcond
     }    // namespace detail
 

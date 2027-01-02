@@ -418,7 +418,8 @@ namespace hpx::parallel::util {
 
         using result_type = in_out_out_result<Ts...>;
 
-        return result_type{hpx::get<0>(t), hpx::get<1>(t), hpx::get<2>(t)};
+        return result_type{hpx::get<0>(HPX_MOVE(t)), hpx::get<1>(HPX_MOVE(t)),
+            hpx::get<2>(HPX_MOVE(t))};
     }
 
     HPX_CXX_CORE_EXPORT template <typename... Ts>
