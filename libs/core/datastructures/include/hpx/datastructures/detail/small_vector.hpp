@@ -474,8 +474,9 @@ namespace hpx::detail {
             return const_cast<small_vector*>(this)->data<D>();
         }
 
+        /// \pre The vector must not be empty.
         template <direction D>
-        void pop_back() noexcept
+        void pop_back() noexcept HPX_PRE(!this->empty())
         {
             if constexpr (std::is_trivially_destructible_v<T>)
             {
@@ -1359,7 +1360,8 @@ namespace hpx::detail {
             return 0U == size();
         }
 
-        void pop_back()
+        /// \pre The vector must not be empty.
+        void pop_back() HPX_PRE(!this->empty())
         {
             if (is_direct())
             {

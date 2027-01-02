@@ -42,6 +42,16 @@ set(serialization_partitioned_vector_FLAGS COMPONENT_DEPENDENCIES
 )
 set(serialization_partitioned_vector_PARAMETERS THREADS_PER_LOCALITY 4)
 
+if(HPX_WITH_CONTRACTS AND HPX_WITH_CXX26_CONTRACTS)
+  set(contract_tests partitioned_vector_const_subscript_contract_violation
+                     partitioned_vector_subscript_contract_violation
+  )
+  list(APPEND tests ${contract_tests})
+  foreach(test ${contract_tests})
+    set(${test}_FLAGS COMPONENT_DEPENDENCIES partitioned_vector)
+  endforeach()
+endif()
+
 foreach(test ${tests})
   set(sources ${test}.cpp)
 

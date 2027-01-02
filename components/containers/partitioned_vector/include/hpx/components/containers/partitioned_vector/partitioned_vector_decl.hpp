@@ -10,6 +10,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/contracts.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/async_base.hpp>
@@ -500,11 +501,14 @@ namespace hpx {
         /// \param pos Position of the element in the vector [Note the first
         ///            position in the partition is 0]
         ///
+        /// \pre \a pos must be less than the size of the vector.
+        ///
         /// \return Returns a proxy object which represents the indexed element.
         ///         A (possibly remote) access operation is performed only once
         ///         this proxy instance is used.
         ///
         segmented::detail::vector_value_proxy<T, Data> operator[](size_type pos)
+          HPX_PRE(pos < size())
         {
             return segmented::detail::vector_value_proxy<T, Data>(*this, pos);
         }
@@ -514,6 +518,8 @@ namespace hpx {
         /// \param pos Position of the element in the vector [Note the first
         ///            position in the partition is 0]
         ///
+        /// \pre \a pos must be less than the size of the vector.
+        ///
         /// \return Returns the value of the element at position represented by
         ///         \a pos.
         ///
@@ -521,6 +527,7 @@ namespace hpx {
         ///       element but a copy of its value.
         ///
         T operator[](size_type pos) const
+          HPX_PRE(pos < size())
         {
             return get_value(launch::sync, pos);
         }

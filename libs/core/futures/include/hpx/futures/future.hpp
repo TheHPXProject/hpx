@@ -665,7 +665,7 @@ namespace hpx {
         //         shared state.
         // Postcondition: valid() == false.
         hpx::traits::future_traits<future>::result_type get()
-            HPX_PRE(this->valid())
+            HPX_PRE(this->valid()) HPX_POST(!this->valid())
         {
             if (!this->shared_state_)
             {
@@ -685,7 +685,7 @@ namespace hpx {
         }
 
         hpx::traits::future_traits<future>::result_type get(error_code& ec)
-            HPX_PRE(this->valid())
+            HPX_PRE(this->valid()) HPX_POST(!this->valid())
         {
             if (!this->shared_state_)
             {

@@ -30,6 +30,9 @@ set(tests
 
 if(NOT HPX_WITH_HIP)
   set(tests ${tests} small_vector)
+  if(HPX_WITH_CONTRACTS AND HPX_WITH_CXX26_CONTRACTS)
+    list(APPEND tests small_vector_pop_back_contract_violation)
+  endif()
 endif()
 
 foreach(test ${tests})
