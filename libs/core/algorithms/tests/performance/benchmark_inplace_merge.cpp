@@ -74,22 +74,24 @@ void run_benchmark(std::size_t vector_left_size, std::size_t vector_right_size,
 
     auto org_first = std::begin(org_c);
     auto org_last = std::end(org_c);
-
-    hpx::util::perftests_report("hpx::inplace_merge", "seq", test_count, [&] {
+    // The default harness restores the input before starting the timer.
+    // Nanobench includes restoration in the measured interval.
+    auto const restore_input = [&] {
         hpx::copy(par, org_first, org_last, first);
-        hpx::inplace_merge(seq, first, middle, last);
-    });
-
-    hpx::util::perftests_report("hpx::inplace_merge", "par", test_count, [&] {
-        hpx::copy(par, org_first, org_last, first);
-        hpx::inplace_merge(par, first, middle, last);
-    });
+    };
 
     hpx::util::perftests_report(
-        "hpx::inplace_merge", "par_unseq", test_count, [&] {
-            hpx::copy(par, org_first, org_last, first);
-            hpx::inplace_merge(par_unseq, first, middle, last);
-        });
+        "hpx::inplace_merge", "seq", test_count,
+        [&] { hpx::inplace_merge(seq, first, middle, last); }, restore_input);
+
+    hpx::util::perftests_report(
+        "hpx::inplace_merge", "par", test_count,
+        [&] { hpx::inplace_merge(par, first, middle, last); }, restore_input);
+
+    hpx::util::perftests_report(
+        "hpx::inplace_merge", "par_unseq", test_count,
+        [&] { hpx::inplace_merge(par_unseq, first, middle, last); },
+        restore_input);
 
     hpx::util::perftests_print_times();
 }
