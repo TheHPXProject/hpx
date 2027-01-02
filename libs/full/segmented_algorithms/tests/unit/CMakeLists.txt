@@ -53,6 +53,7 @@ set(tests
     partitioned_vector_find
     partitioned_vector_find2
     partitioned_vector_inclusive_scan
+    partitioned_vector_includes
     partitioned_vector_inclusive_scan2
     partitioned_vector_inclusive_scan_mismatched
     partitioned_vector_inclusive_scan_no_init
@@ -70,6 +71,7 @@ set(tests
     partitioned_vector_replace
     partitioned_vector_replace_copy
     partitioned_vector_sort
+    partitioned_vector_set_union
 )
 
 set(partitioned_vector_inclusive_scan_PARAMETERS RUN_SERIAL)
@@ -112,6 +114,8 @@ if(NOT HPX_WITH_NETWORKING)
     partitioned_vector_merge_regressions_int
     partitioned_vector_merge_regressions_projected
     partitioned_vector_merge_regressions_records
+    partitioned_vector_includes
+    partitioned_vector_set_union
   )
 endif()
 
