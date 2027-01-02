@@ -4,20 +4,22 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-// An observer that doesn't reply (e.g. because its locality crashed after it
-// received an event, and wasn't fenced yet) must not keep the observers on
-// other localities from getting the events of the target:
-//   - publish_event() notifies the localities at the same time, but still
+// An observer that doesn't reply (e.g. because its callback never returns, or
+// because its locality crashed after it received an event, and wasn't fenced
+// yet) must not keep the other observers from getting the events of the
+// target, neither those on other localities nor those on its own (#9037):
+//   - publish_event() notifies the observers at the same time, but still
 //     waits for all of them;
 //   - publish_heartbeat() doesn't wait at all, not even for the activity
-//     observers, and skips the observers on a locality that hasn't replied to
-//     all earlier events yet, if the heartbeat repeats the current state (one
-//     that changes it is delivered in order instead, see
-//     supervision_delivery_order.cpp). The heartbeats here repeat started.
+//     observers, and skips an observer that hasn't replied to all earlier
+//     events yet, if the heartbeat repeats the current state (one that changes
+//     it is delivered in order instead, see supervision_delivery_order.cpp).
+//     The heartbeats here repeat started.
 // Each observer still gets the events in the order they were published.
 //
 // Runs on two localities: the target and a healthy observer live on locality
-// 0, the callback of the stuck observer on locality 1.
+// 0, the callback of the stuck observer on locality 1, next to another healthy
+// one (the neighbor).
 
 #include <hpx/hpx.hpp>
 
@@ -100,31 +102,32 @@ hpx::id_type register_stuck_observer(hpx::id_type const& locality,
 {
     stuck_recorder.reset();
     neighbor_recorder.reset();
-    // relaxed: nothing else is published through the flag
-    released.store(false, std::memory_order_relaxed);
+    released.store(false, std::memory_order_release);
 
-    // Registered first, so it is notified before the stuck one.
+    // Registered first, so that a delivery to one observer after the other
+    // would notify the neighbor only after it.
+    hpx::id_type const stuck = hpx::supervision::register_observer(
+        hpx::launch::sync, locality, target,
+        [](lifecycle_event_notification const& n) {
+            stuck_recorder.record(n);
+            wait_until([] { return released.load(std::memory_order_acquire); },
+                std::chrono::seconds(120));
+            return true;
+        },
+        epoch_filter);
+
     hpx::supervision::register_observer(hpx::launch::sync, locality, target,
         [](lifecycle_event_notification const& n) {
             neighbor_recorder.record(n);
             return true;
         });
-
-    return hpx::supervision::register_observer(
-        hpx::launch::sync, locality, target,
-        [](lifecycle_event_notification const& n) {
-            stuck_recorder.record(n);
-            wait_until([] { return released.load(std::memory_order_relaxed); },
-                std::chrono::seconds(120));
-            return true;
-        },
-        epoch_filter);
+    return stuck;
 }
 HPX_PLAIN_ACTION(register_stuck_observer, register_stuck_observer_action)
 
 void release()
 {
-    released.store(true, std::memory_order_relaxed);
+    released.store(true, std::memory_order_release);
 }
 HPX_PLAIN_ACTION(release, release_action)
 
@@ -139,6 +142,18 @@ std::size_t neighbor_size()
     return neighbor_recorder.size();
 }
 HPX_PLAIN_ACTION(neighbor_size, neighbor_size_action)
+
+bool neighbor_in_order()
+{
+    return neighbor_recorder.in_order();
+}
+HPX_PLAIN_ACTION(neighbor_in_order, neighbor_in_order_action)
+
+event neighbor_last()
+{
+    return neighbor_recorder.last();
+}
+HPX_PLAIN_ACTION(neighbor_last, neighbor_last_action)
 
 bool stuck_observer_in_order()
 {
@@ -188,28 +203,33 @@ struct observers
     }
 };
 
-// Publishes heartbeats until the healthy observer got 'count' more of them. A
-// heartbeat that comes before the reply to the previous one was processed is
-// skipped, so not every one of them may reach it. They repeat the current
-// state of the target (started): a heartbeat that changed it would be
-// delivered to every observer, in order, not skipped.
-void publish_heartbeats(
-    observers& o, std::size_t const count, std::uint64_t const epoch = 1)
+// Publishes heartbeats until the healthy observer and the neighbor of the stuck
+// one got 'count' more of them each. A heartbeat that comes before the reply to
+// the previous one was processed is skipped, so not every one of them may reach
+// an observer. They repeat the current state of the target (started): a
+// heartbeat that changed it would be delivered to every observer, in order, not
+// skipped.
+void publish_heartbeats(observers& o, hpx::id_type const& remote,
+    std::size_t const count, std::uint64_t const epoch = 1)
 {
     auto const& manager = hpx::supervision::get_supervision_manager();
 
     std::size_t const expected = o.recorder.size() + count;
+    std::size_t const neighbor_expected =
+        neighbor_size_action()(remote) + count;
     HPX_TEST(wait_until([&] {
         // Would wait for the stuck observer forever, if it did wait: that is
         // released only later.
         HPX_TEST(manager.publish_heartbeat(o.target, event::started, epoch) ==
             hpx::supervision::publish_result::applied);
-        return o.recorder.size() >= expected;
+        return o.recorder.size() >= expected &&
+            neighbor_size_action()(remote) >= neighbor_expected;
     }));
     HPX_TEST(o.recorder.in_order());
+    HPX_TEST(neighbor_in_order_action()(remote));
 }
 
-// Heartbeats reach the healthy observer although the other one is stuck, and
+// Heartbeats reach the healthy observers although the other one is stuck, and
 // none of them is waited for.
 void test_heartbeat(hpx::id_type const& remote)
 {
@@ -221,14 +241,11 @@ void test_heartbeat(hpx::id_type const& remote)
     HPX_TEST(
         wait_until([&] { return stuck_observer_size_action()(remote) == 1; }));
 
-    publish_heartbeats(o, 5);
+    publish_heartbeats(o, remote, 5);
 
-    // The stuck observer got the first one only, no others are queued. The one
-    // next to it has returned, but got no others either: the callbacks on one
-    // locality don't run at the same time.
+    // The stuck observer got the first one only, no others are queued.
     HPX_TEST_EQ(
         stuck_observer_size_action()(remote), static_cast<std::size_t>(1));
-    HPX_TEST_EQ(neighbor_size_action()(remote), static_cast<std::size_t>(1));
 
     // An event published with publish_event() is delivered to it after the
     // heartbeat it still works on, and is waited for. (failed: the target is
@@ -236,6 +253,8 @@ void test_heartbeat(hpx::id_type const& remote)
     hpx::future<void> failed = hpx::async(
         [&] { hpx::supervision::publish_event(o.target, event::failed, 1); });
     HPX_TEST(wait_until([&] { return o.recorder.last() == event::failed; }));
+    HPX_TEST(wait_until(
+        [&] { return neighbor_last_action()(remote) == event::failed; }));
     HPX_TEST(!failed.is_ready());
     HPX_TEST_EQ(
         stuck_observer_size_action()(remote), static_cast<std::size_t>(1));
@@ -250,8 +269,8 @@ void test_heartbeat(hpx::id_type const& remote)
     hpx::supervision::remove_target(o.target);
 }
 
-// publish_event() notifies the healthy observer although the other one is
-// stuck, but returns only once both have replied.
+// publish_event() notifies the healthy observers although the other one is
+// stuck, but returns only once all have replied.
 void test_publish_event(hpx::id_type const& remote)
 {
     observers o(remote);
@@ -261,13 +280,13 @@ void test_publish_event(hpx::id_type const& remote)
     HPX_TEST(wait_until([&] { return o.recorder.size() == 1; }));
     HPX_TEST(
         wait_until([&] { return stuck_observer_size_action()(remote) == 1; }));
+    HPX_TEST(wait_until([&] { return neighbor_size_action()(remote) == 1; }));
     HPX_TEST(!started.is_ready());
 
-    // Heartbeats skip the locality that is still busy with this event.
-    publish_heartbeats(o, 3);
+    // Heartbeats skip the observer that is still busy with this event.
+    publish_heartbeats(o, remote, 3);
     HPX_TEST_EQ(
         stuck_observer_size_action()(remote), static_cast<std::size_t>(1));
-    HPX_TEST_EQ(neighbor_size_action()(remote), static_cast<std::size_t>(1));
 
     release_action()(remote);
     started.get();
@@ -283,8 +302,8 @@ void test_publish_event(hpx::id_type const& remote)
     hpx::supervision::remove_target(o.target);
 }
 
-// Heartbeats skip a locality as well if one of its observers is still busy
-// with the target's current state, which it got when it was registered.
+// Heartbeats skip an observer as well if it is still busy with the target's
+// current state, which it got when it was registered.
 void test_replay(hpx::id_type const& remote)
 {
     observers o(remote, true);
@@ -293,15 +312,14 @@ void test_replay(hpx::id_type const& remote)
         wait_until([&] { return stuck_observer_size_action()(remote) == 1; }));
     HPX_TEST(wait_until([&] { return neighbor_size_action()(remote) == 1; }));
 
-    publish_heartbeats(o, 3);
+    publish_heartbeats(o, remote, 3);
     HPX_TEST_EQ(
         stuck_observer_size_action()(remote), static_cast<std::size_t>(1));
-    HPX_TEST_EQ(neighbor_size_action()(remote), static_cast<std::size_t>(1));
 
     // (failed: the target is still at started, which can't go to completed)
     release_action()(remote);
     hpx::supervision::publish_event(o.target, event::failed, 1);
-    HPX_TEST_EQ(neighbor_size_action()(remote), static_cast<std::size_t>(2));
+    HPX_TEST(neighbor_last_action()(remote) == event::failed);
     HPX_TEST(stuck_observer_last_action()(remote) == event::failed);
     HPX_TEST(stuck_observer_in_order_action()(remote));
 
@@ -370,13 +388,12 @@ void test_replay_earlier_epoch(hpx::id_type const& remote)
     hpx::supervision::publish_event(o.target, event::started, 2);
     HPX_TEST_EQ(neighbor_size_action()(remote), static_cast<std::size_t>(2));
 
-    publish_heartbeats(o, 3, 2);
-    HPX_TEST_EQ(neighbor_size_action()(remote), static_cast<std::size_t>(2));
+    publish_heartbeats(o, remote, 3, 2);
 
     // (failed: the target is still at started, which can't go to completed)
     release_action()(remote);
     hpx::supervision::publish_event(o.target, event::failed, 2);
-    HPX_TEST_EQ(neighbor_size_action()(remote), static_cast<std::size_t>(3));
+    HPX_TEST(neighbor_last_action()(remote) == event::failed);
     HPX_TEST_EQ(
         stuck_observer_size_action()(remote), static_cast<std::size_t>(1));
 
@@ -390,7 +407,6 @@ void test_activity_observer()
     hpx::id_type const target = make_test_target();
 
     // Shared with the callback, nothing below waits for it to return.
-    // relaxed: nothing else is published through the flags
     struct flags
     {
         std::atomic<bool> called{false};
@@ -405,10 +421,10 @@ void test_activity_observer()
             {
                 return true;
             }
-            state->called.store(true, std::memory_order_relaxed);
+            state->called.store(true, std::memory_order_release);
             // If this times out, the check below proves nothing.
             HPX_TEST(wait_until([&] {
-                return state->may_return.load(std::memory_order_relaxed);
+                return state->may_return.load(std::memory_order_acquire);
             }));
             return true;
         });
@@ -418,12 +434,12 @@ void test_activity_observer()
             target, event::started, 1);
     });
     HPX_TEST(wait_until(
-        [&] { return state->called.load(std::memory_order_relaxed); }));
+        [&] { return state->called.load(std::memory_order_acquire); }));
     // well before the callback gives up waiting
     HPX_TEST(published.wait_for(std::chrono::seconds(10)) ==
         hpx::future_status::ready);
 
-    state->may_return.store(true, std::memory_order_relaxed);
+    state->may_return.store(true, std::memory_order_release);
     published.get();
 
     hpx::supervision::remove_target(target);

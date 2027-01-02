@@ -69,20 +69,20 @@ Publishing events
     The future returned by the asynchronous overload becomes ready once the
     event is recorded by the supervision manager on ``locality`` (before the
     call returns if that is the calling locality); the observers are notified
-    in the background then, in the order the events were recorded, the
-    observers on each locality after the events published before in the
-    background or as heartbeats. A failed delivery is logged. The synchronous
+    in the background then, in the order the events were recorded, each
+    observer after the events published before in the background or as
+    heartbeats. A failed delivery is logged. The synchronous
     overloads return only once all observers were notified, except for a
     non-terminal event published while earlier events of the target are still
     being delivered in the background (e.g. the ``started`` of a locality that
     joins again while its ``completed`` is on the way): it is delivered after
     them, in the background as well, and the call doesn't wait for it.
 
-    The observers on one locality are notified one after the other. An
-    observer that never returns therefore keeps all others on its locality
-    from being notified (except of terminal events that overtake it),
-    including the registry of that locality: its failure detection then takes
-    the target for silent, and fences it.
+    The observers are notified independently of each other, also those on the
+    same locality. An observer that never returns therefore delays only the
+    later events for itself (terminal events may overtake the one it is stuck
+    with). The others, including the registry on its locality, still get every
+    event. The synchronous overloads wait for it nevertheless.
 
 .. _supervision_query_state:
 
@@ -125,24 +125,25 @@ Registering observers
     exception thrown by ``callback`` itself, is logged; the observer stays
     registered.
 
-    Publishing an event notifies the observers on one locality one after the
-    other, and different localities at the same time. An observer that
-    doesn't return, or whose locality doesn't reply, therefore delays only
-    the observers on its own locality. The heartbeats a locality publishes
-    for itself (see ``hpx::supervision::init``) aren't delivered to a locality
-    that hasn't replied to all earlier events yet, so its observers may see a
-    gap in the sequence numbers. A heartbeat that changes the state of the
-    target (e.g. ``running`` after ``losing_locality``) is not skipped, it is
-    delivered in order with the events published in the background. A
-    callback that handles a heartbeat must not call ``publish_event`` for the
-    same target and wait for it (the synchronous overloads do): that event is
-    delivered to the observers on the callback's locality only after the
-    callback has returned. The same holds for a callback that handles the
-    state the target had when the observer was registered. If the observers
-    have to be notified, publish the event once the callback has returned. If
-    they don't, and the target lives on the callback's locality, the callback
-    can use ``publish_event_no_notify``, which notifies nobody and is available
-    on the target's locality only.
+    Publishing an event notifies all observers at the same time, also those
+    on the same locality. An observer that doesn't return, or whose locality
+    doesn't reply, therefore doesn't delay the others. The callbacks of
+    different observers may run at the same time: observers that share data
+    have to protect it. The heartbeats a locality publishes for itself (see
+    ``hpx::supervision::init``) aren't delivered to an observer that hasn't
+    replied to all earlier events yet, so it may see a gap in the sequence
+    numbers. A heartbeat that changes the state of the target (e.g.
+    ``running`` after ``losing_locality``) is not skipped, it is delivered in
+    order with the events published in the background. A callback that
+    handles a heartbeat must not call ``publish_event`` for the same target
+    and wait for it (the synchronous overloads do): that event is delivered
+    to the callback's observer only after the callback has returned. The same
+    holds for a callback that handles the state the target had when the
+    observer was registered. If the observers have to be notified, publish
+    the event once the callback has returned. If they don't, and the target
+    lives on the callback's locality, the callback can use
+    ``publish_event_no_notify``, which notifies nobody and is available on
+    the target's locality only.
 
     The supervision dispatcher passes the changes of the state it mirrors for
     a peer it supervises on to the observers registered for that state, with
@@ -158,32 +159,29 @@ Registering observers
     peer may still leave normally (``event::completed``).
 
     A new observer is told the current state of the target right away, without
-    waiting for the other observers on its locality: one that doesn't return
-    must not keep it from learning that state. Its callback may therefore run
-    at the same time as the callback of another observer that is still
-    handling an earlier event. Observers that share data have to protect it.
+    waiting for the other observers: one that doesn't return must not keep it
+    from learning that state. Its callback may therefore run while another
+    observer is still handling an earlier event.
 
     An event published while that state is still on its way to the new
     observer is delivered to it only after the observer has handled the state
-    (a terminal event may come first if it fences the target, or if earlier
-    events are still being delivered in the background; the outdated state is
-    dropped then).
-    If the observer's locality dies after it got the state, but before it
-    replied, no send fails that would tell. While an event waits for that
-    reply from an observer on another locality, the locality tracking
-    ``target`` therefore checks about once a second whether the observer's
-    locality can still be reached, with one check for all events that wait.
-    Once it can't, or once that locality was disconnected, the observer is
-    unregistered, and the event is delivered to the other observers on that
-    locality without waiting any longer. At most four checks are outstanding
-    at a time: if all of them were sent before the locality died and are never
-    answered, only the disconnection of that locality (failure detection or
+    (a terminal event that fences the target may come first; the outdated
+    state is dropped then). If the observer's locality dies after it got the
+    state, but before it replied, no send fails that would tell. While an
+    event waits for that reply from an observer on another locality, the
+    locality tracking ``target`` therefore checks about once a second whether
+    the observer's locality can still be reached, with one check for all
+    events that wait. Once it can't, or once that locality was disconnected,
+    the observer is unregistered, and the event doesn't wait for it any
+    longer. At most four checks are outstanding at a time: if all of them
+    were sent before the locality died and are never answered, only the
+    disconnection of that locality (failure detection or
     :hpx:func:`hpx::force_disconnect`) ends the wait.
 
-    This check starts only once the event is ready to go to that locality. If
-    an earlier heartbeat to the same locality is still unanswered when it
-    dies, the event waits for that heartbeat first, and only failure detection
-    or :hpx:func:`hpx::force_disconnect` ends that wait.
+    This check starts only once the event is ready to go to that observer. If
+    an earlier heartbeat to it is still unanswered when its locality dies,
+    the event waits for that heartbeat first, and only failure detection or
+    :hpx:func:`hpx::force_disconnect` ends that wait.
 
     Events that are published for one target at the same time, by different
     threads, may reach an observer in any order. Their epochs and sequence

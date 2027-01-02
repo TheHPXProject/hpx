@@ -174,12 +174,12 @@ namespace hpx::supervision::server {
         ///        \p target. Does the same as publish_event(), but doesn't
         ///        wait for the observers.
         ///
-        /// The observers on a locality that hasn't replied to all earlier
-        /// events of \p target yet are skipped: a locality that crashed may
-        /// not reply until failure detection has fenced it, and must delay
-        /// neither the heartbeats for the other localities nor the next
-        /// heartbeat. They get a later one, so \p ev must be published again
-        /// and again. Not a heartbeat that changes the state of \p target
+        /// An observer that hasn't replied to all earlier events of \p target
+        /// yet is skipped: its callback may be stuck, or its locality may have
+        /// crashed and not reply until failure detection has fenced it. It
+        /// must delay neither the heartbeats for the other observers nor the
+        /// next heartbeat. It gets a later one, so \p ev must be published
+        /// again and again. Not a heartbeat that changes the state of \p target
         /// (e.g. running after a suspicion), though: it is delivered to
         /// every observer, in order, like an event published with
         /// publish_event_in_background(). Events published later (except for
@@ -513,13 +513,14 @@ namespace hpx::supervision::server {
     protected:
         // How the observers of a target are notified of an event.
         //
-        // The observers on one locality are notified one after the other,
-        // different localities independently of each other. For each locality:
+        // The observers are notified independently of each other, also those
+        // on the same locality: their callbacks may run at the same time. For
+        // each observer:
         //
         // - background: delivered after the events published in the background
         //   or as heartbeats before, in the order they were recorded, and after
         //   the initial notification of register_observer(). Nobody waits.
-        // - heartbeat: skipped if the locality is still busy with an earlier
+        // - heartbeat: skipped if the observer is still busy with an earlier
         //   event. One that changes the state is delivered as background.
         // - wait: waits for an earlier heartbeat only, as a callback handling
         //   any other event may publish this one. A non-terminal event is
@@ -534,14 +535,10 @@ namespace hpx::supervision::server {
         //
         // Until the initial notification of register_observer() was handled,
         // heartbeats are skipped, and events of the mode wait are held back.
-        // The exception are terminal events: they don't wait for an initial
-        // notification that waits for a background delivery itself.
         //
-        // An observer that never returns therefore keeps the others on its
-        // locality from getting anything but terminal events that overtake it,
-        // a registry that mirrors the target included (which then takes the
-        // target for silent), and the background events for that locality queue
-        // up.
+        // An observer that never returns therefore delays its own events only:
+        // it gets nothing but terminal events that overtake the pending ones,
+        // and its background events queue up.
         enum class delivery_mode : std::uint8_t
         {
             none,          // see publish_event_no_notify()
@@ -559,24 +556,23 @@ namespace hpx::supervision::server {
             event ev, std::uint64_t epoch, delivery_mode mode);
 
         // Whether an event of target published in the background is still
-        // being delivered to some locality (see
+        // being delivered to some observer (see
         // outstanding_delivery::background).
         bool background_delivery_pending(hpx::id_type const& target) const;
 
         // Sends `notification` to all observers of `target`, and returns one
-        // future for each locality that has some of them. The observers on
-        // the same locality are notified one after the other, different
-        // localities at the same time. See delivery_mode for what the
-        // notification waits for on each locality.
+        // future for each of them it is sent to. The observers are notified
+        // at the same time. See delivery_mode for what the notification waits
+        // for, for each observer.
         std::vector<hpx::future<void>> fire_events(hpx::id_type const& target,
             lifecycle_event_notification const& notification,
             delivery_mode mode);
 
-        // Updates outstanding_deliveries_ once the observers of `target` on
-        // `locality` were notified of an event: of the heartbeat with the
-        // given id, or of any other event (0).
-        void finish_delivery(hpx::id_type const& target, std::uint32_t locality,
-            std::uint64_t heartbeat_id);
+        // Updates outstanding_deliveries_ once the observer `agent` of
+        // `target` was notified of an event: of the heartbeat with the given
+        // id, or of any other event (0).
+        void finish_delivery(hpx::id_type const& target,
+            hpx::id_type const& agent, std::uint64_t heartbeat_id);
 
         // Delivers `notification` to the single per-target observer `agent`,
         // if it is still registered. If sending to a remote observer fails
@@ -601,11 +597,6 @@ namespace hpx::supervision::server {
 
             // made ready by complete()
             hpx::shared_future<void> delivered = promise.get_future().share();
-
-            // Whether the notification is sent only after a pending background
-            // delivery, see register_observer(). Set under mtx_ before the
-            // state is shared, never changed.
-            bool behind_background = false;
 
             // Set by the first event that waits for the notification: it
             // starts the probing of the observer's locality, once for all of
@@ -649,9 +640,9 @@ namespace hpx::supervision::server {
         // max_unanswered_probes are outstanding: if all of them were sent
         // before the locality died and are never answered, only the
         // disconnection of the locality ends the wait. The probing starts
-        // only once an event is ready to go to that locality: an earlier
-        // heartbeat to it that is never answered is ended only by failure
-        // detection or force_disconnect.
+        // only once an event is ready to go to agent: an earlier heartbeat to
+        // it that is never answered is ended only by failure detection or
+        // force_disconnect.
         hpx::future<void> wait_for_initial_notification(
             hpx::id_type const& target, hpx::id_type const& agent,
             std::shared_ptr<initial_delivery_state> notification);
@@ -940,8 +931,8 @@ namespace hpx::supervision::server {
             std::shared_ptr<initial_delivery_state>>
             pending_initial_notifications_;
 
-        // The events of a target that were sent to the observers on one
-        // locality, but not delivered to all of them yet.
+        // The events of a target that were sent to one of its observers, but
+        // not delivered to it yet.
         struct outstanding_delivery
         {
             // the heartbeat, if any (its id is 0 otherwise)
@@ -955,9 +946,9 @@ namespace hpx::supervision::server {
             std::size_t events = 0;
         };
 
-        // By (target, locality of the observers). An entry exists only while
-        // something is outstanding, see fire_events() and finish_delivery().
-        std::map<std::pair<hpx::id_type, std::uint32_t>, outstanding_delivery>
+        // By (target, agent). An entry exists only while something is
+        // outstanding, see fire_events() and finish_delivery().
+        std::map<std::pair<hpx::id_type, hpx::id_type>, outstanding_delivery>
             outstanding_deliveries_;
 
         // The last asynchronously delivered activity notification reserved
