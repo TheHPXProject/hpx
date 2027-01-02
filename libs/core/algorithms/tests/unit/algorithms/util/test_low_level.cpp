@@ -9,7 +9,11 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
+#include <memory>
+#include <stdexcept>
 #include <vector>
 
 using namespace hpx::parallel::util;
@@ -88,6 +92,120 @@ void test1()
         HPX_TEST(PAux[i].N == i);
 
     destroy(PAux, PAux + 10);
+}
+
+// uninit_move destroys the objects it has created if a move throws
+struct throwing_move
+{
+    static inline int live = 0;
+    static inline int moves = 0;
+
+    throwing_move()
+    {
+        ++live;
+    }
+
+    throwing_move(throwing_move&&)
+    {
+        if (++moves == 6)
+        {
+            throw std::runtime_error("move failed");
+        }
+        ++live;
+    }
+
+    ~throwing_move()
+    {
+        --live;
+    }
+};
+
+void test_uninit_move_exception()
+{
+    std::vector<throwing_move> source(10);
+    HPX_TEST_EQ(throwing_move::live, 10);
+
+    std::allocator<throwing_move> alloc;
+    throwing_move* const dest = alloc.allocate(10);
+
+    bool caught = false;
+    try
+    {
+        uninit_move(dest, source.begin(), source.end());
+    }
+    catch (std::runtime_error const&)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
+    HPX_TEST_EQ(throwing_move::moves, 6);
+    HPX_TEST_EQ(throwing_move::live, 10);
+
+    alloc.deallocate(dest, 10);
+}
+
+// input iterator, incrementing it to the given position throws
+struct throwing_iterator
+{
+    using iterator_category = std::input_iterator_tag;
+    using value_type = throwing_move;
+    using difference_type = std::ptrdiff_t;
+    using pointer = throwing_move*;
+    using reference = throwing_move&;
+
+    throwing_move& operator*() const
+    {
+        return *current;
+    }
+
+    throwing_iterator& operator++()
+    {
+        if (++current == throw_at)
+        {
+            throw std::runtime_error("increment failed");
+        }
+        return *this;
+    }
+
+    void operator++(int)
+    {
+        ++*this;
+    }
+
+    bool operator==(throwing_move const* last) const
+    {
+        return current == last;
+    }
+
+    throwing_move* current = nullptr;
+    throwing_move* throw_at = nullptr;
+};
+
+void test_uninit_move_increment_exception()
+{
+    throwing_move::live = 0;
+    throwing_move::moves = 0;
+
+    std::vector<throwing_move> source(10);
+    throwing_move* const first = source.data();
+
+    std::allocator<throwing_move> alloc;
+    throwing_move* const dest = alloc.allocate(10);
+
+    bool caught = false;
+    try
+    {
+        uninit_move(dest, throwing_iterator{first, first + 3}, first + 10);
+    }
+    catch (std::runtime_error const&)
+    {
+        caught = true;
+    }
+    HPX_TEST(caught);
+    HPX_TEST_EQ(throwing_move::moves, 3);
+    HPX_TEST_EQ(throwing_move::live, 10);
+
+    alloc.deallocate(dest, 10);
 }
 
 // TEST OF FULL_MERGE
@@ -653,6 +771,8 @@ void test12()
 int main(int, char*[])
 {
     test1();
+    test_uninit_move_exception();
+    test_uninit_move_increment_exception();
     test2();
     test3();
     test5();

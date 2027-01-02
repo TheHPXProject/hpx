@@ -160,8 +160,8 @@ namespace hpx::parallel::detail {
     template <typename Iter, typename Sent, typename Compare>
     template <typename Exec>
     void sample_sort_helper<Iter, Sent, Compare>::operator()(Exec&& exec,
-        Iter first, Sent last, value_type* paux, std::size_t naux,
-        std::size_t chunk_size)
+        Iter first, Sent last, value_type* paux,
+        [[maybe_unused]] std::size_t naux, std::size_t chunk_size)
     {
         global_range = range_it(first, last);
 
@@ -192,8 +192,10 @@ namespace hpx::parallel::detail {
 
         if (paux != nullptr)
         {
-            HPX_ASSERT(naux != 0);
-            global_buf = range_buf(paux, paux + naux);
+            // the buffer may be larger than needed, only the first nelem
+            // elements are constructed and destroyed
+            HPX_ASSERT(naux >= nelem);
+            global_buf = range_buf(paux, paux + nelem);
             owner = false;
         }
         else

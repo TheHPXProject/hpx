@@ -105,6 +105,7 @@ namespace hpx::parallel::util {
     // \tparam Value : typename of the object to construct
     // \param [in] ptr : pointer to the memory where to create the object
     // \param [in] R : range to move
+    // \note If moving an object throws, the objects created before are destroyed
     HPX_CXX_CORE_EXPORT template <typename Iter, typename Sent,
         typename Value = hpx::traits::iter_value_t<Iter>>
     Value* uninit_move(Value* ptr, Iter first, Sent last)
@@ -114,13 +115,21 @@ namespace hpx::parallel::util {
         static_assert(
             std::is_same_v<Value, value_type>, "Incompatible iterators\n");
 
-        while (first != last)
+        Value* current = ptr;
+        try
         {
-            // NOLINTNEXTLINE(bugprone-macro-repeated-side-effects)
-            hpx::construct_at(ptr++, std::ranges::iter_move(first++));
+            for (/**/; first != last; ++current, ++first)
+            {
+                hpx::construct_at(current, std::ranges::iter_move(first));
+            }
+        }
+        catch (...)
+        {
+            std::destroy(ptr, current);
+            throw;
         }
 
-        return ptr;
+        return current;
     }
 
     // \brief Move objects to uninitialized memory

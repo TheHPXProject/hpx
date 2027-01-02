@@ -50,6 +50,7 @@ set(tests
     sort_depth_limit_fallback
     spin_sort_throwing_comparator
     stable_merge_2964
+    stable_sort_raw_buffer
     static_chunker_2282
     transform_inclusive_scan_4786
     transform_inclusive_scan_4787
