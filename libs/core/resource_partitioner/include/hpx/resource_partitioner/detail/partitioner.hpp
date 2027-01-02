@@ -245,6 +245,10 @@ namespace hpx::resource::detail {
         detail::init_pool_data& get_pool_data(
             std::unique_lock<mutex_type>& l, std::string const& pool_name);
 
+        // the error message for a pool name that doesn't exist, mtx_ has to
+        // be locked
+        std::string unknown_pool_message(std::string const& pool_name) const;
+
         void set_scheduler(
             scheduling_policy sched, std::string const& pool_name);
 
