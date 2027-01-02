@@ -8,9 +8,11 @@
 #include <hpx/init.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/threading_base.hpp>
 #include <hpx/thread.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -29,9 +31,56 @@ void worker(std::shared_ptr<hpx::sliding_semaphore> sem)
     sem->signal(++count);    // signal main thread
 }
 
+void test_set_max_difference_wakes_waiter()
+{
+    auto sem = std::make_shared<hpx::sliding_semaphore>(10, 0);
+
+    std::atomic<bool> started(false);
+    hpx::promise<void> p;
+    hpx::future<void> f = p.get_future();
+
+    hpx::thread waiter([&]() {
+        started.store(true, std::memory_order_release);
+        sem->wait(20);
+        p.set_value();
+    });
+
+    // Wait until the thread is actually suspended in sem->wait().
+    hpx::threads::thread_id_type const waiter_id = waiter.native_handle();
+    bool suspended = false;
+    while (!f.is_ready())
+    {
+        if (started.load(std::memory_order_acquire) &&
+            hpx::threads::get_thread_state(waiter_id).state() ==
+                hpx::threads::thread_schedule_state::suspended)
+        {
+            suspended = true;
+            break;
+        }
+        hpx::this_thread::yield();
+    }
+    HPX_TEST(suspended);
+
+    // Satisfies the wait predicate: 20 - 20 <= 0.
+    sem->set_max_difference(20, 0);
+
+    auto const status = f.wait_for(std::chrono::milliseconds(300));
+    if (status != hpx::future_status::ready)
+    {
+        // Release the waiter on failure so the test does not hang.
+        sem->signal(0);
+        f.wait();
+    }
+    waiter.join();
+
+    HPX_TEST(status == hpx::future_status::ready);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
+    test_set_max_difference_wakes_waiter();
+
     std::vector<hpx::future<void>> futures;
     futures.reserve(num_tasks);
 
