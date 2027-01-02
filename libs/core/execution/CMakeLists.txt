@@ -7,6 +7,7 @@
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 set(execution_headers
+    hpx/execution/algorithms/affine_on.hpp
     hpx/execution/algorithms/as_sender.hpp
     hpx/execution/algorithms/bulk.hpp
     hpx/execution/algorithms/detail/is_negative.hpp
