@@ -365,6 +365,14 @@ namespace hpx::parallel {
                         sequential_remove_if<ExPolicy>(first, last, pred, proj);
                     return {new_end, last};
                 }
+                else if constexpr (std::random_access_iterator<Iter> &&
+                    std::sized_sentinel_for<Sent, Iter>)
+                {
+                    Iter end = std::next(first, last - first);
+                    Iter new_end =
+                        sequential_remove_if<ExPolicy>(first, end, pred, proj);
+                    return {new_end, end};
+                }
                 else
                 {
                     return sequential_remove_if_result(first, last, pred, proj);
