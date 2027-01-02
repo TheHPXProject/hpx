@@ -59,6 +59,7 @@ set(tests
     partitioned_vector_transform_inclusive_scan_convert
     partitioned_vector_is_sorted
     partitioned_vector_is_partitioned
+    partitioned_vector_inplace_merge
     partitioned_vector_exclusive_scan
     partitioned_vector_exclusive_scan2
     partitioned_vector_exclusive_scan_mismatched
