@@ -19,6 +19,7 @@
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/tracing.hpp>
+#include <hpx/modules/tuning.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/performance_counters/counters.hpp>
 #include <hpx/performance_counters/performance_counter.hpp>
@@ -32,6 +33,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -430,6 +432,108 @@ namespace hpx::util {
         }
     }
 
+    namespace {
+
+        // Print one counter as a JSON object on a line of its own. The format
+        // is documented in optimizing_hpx_applications.rst, increase the
+        // schema number for changes that existing readers can't handle.
+        template <typename Stream, typename Value>
+        void print_json_line(Stream& out, char const* description,
+            performance_counters::counter_info const& info, Value const& value,
+            char const* value_name, std::string value_text)
+        {
+            std::string_view type = get_counter_short_type_name(info.type_);
+            constexpr std::string_view prefix = "counter_type::";
+            if (type.substr(0, prefix.size()) == prefix)
+                type.remove_prefix(prefix.size());
+
+            // the other formats print this type as counter_type::aggregated
+            if (info.type_ == performance_counters::counter_type::aggregating)
+                type = "aggregating";
+
+            std::vector<std::pair<std::string, std::string>> members;
+            members.emplace_back("schema", "1");
+            if (description != nullptr)
+            {
+                members.emplace_back(
+                    "description", hpx::tuning::json_string(description));
+            }
+            members.emplace_back("name",
+                hpx::tuning::json_string(
+                    performance_counters::remove_counter_prefix(
+                        info.fullname_)));
+            members.emplace_back("type", hpx::tuning::json_string(type));
+            members.emplace_back(
+                "unit", hpx::tuning::json_string(info.unit_of_measure_));
+            members.emplace_back("count", std::to_string(value.count_));
+            members.emplace_back("time_s",
+                hpx::tuning::json_number(
+                    static_cast<double>(value.time_) * 1e-9));
+            members.emplace_back(value_name, HPX_MOVE(value_text));
+
+            out << hpx::tuning::json_object(members) << "\n";
+        }
+    }    // namespace
+
+    template <typename Stream>
+    void query_counters::print_value_jsonl(Stream* out, char const* description,
+        performance_counters::counter_info const& info,
+        performance_counters::counter_value const& value)
+    {
+        error_code ec(throwmode::lightweight);    // do not throw
+        double const val = value.get_value<double>(ec);
+
+        if (!ec)
+        {
+            std::string const real_name =
+                performance_counters::remove_counter_prefix(info.fullname_);
+            hpx::tracing::sample_counter(info.fullname_, real_name, val);
+        }
+
+        if (out == nullptr)
+            return;
+
+        // a double can't hold all integers, print them directly
+        std::string text = "null";
+        if (!ec)
+        {
+            text = value.scaling_ == 1 ? std::to_string(value.value_) :
+                                         hpx::tuning::json_number(val);
+        }
+
+        print_json_line(
+            *out, description, info, value, "value", HPX_MOVE(text));
+    }
+
+    template <typename Stream>
+    void query_counters::print_value_jsonl(Stream* out, char const* description,
+        performance_counters::counter_info const& info,
+        performance_counters::counter_values_array const& value)
+    {
+        if (out == nullptr)
+            return;
+
+        // an invalid counter must not look like a valid empty array
+        std::string text = "null";
+        if (performance_counters::status_is_valid(value.status_) &&
+            value.scaling_ != 0)
+        {
+            std::vector<std::string> elements;
+            elements.reserve(value.values_.size());
+            for (std::size_t i = 0; i != value.values_.size(); ++i)
+            {
+                // a double can't hold all integers, print them directly
+                elements.push_back(value.scaling_ == 1 ?
+                        std::to_string(value.values_[i]) :
+                        hpx::tuning::json_number(value.get_value<double>(i)));
+            }
+            text = hpx::tuning::json_array(elements);
+        }
+
+        print_json_line(
+            *out, description, info, value, "values", HPX_MOVE(text));
+    }
+
     template <typename Stream>
     void query_counters::print_name_csv_short(
         Stream& out, std::string const& name)
@@ -532,7 +636,7 @@ namespace hpx::util {
     }
 
     template <typename Stream, typename Value>
-    void query_counters::print_values(Stream* output,
+    void query_counters::print_values(Stream* output, char const* description,
         std::vector<Value>&& values, std::vector<std::size_t>&& indices,
         std::vector<performance_counters::counter_info> const& infos)
     {
@@ -553,6 +657,15 @@ namespace hpx::util {
             }
             if (output != nullptr)
                 *output << "\n";
+        }
+        else if (format_ == "jsonl")
+        {
+            std::size_t idx = 0;
+            for (std::size_t const i : indices)
+            {
+                print_value_jsonl(output, description, infos[i], values[idx]);
+                ++idx;
+            }
         }
         else
         {
@@ -688,7 +801,7 @@ namespace hpx::util {
             return false;
 
         std::ostringstream output;
-        if (description && !no_output)
+        if (description && !no_output && format_ != "jsonl")
             output << description << std::endl;
 
         std::vector<performance_counters::counter_value> values =
@@ -704,8 +817,8 @@ namespace hpx::util {
         // Output the performance counter value.
         if (!no_output)
             print_headers(output, infos);
-        print_values(no_output ? nullptr : &output, HPX_MOVE(values),
-            HPX_MOVE(indices), infos);
+        print_values(no_output ? nullptr : &output, description,
+            HPX_MOVE(values), HPX_MOVE(indices), infos);
 
         if (!no_output)
         {
@@ -749,7 +862,7 @@ namespace hpx::util {
             return false;
 
         std::ostringstream output;
-        if (description && !no_output)
+        if (description && !no_output && format_ != "jsonl")
             output << description << std::endl;
 
         std::vector<performance_counters::counter_values_array> values =
@@ -765,8 +878,8 @@ namespace hpx::util {
         // Output the performance counter value.
         if (!no_output)
             print_headers(output, infos);
-        print_values(no_output ? nullptr : &output, HPX_MOVE(values),
-            HPX_MOVE(indices), infos);
+        print_values(no_output ? nullptr : &output, description,
+            HPX_MOVE(values), HPX_MOVE(indices), infos);
 
         if (!no_output)
         {

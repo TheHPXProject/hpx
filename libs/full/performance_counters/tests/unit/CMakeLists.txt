@@ -11,6 +11,7 @@ set(tests
     counter_raw_values
     path_elements
     pool_thread_counter_index
+    print_counters_jsonl
     reinit_counters
     scheduler_tuning_counters
     scheduler_tuning_settings_pools

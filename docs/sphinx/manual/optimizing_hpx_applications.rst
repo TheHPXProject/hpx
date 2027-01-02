@@ -289,7 +289,8 @@ The following table summarizes the available command line options:
        values in CSV format with full names as header) ``csv-short`` (prints
        counter values in CSV format with shortnames provided with
        ``--hpx:print-counter`` as ``--hpx:print-counter
-       shortname,full-countername``).
+       shortname,full-countername``), ``jsonl`` (prints one JSON object per line
+       for each counter).
    * * ``--hpx:no-csv-header``
      * Prints the performance counter(s) specified with ``--hpx:print-counter``
        and ``csv`` or ``csv-short`` format specified with
@@ -419,9 +420,10 @@ Features
 Usage
 ~~~~~
 
-``hpx_stat_viewer.py`` reads HPX counter data from standard input in any of the
-formats of ``--hpx:print-counter-format``, or in the default format. This allows
-it to be used for both live monitoring and post-mortem analysis of log files.
+``hpx_stat_viewer.py`` reads HPX counter data from standard input in the ``csv`` or
+``csv-short`` format of ``--hpx:print-counter-format``, or in the default format.
+This allows it to be used for both live monitoring and post-mortem analysis of log
+files.
 Like ``hpx-top.py``, it is installed into the ``bin`` directory of the |hpx|
 installation; the examples below use the path inside the source tree.
 
@@ -685,6 +687,57 @@ will print:
    hello world from OS-thread 1 on locality 0
    hello world from OS-thread 0 on locality 0
    37,91
+
+With format ``jsonl``, each counter value is printed as one JSON object on a line
+of its own (`JSON Lines <https://jsonlines.org>`_). This format is meant to be
+read by other tools. Use ``--hpx:print-counter-destination`` to write the lines to
+a file, as they are mixed with the output of the application otherwise:
+
+.. code-block:: shell-session
+
+   $ hello_world_distributed \
+       --hpx:threads 2 \
+       --hpx:print-counter-format jsonl \
+       --hpx:print-counter-destination counters.jsonl \
+       --hpx:print-counter /runtime{locality#0/total}/uptime
+
+will append lines like this one to ``counters.jsonl``:
+
+.. code-block:: text
+
+   {"schema": 1, "name": "/runtime{locality#0/total}/uptime", "type": "elapsed_time", "unit": "s", "count": 1, "time_s": 0.032480303, "value": 0.032480303}
+
+Each object has these members:
+
+.. list-table::
+   :widths: 20 80
+
+   * * ``schema``
+     * The version of this format, currently ``1``. It is increased if a change
+       breaks existing readers. New members may be added without increasing it, so
+       readers should ignore members they don't know.
+   * * ``description``
+     * The text given to ``hpx::evaluate_active_counters``, or ``startup`` for the
+       values printed by ``--hpx:print-counter-at=startup``. Left out if there is
+       none.
+   * * ``name``
+     * The full name of the counter.
+   * * ``type``
+     * The type of the counter: the name of its ``counter_type``, for instance
+       ``raw`` or ``histogram``.
+   * * ``unit``
+     * The unit of measure, empty if the counter has none.
+   * * ``count``
+     * How many times the counter has been evaluated.
+   * * ``time_s``
+     * The time at which the value was taken, in seconds. This is the same time as
+       in the default format.
+   * * ``value``
+     * The value of the counter, ``null`` if it is invalid. Not used for array
+       counters.
+   * * ``values``
+     * The values of an array counter, for instance a histogram, as a JSON array,
+       ``null`` if the counter is invalid. Used instead of ``value``.
 
 .. _api:
 
