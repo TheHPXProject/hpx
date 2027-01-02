@@ -527,7 +527,8 @@ void test_properties()
     HPX_TEST_EQ(
         ex::get_stacksize(exec), hpx::threads::thread_stacksize::medium);
     HPX_TEST(ex::get_hint(exec) == hint);
-    HPX_TEST_EQ(ex::processing_units_count(exec), std::size_t(2));
+    HPX_TEST_EQ(ex::processing_units_count(exec),
+        (std::min) (std::size_t(2), hpx::get_num_worker_threads()));
 
     auto const task_exec =
         hpx::execution::par.on(exec)(hpx::execution::task).executor();

@@ -810,20 +810,23 @@ void test_independent(Executor const& exec, std::string const& name)
 
 // Jobs of late nodes wait for each other, after steps that take longer than
 // the threads of the executor spin: the threads that wait for these nodes have
-// suspended, and as many of them as there are jobs have to be woken.
+// suspended, and as many of them as there are jobs have to be woken. In a chain
+// each node waits for the one before it.
 template <typename Executor>
-void test_long_steps(Executor const& exec, std::string const& name)
+void test_long_steps(
+    Executor const& exec, std::string const& name, bool const chain)
 {
     auto const cores = static_cast<size_type>(hpx::get_num_worker_threads());
     if (cores < 3)
     {
         return;
     }
-    std::cout << name << ", long steps" << std::endl;
+    std::cout << name << (chain ? ", chain of" : ",") << " long steps"
+              << std::endl;
 
     // Each round: a long job, then nodes whose jobs together keep all but one
     // core busy: in one node, in one node for each core, or in a node of one
-    // job and one of the others.
+    // job and one of the others. A chain has only the first kind.
     dependency_graph g;
     std::vector<size_type> last_round;
     std::vector<size_type> meeting_of;
@@ -834,7 +837,7 @@ void test_long_steps(Executor const& exec, std::string const& name)
         size_type const root = g.add_node(1, last_round);
         meeting_of.push_back(long_job);
         last_round.clear();
-        if (round % 3 == 0)
+        if (chain || round % 3 == 0)
         {
             last_round.push_back(g.add_node(cores - 1, {root}));
         }
@@ -929,18 +932,21 @@ int hpx_main(hpx::program_options::variables_map& vm)
         "shared_suspending_fork_join_executor");
     {
         namespace ex = hpx::execution::experimental;
-        test_long_steps(ex::suspending_fork_join_executor(),
-            "suspending_fork_join_executor");
-        test_long_steps(ex::shared_suspending_fork_join_executor(),
-            "shared_suspending_fork_join_executor");
-        // the threads suspend at once
-        test_long_steps(
-            ex::suspending_fork_join_executor(
-                hpx::threads::thread_priority::bound,
-                hpx::threads::thread_stacksize::small_,
-                ex::suspending_fork_join_executor::loop_schedule::static_,
-                std::chrono::nanoseconds(0)),
-            "suspending_fork_join_executor without spinning");
+        for (bool const chain : {false, true})
+        {
+            test_long_steps(ex::suspending_fork_join_executor(),
+                "suspending_fork_join_executor", chain);
+            test_long_steps(ex::shared_suspending_fork_join_executor(),
+                "shared_suspending_fork_join_executor", chain);
+            // the threads suspend at once
+            test_long_steps(
+                ex::suspending_fork_join_executor(
+                    hpx::threads::thread_priority::bound,
+                    hpx::threads::thread_stacksize::small_,
+                    ex::suspending_fork_join_executor::loop_schedule::static_,
+                    std::chrono::nanoseconds(0)),
+                "suspending_fork_join_executor without spinning", chain);
+        }
     }
     test_wrapped_cores();
     test_forwarding();
