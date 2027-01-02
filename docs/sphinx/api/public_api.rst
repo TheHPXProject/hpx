@@ -256,13 +256,25 @@ Macros
 
 .. table:: Macros of header ``hpx/assert.hpp``
 
-   +--------------------------+
-   | Macro                    |
-   +==========================+
-   | :c:macro:`HPX_ASSERT`    |
-   +--------------------------+
-   | :c:macro:`HPX_ASSERT_MSG`|
-   +--------------------------+
+   +---------------------------+
+   | Macro                     |
+   +===========================+
+   | :c:macro:`HPX_ASSERT`     |
+   +---------------------------+
+   | :c:macro:`HPX_ASSERT_MSG` |
+   +---------------------------+
+   | :c:macro:`HPX_ASSERT_EQ`  |
+   +---------------------------+
+   | :c:macro:`HPX_ASSERT_NEQ` |
+   +---------------------------+
+   | :c:macro:`HPX_ASSERT_LT`  |
+   +---------------------------+
+   | :c:macro:`HPX_ASSERT_LTE` |
+   +---------------------------+
+   | :c:macro:`HPX_ASSERT_GT`  |
+   +---------------------------+
+   | :c:macro:`HPX_ASSERT_GTE` |
+   +---------------------------+
 
 .. _public_api_header_hpx_barrier:
 
