@@ -48,5 +48,22 @@ int main()
     hpx::string_util::trim(str5);
     HPX_TEST_EQ(str5, "");
 
+    // non-ASCII / high-bit bytes (including 0xff, which equals -1 on signed
+    // char platforms) must not trigger undefined behavior in std::isspace
+    std::string utf8_str(" \t\xc3\xa9\xff\n ");
+    HPX_TEST_EQ(hpx::string_util::trim_copy(utf8_str), "\xc3\xa9\xff");
+    hpx::string_util::trim(utf8_str);
+    HPX_TEST_EQ(utf8_str, "\xc3\xa9\xff");
+
+    // wide strings must dispatch through std::iswspace without narrowing UB
+    std::wstring wstr(L"  \t\u0100abc\u20ac\n  ");
+    HPX_TEST(hpx::string_util::trim_copy(wstr) == L"\u0100abc\u20ac");
+    hpx::string_util::trim(wstr);
+    HPX_TEST(wstr == L"\u0100abc\u20ac");
+
+    std::wstring wspaces(L" \t\r\n ");
+    hpx::string_util::trim(wspaces);
+    HPX_TEST(wspaces.empty());
+
     return hpx::util::report_errors();
 }

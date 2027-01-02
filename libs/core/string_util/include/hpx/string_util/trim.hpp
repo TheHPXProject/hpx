@@ -7,10 +7,11 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/string_util/classification.hpp>
 
-#include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <iterator>
 #include <string>
 #endif
 
@@ -22,12 +23,12 @@ namespace hpx::string_util {
     {
         // When using the pre-C++11 ABI in libstdc++, basic_string::erase
         // does not have an overload taking different begin and end iterators.
-        auto first = std::find_if_not(std::cbegin(s), std::cend(s),
-            [](int c) { return std::isspace(c); });
+        auto const first =
+            std::find_if_not(std::cbegin(s), std::cend(s), is_space{});
         s.erase(std::begin(s), first);
 
-        auto last = std::find_if_not(std::crbegin(s), std::crend(s),
-            [](int c) { return std::isspace(c); });
+        auto const last =
+            std::find_if_not(std::crbegin(s), std::crend(s), is_space{});
         s.erase(last.base(), std::end(s));
     }
 
