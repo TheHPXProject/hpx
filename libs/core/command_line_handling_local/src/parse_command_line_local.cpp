@@ -72,7 +72,8 @@ namespace hpx::local::detail {
             // short option (no value) or long option
             if (opt[1] == '-')
             {
-                start_at = opt.find_last_of('=');
+                // the value may contain equal signs as well
+                start_at = opt.find_first_of('=');
                 long_option = true;
             }
 
