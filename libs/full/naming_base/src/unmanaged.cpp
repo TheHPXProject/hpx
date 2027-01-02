@@ -12,8 +12,11 @@ namespace hpx {
 
     hpx::id_type unmanaged(hpx::id_type const& id)
     {
+        // only the credits and the lock bit belong to the original id, the
+        // other internal bits describe the object the id refers to
         return hpx::id_type(
-            naming::detail::strip_internal_bits_from_gid(id.get_msb()),
+            naming::detail::strip_internal_bits_except_dont_cache_from_gid(
+                id.get_msb()),
             id.get_lsb(), hpx::id_type::management_type::unmanaged);
     }
 }    // namespace hpx

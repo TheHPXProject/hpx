@@ -184,8 +184,8 @@ namespace hpx::util {
 
         std::shared_ptr<T>* ptr() const noexcept
         {
-            return std::launder(reinterpret_cast<std::shared_ptr<T>*>(
-                const_cast<unsigned char*>(storage_)));
+            void* storage = const_cast<unsigned char*>(storage_);
+            return std::launder(static_cast<std::shared_ptr<T>*>(storage));
         }
 
         // holds a std::shared_ptr<T> if state_ is engaged_state

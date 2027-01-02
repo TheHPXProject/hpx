@@ -169,12 +169,16 @@ namespace hpx {
         threads::thread_schedule_hint hint;
         threads::detail::set_task_size(hint, func);
 
+        // and its stack size, but the thread runs the thread exit callbacks
+        // after func, which may suspend, so it needs a stack in any case
+        auto const stacksize = threads::detail::set_stack_size_keep_stack(
+            threads::thread_stacksize::default_, func);
+
         threads::thread_init_data data(
             util::one_shot(
                 hpx::bind(&thread::thread_function_nullary, HPX_MOVE(func))),
             "thread::thread_function_nullary",
-            threads::thread_priority::default_, hint,
-            threads::thread_stacksize::default_,
+            threads::thread_priority::default_, hint, stacksize,
             threads::thread_schedule_state::pending, true);
 
         // create the new thread, note that id_ is guaranteed to be valid before
@@ -212,32 +216,36 @@ namespace hpx {
         // register callback function to be called when thread exits
         auto const id = id_;
 
-        // Register callback before detaching. The condition variable and done
-        // flag are held in a shared state so that they stay alive for as long
-        // as either the exit callback or this function needs them, even if this
-        // function is unwound (e.g. by an interruption while waiting) before
-        // the callback has run.
+        // Register callback before detaching. The mutex, the condition variable,
+        // and the done flag are held in a shared state so that they stay alive
+        // for as long as either the exit callback or this function needs them,
+        // even if this function is unwound (e.g. by an interruption while
+        // waiting) before the callback has run. In this case, the callback may
+        // run after this object was destroyed, so it must not refer to it.
         struct join_state
         {
+            mutex_type mtx;
             hpx::lcos::local::detail::condition_variable cv;
             bool done = false;
         };
         auto const state = std::make_shared<join_state>();
 
         bool const added =
-            threads::add_thread_exit_callback(id.noref(), [this, state]() {
-                std::unique_lock lock(mtx_);
+            threads::add_thread_exit_callback(id.noref(), [state]() {
+                std::unique_lock lock(state->mtx);
                 state->done = true;
                 state->cv.notify_one(HPX_MOVE(lock));
             });
 
         detach_locked();    // Now safe to detach
+        l.unlock();
 
         if (added)
         {
+            std::unique_lock lock(state->mtx);
             while (!state->done)
             {
-                state->cv.wait(l);
+                state->cv.wait(lock);
             }
         }
     }

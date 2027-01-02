@@ -24,7 +24,6 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/advance_and_get_distance.hpp
     hpx/parallel/algorithms/detail/advance_to_sentinel.hpp
     hpx/parallel/algorithms/detail/algorithm_value.hpp
-    hpx/parallel/algorithms/detail/contains.hpp
     hpx/parallel/algorithms/detail/copy_if.hpp
     hpx/parallel/algorithms/detail/count.hpp
     hpx/parallel/algorithms/detail/dispatch.hpp
@@ -42,20 +41,29 @@ set(algorithms_headers
     hpx/parallel/algorithms/detail/lexicographical_compare.hpp
     hpx/parallel/algorithms/detail/minmax.hpp
     hpx/parallel/algorithms/detail/mismatch.hpp
+    hpx/parallel/algorithms/detail/move_runs.hpp
+    hpx/parallel/algorithms/detail/output_position.hpp
     hpx/parallel/algorithms/detail/parallel_stable_sort.hpp
+    hpx/parallel/algorithms/detail/partition_copy.hpp
     hpx/parallel/algorithms/detail/pdq_block_sort.hpp
     hpx/parallel/algorithms/detail/radix_sort_engine.hpp
     hpx/parallel/algorithms/detail/pivot.hpp
     hpx/parallel/algorithms/detail/policy_kind.hpp
     hpx/parallel/algorithms/detail/reduce.hpp
     hpx/parallel/algorithms/detail/reduce_deterministic.hpp
+    hpx/parallel/algorithms/detail/remove.hpp
     hpx/parallel/algorithms/detail/replace.hpp
+    hpx/parallel/algorithms/detail/reverse.hpp
     hpx/parallel/algorithms/detail/rfa.hpp
     hpx/parallel/algorithms/detail/rotate.hpp
     hpx/parallel/algorithms/detail/sample_sort.hpp
+    hpx/parallel/algorithms/detail/scan.hpp
     hpx/parallel/algorithms/detail/search.hpp
     hpx/parallel/algorithms/detail/set_operation.hpp
+    hpx/parallel/algorithms/detail/shared_elements.hpp
+    hpx/parallel/algorithms/detail/shift.hpp
     hpx/parallel/algorithms/detail/spin_sort.hpp
+    hpx/parallel/algorithms/detail/swap_ranges.hpp
     hpx/parallel/algorithms/detail/tag_dispatch.hpp
     hpx/parallel/algorithms/detail/task_size_argument.hpp
     hpx/parallel/algorithms/detail/transfer.hpp
@@ -226,6 +234,7 @@ set(algorithms_headers
     hpx/parallel/util/detail/handle_local_exceptions.hpp
     hpx/parallel/util/detail/handle_remote_exceptions.hpp
     hpx/parallel/util/detail/partitioner_iteration.hpp
+    hpx/parallel/util/detail/policy_specializations.hpp
     hpx/parallel/util/detail/scoped_executor_parameters.hpp
     hpx/parallel/util/detail/sender_util.hpp
     hpx/parallel/util/detail/select_partitioner.hpp
@@ -265,6 +274,7 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/find.hpp
       hpx/parallel/datapar/generate.hpp
       hpx/parallel/datapar/handle_local_exceptions.hpp
+      hpx/parallel/datapar/iota.hpp
       hpx/parallel/datapar/is_heap.hpp
       hpx/parallel/datapar/is_partitioned.hpp
       hpx/parallel/datapar/is_sorted.hpp
@@ -276,12 +286,21 @@ if(HPX_WITH_DATAPAR)
       hpx/parallel/datapar/merge.hpp
       hpx/parallel/datapar/minmax.hpp
       hpx/parallel/datapar/mismatch.hpp
+      hpx/parallel/datapar/partition_copy.hpp
+      hpx/parallel/datapar/policy_kind.hpp
       hpx/parallel/datapar/predicates.hpp
+      hpx/parallel/datapar/projected.hpp
       hpx/parallel/datapar/reduce.hpp
+      hpx/parallel/datapar/reduce_deterministic.hpp
+      hpx/parallel/datapar/remove.hpp
       hpx/parallel/datapar/replace.hpp
+      hpx/parallel/datapar/reverse.hpp
+      hpx/parallel/datapar/scan.hpp
       hpx/parallel/datapar/search.hpp
       hpx/parallel/datapar/sort.hpp
+      hpx/parallel/datapar/swap_ranges.hpp
       hpx/parallel/datapar/transfer.hpp
+      hpx/parallel/datapar/transform.hpp
       hpx/parallel/datapar/transform_loop.hpp
       hpx/parallel/datapar/unique.hpp
       hpx/parallel/datapar/zip_iterator.hpp
@@ -301,12 +320,19 @@ set(algorithms_compat_headers
 
 set(algorithms_sources handle_exception_termination_handler.cpp task_group.cpp)
 
+include(cmake/HPX_SetupIterationFactors.cmake)
+hpx_setup_iteration_factors(
+  "${CMAKE_CURRENT_BINARY_DIR}/include/hpx/parallel/algorithms/detail/configured_iteration_factors.hpp"
+)
+
 include(HPX_AddModule)
 add_hpx_module(
   core algorithms
   GLOBAL_HEADER_GEN ON
   GLOBAL_HEADER_MODULE_GEN ON
   HEADERS ${algorithms_headers}
+  GENERATED_HEADERS
+    hpx/parallel/algorithms/detail/configured_iteration_factors.hpp
   COMPAT_HEADERS ${algorithms_compat_headers}
   ADD_TO_GLOBAL_HEADER
     "hpx/parallel/util/detail/chunk_size.hpp"

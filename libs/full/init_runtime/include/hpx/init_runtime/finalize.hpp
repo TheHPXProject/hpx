@@ -432,20 +432,67 @@ namespace hpx {
     ///           hpx::exception.
     ///
     /// This function blocks until the locality has been removed from AGAS and
-    /// from the connection caches of the remaining localities. It waits a
-    /// bounded time for the locality to acknowledge its shutdown, so an
-    /// unreachable locality does not block the caller indefinitely.
+    /// the remaining localities have been told to drop it from their
+    /// connection caches. It waits a bounded time (a few seconds) for the
+    /// locality to acknowledge its shutdown, and for the request to each of
+    /// the remaining localities to be sent, so a locality that can't be
+    /// reached (it hangs, died without having been disconnected, or the
+    /// network to it is partitioned) does not block the caller indefinitely.
+    /// Delivering the request to a remaining locality that wasn't reached in
+    /// time is continued in the background, on a best effort basis only: if
+    /// connecting to that locality fails in the meantime, the request is
+    /// dropped, and it is not sent again once the locality can be reached
+    /// again. A remaining locality drops its cached connections to the removed
+    /// locality on its own once they fail, whether or not it got the request.
+    /// The time limits rely on a worker thread of the caller's thread pool to
+    /// be free: the TCP parcelport connects synchronously, so with a single
+    /// worker thread (--hpx:threads=1), a connect to a host that doesn't
+    /// answer delays the caller until the operating system gives up on it.
     ///
     /// Calls of actions on the removed locality whose results have not arrived
     /// yet (on any of the remaining localities) fail with
     /// \a hpx::error::locality_was_disconnected, possibly shortly after this
-    /// function returned. Results that arrive later are dropped. This doesn't
-    /// cover \a hpx::async_continue, nor calls to an object that supports
-    /// migration if the caller didn't know the object's current locality when
-    /// it made the call: these may still wait forever.
+    /// function returned. On a remaining locality that couldn't be reached in
+    /// time, this happens only if it gets the request later; if it never does,
+    /// its calls may wait forever. Results that arrive later are dropped. This
+    /// doesn't cover \a hpx::async_continue, nor calls to an object that
+    /// supports migration if the caller didn't know the object's current
+    /// locality when it made the call: these may still wait forever.
+    ///
+    /// This function may be called while the runtime system is running, and
+    /// from a pre-shutdown function (see
+    /// \a hpx::register_pre_shutdown_function). These run between the two
+    /// rounds of termination detection of \a hpx::finalize(); the second
+    /// round, the shutdown functions and the shutdown of the localities leave
+    /// the removed locality out.
     ///
     HPX_CXX_EXPORT HPX_EXPORT int force_disconnect(
         hpx::id_type const& locality, hpx::error_code& ec = throws);
+
+    /// \brief Force disconnecting the given locality from the application.
+    ///
+    /// Does the same as \a hpx::force_disconnect(hpx::id_type const&,
+    /// hpx::error_code&), but waits at most for the given time for the locality
+    /// to acknowledge its shutdown.
+    ///
+    /// \param locality The locality to remove from the distributed connection
+    ///        caches
+    /// \param shutdown_timeout The time to wait for the locality to run its
+    ///        (pre-)shutdown functions. Zero (or less) doesn't wait at all: use
+    ///        this if the process of the locality is known to have ended. A
+    ///        locality that still runs is asked to shut down in this case as
+    ///        well, but it may be removed before the request has reached it.
+    /// \param ec [in,out] this represents the error status on exit, if this
+    ///           is pre-initialized to \a hpx#throws the function will throw on
+    ///           error instead.
+    ///
+    /// \returns  This function will always return zero if successful, -1 otherwise.
+    ///
+    /// \note     The time doesn't limit how long the remaining localities take
+    ///           to be told, for which the function waits a few seconds at most.
+    HPX_CXX_EXPORT HPX_EXPORT int force_disconnect(hpx::id_type const& locality,
+        hpx::chrono::steady_duration shutdown_timeout,
+        hpx::error_code& ec = throws);
 #endif
 
     /// \brief Stop the runtime system

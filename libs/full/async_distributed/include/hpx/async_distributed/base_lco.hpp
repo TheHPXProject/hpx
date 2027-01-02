@@ -29,19 +29,20 @@ namespace hpx::lcos {
     HPX_CXX_EXPORT class base_lco
     {
     public:
+        /// Signals an event on this LCO.
         virtual void set_event() = 0;
 
+        /// Reports an exception to this LCO.
         virtual void set_exception(std::exception_ptr const& e);
 
-        // noop by default
+        /// Connects this LCO to a target. The default does nothing.
         virtual void connect(hpx::id_type const&);
 
         /// Disconnects this LCO from the given target. The default
         /// implementation is a no-op.
         virtual void disconnect(hpx::id_type const&);
 
-        // The GPU device data sent to this LCO is received on, none (-1) by
-        // default (see hpx::traits::detail::component_device below)
+        /// Returns the GPU device on which data is received, or -1 if none.
         [[nodiscard]] virtual int get_receive_device() const noexcept
         {
             return -1;
@@ -50,7 +51,9 @@ namespace hpx::lcos {
         // components must contain a typedef for wrapping_type defining the
         // managed_component type used to encapsulate instances of this
         // component
+        /// Managed component wrapper for this LCO.
         typedef components::managed_component<base_lco> wrapping_type;
+        /// Base component type used by derived LCOs.
         typedef base_lco base_type_holder;
 
         /// \brief Returns the component type associated with this LCO.
@@ -130,10 +133,12 @@ namespace hpx::lcos {
 namespace hpx::traits::detail {
 
     // LCOs know the GPU only (for instance a promise the one results are
-    // received on, see hpx::detail::result_device), not a target
+    // received on, see hpx::detail::result_device), not a target. The actions
+    // of base_lco itself don't carry device data.
     template <typename Component>
     struct component_device<Component,
-        std::enable_if_t<std::is_base_of_v<hpx::lcos::base_lco, Component>>>
+        std::enable_if_t<std::is_base_of_v<hpx::lcos::base_lco, Component> &&
+            !std::is_same_v<hpx::lcos::base_lco, Component>>>
     {
         static constexpr bool has_device = true;
 
@@ -147,6 +152,9 @@ namespace hpx::traits::detail {
 }    // namespace hpx::traits::detail
 
 ///////////////////////////////////////////////////////////////////////////////
+// The actions of base_lco are applied to all LCOs. Most of them are managed
+// components, but some are not (for instance hpx::distributed::channel): the
+// type of the component tells which one the address refers to.
 template <>
 struct hpx::get_lva<hpx::lcos::base_lco>
 {
@@ -155,6 +163,18 @@ struct hpx::get_lva<hpx::lcos::base_lco>
     {
         using wrapping_type = hpx::lcos::base_lco::wrapping_type;
         return static_cast<wrapping_type*>(lva)->get();
+    }
+
+    constexpr static hpx::lcos::base_lco* call(hpx::naming::address_type lva,
+        hpx::naming::component_type comptype) noexcept
+    {
+        if (hpx::components::get_base_type(comptype) ==
+            to_int(hpx::components::component_enum_type::
+                    base_lco_with_value_unmanaged))
+        {
+            return static_cast<hpx::lcos::base_lco*>(lva);
+        }
+        return call(lva);
     }
 };
 
@@ -167,6 +187,13 @@ struct hpx::get_lva<hpx::lcos::base_lco const>
         using wrapping_type =
             std::add_const_t<hpx::lcos::base_lco::wrapping_type>;
         return static_cast<wrapping_type*>(lva)->get();
+    }
+
+    constexpr static hpx::lcos::base_lco const* call(
+        hpx::naming::address_type lva,
+        hpx::naming::component_type comptype) noexcept
+    {
+        return get_lva<hpx::lcos::base_lco>::call(lva, comptype);
     }
 };
 

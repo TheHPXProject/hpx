@@ -40,8 +40,6 @@ namespace hpx::lcos {
 #if defined(HPX_HAVE_NETWORKING)
     namespace detail {
 
-        HPX_CXX_EXPORT HPX_EXPORT bool is_asio_error(std::error_code const& ec);
-
         template <typename Result>
         struct parcel_write_handler
         {
@@ -63,25 +61,15 @@ namespace hpx::lcos {
                 // object
                 if (ec)
                 {
-                    if ((hpx::tolerate_node_faults() && is_asio_error(ec)) ||
-                        hpx::detail::locality_is_disconnected(
-                            p.destination_locality_id()))
-                    {
-                        std::exception_ptr exception = HPX_GET_EXCEPTION(
-                            hpx::error_code(
-                                hpx::error::locality_was_disconnected,
-                                hpx::throwmode::lightweight),
-                            "packaged_action::parcel_write_handler",
-                            parcelset::dump_parcel(p));
-                        shared_state->set_exception(exception);
-                    }
-                    else
-                    {
-                        std::exception_ptr exception = HPX_GET_EXCEPTION(ec,
-                            "packaged_action::parcel_write_handler",
-                            parcelset::dump_parcel(p));
-                        shared_state->set_exception(exception);
-                    }
+                    // A lost destination is reported as
+                    // locality_was_disconnected, whatever the category of the
+                    // error the parcel layer passed on, naming the
+                    // destination (see parcelset::make_send_error).
+                    shared_state->set_exception(parcelset::make_send_error(ec,
+                        p, "packaged_action::parcel_write_handler",
+                        parcelset::is_locality_lost_error(ec) ||
+                            hpx::detail::locality_is_disconnected(
+                                p.destination_locality_id())));
                 }
             }
         };
@@ -109,25 +97,15 @@ namespace hpx::lcos {
                 // object
                 if (ec)
                 {
-                    if ((hpx::tolerate_node_faults() && is_asio_error(ec)) ||
-                        hpx::detail::locality_is_disconnected(
-                            p.destination_locality_id()))
-                    {
-                        std::exception_ptr exception = HPX_GET_EXCEPTION(
-                            hpx::error_code(
-                                hpx::error::locality_was_disconnected,
-                                hpx::throwmode::lightweight),
-                            "packaged_action::parcel_write_handler",
-                            parcelset::dump_parcel(p));
-                        shared_state->set_exception(exception);
-                    }
-                    else
-                    {
-                        std::exception_ptr exception = HPX_GET_EXCEPTION(ec,
-                            "packaged_action::parcel_write_handler_cb",
-                            parcelset::dump_parcel(p));
-                        shared_state->set_exception(exception);
-                    }
+                    // A lost destination is reported as
+                    // locality_was_disconnected, whatever the category of the
+                    // error the parcel layer passed on, naming the
+                    // destination (see parcelset::make_send_error).
+                    shared_state->set_exception(parcelset::make_send_error(ec,
+                        p, "packaged_action::parcel_write_handler_cb",
+                        parcelset::is_locality_lost_error(ec) ||
+                            hpx::detail::locality_is_disconnected(
+                                p.destination_locality_id())));
                 }
 
                 // invoke user supplied callback
@@ -184,27 +162,38 @@ namespace hpx::lcos {
         // Calls are tracked only if HPX supports force_disconnect. Otherwise
         // the functions below do nothing beyond what is needed without it, and
         // the destination is always zero.
-        static std::uint32_t get_destination(
+        struct call_destination
+        {
+            // the locality the call is sent to
+            std::uint32_t locality = 0;
+
+            // the object the call is sent to, if it can be migrated
+            naming::gid_type object;
+        };
+
+        static call_destination get_destination(
             [[maybe_unused]] hpx::id_type const& id,
             [[maybe_unused]] naming::address const& addr = naming::address())
         {
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-            if (addr)
-            {
-                return naming::get_locality_id_from_gid(addr.locality_);
-            }
-
-            // The id of an object that can be migrated names the locality the
-            // object was created on, it may be on another one by now. Don't
-            // track the call (as if it was local): the removal of the former
-            // must not complete it.
+            // The id of an object that can be migrated names the locality
+            // managing the id, the object may live elsewhere, and it may be
+            // migrated while the call is on its way (the parcel is forwarded
+            // then). The call follows the object: it is affected by the loss
+            // of the locality the object lives on (see
+            // outstanding_call::track_object).
             if (naming::detail::is_migratable(id.get_gid()))
             {
-                return agas::get_locality_id();
+                return {naming::invalid_locality_id, id.get_gid()};
             }
-            return naming::get_locality_id_from_id(id);
+
+            if (addr)
+            {
+                return {naming::get_locality_id_from_gid(addr.locality_), {}};
+            }
+            return {naming::get_locality_id_from_id(id), {}};
 #else
-            return 0;
+            return {};
 #endif
         }
 
@@ -213,13 +202,20 @@ namespace hpx::lcos {
         // result arrives.
         template <typename SharedState, typename F>
         static void invoke_tracked([[maybe_unused]] SharedState& shared_state,
-            [[maybe_unused]] std::uint32_t const destination, F&& f)
+            [[maybe_unused]] call_destination const& destination, F&& f)
         {
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
-            if (destination != agas::get_locality_id())
+            // this has to happen before the parcel is sent
+            if (destination.object)
             {
-                // this has to happen before the parcel is sent
-                shared_state.track(destination);
+                shared_state.track_object(destination.object);
+            }
+            else if (destination.locality != agas::get_locality_id())
+            {
+                if (!shared_state.track(destination.locality))
+                {
+                    return;    // completed already, the locality is leaving
+                }
             }
 
             try
@@ -243,7 +239,7 @@ namespace hpx::lcos {
         // As invoke_tracked, once the deferred task sends the parcel.
         template <typename F>
         void set_tracked_task(
-            [[maybe_unused]] std::uint32_t const destination, F&& f)
+            [[maybe_unused]] call_destination const& destination, F&& f)
         {
 #if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
             // the shared state owns the task and outlives its execution
@@ -279,7 +275,7 @@ namespace hpx::lcos {
 
             this->shared_state_->mark_as_started();
 
-            std::uint32_t const destination = get_destination(id, addr);
+            call_destination const destination = get_destination(id, addr);
             invoke_tracked(*this->shared_state_, destination, [&]() {
                 hpx::post_p_cb<action_type>(
                     actions::typed_continuation<Result, remote_result_type>(
@@ -310,7 +306,7 @@ namespace hpx::lcos {
 
             this->shared_state_->mark_as_started();
 
-            std::uint32_t const destination = get_destination(id);
+            call_destination const destination = get_destination(id);
             invoke_tracked(*this->shared_state_, destination, [&]() {
                 hpx::post_p_cb<action_type>(
                     actions::typed_continuation<Result, remote_result_type>(
@@ -343,7 +339,7 @@ namespace hpx::lcos {
 
             this->shared_state_->mark_as_started();
 
-            std::uint32_t const destination = get_destination(id, addr);
+            call_destination const destination = get_destination(id, addr);
             invoke_tracked(*this->shared_state_, destination, [&]() {
                 if (addr)
                 {
@@ -387,7 +383,7 @@ namespace hpx::lcos {
 
             this->shared_state_->mark_as_started();
 
-            std::uint32_t const destination = get_destination(id);
+            call_destination const destination = get_destination(id);
             invoke_tracked(*this->shared_state_, destination, [&]() {
                 hpx::post_p_cb<action_type>(
                     actions::typed_continuation<Result, remote_result_type>(
@@ -500,7 +496,7 @@ namespace hpx::lcos {
             hpx::id_type cont_id(this->get_id(false));
             naming::detail::set_dont_store_in_cache(cont_id);
 
-            std::uint32_t const destination = get_destination(id, addr);
+            call_destination const destination = get_destination(id, addr);
             auto fut = hpx::functional::post_c_p_cb<action_type>(cont_id,
                 HPX_MOVE(addr), id, policy, HPX_MOVE(f),
                 HPX_FORWARD(Ts, vs)...);
@@ -530,7 +526,7 @@ namespace hpx::lcos {
             hpx::id_type cont_id(this->get_id(false));
             naming::detail::set_dont_store_in_cache(cont_id);
 
-            std::uint32_t const destination = get_destination(id, addr);
+            call_destination const destination = get_destination(id, addr);
             auto fut = hpx::functional::post_c_p_cb<action_type>(cont_id,
                 HPX_MOVE(addr), id, policy, HPX_MOVE(f),
                 HPX_FORWARD(Ts, vs)...);
@@ -540,6 +536,7 @@ namespace hpx::lcos {
     };
 
     ///////////////////////////////////////////////////////////////////////////
+    /// A packaged action that supports direct execution.
     template <typename Action, typename Result>
     class packaged_action<Action, Result, /*DirectExecute=*/true>
       : public packaged_action<Action, Result, /*DirectExecute=*/false>

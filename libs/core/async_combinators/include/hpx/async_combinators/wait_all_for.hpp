@@ -22,6 +22,12 @@ namespace hpx {
     /// either all futures have become ready, or the given timeout has elapsed,
     /// whichever happens first.
     ///
+    ///
+    /// \note Waiting may execute a deferred function or a task that has not
+    ///       started yet on the calling thread. This execution is not bounded
+    ///       by the timeout, so the call may return after the timeout has
+    ///       elapsed.
+    ///
     /// \param timeout  The maximum duration to wait for all the given
     ///                 futures to become ready.
     /// \param first    The iterator pointing to the first element of a
@@ -57,6 +63,12 @@ namespace hpx {
     /// the given futures never become ready; instead it returns as soon as
     /// either all futures have become ready, or the given timeout has elapsed,
     /// whichever happens first.
+    ///
+    ///
+    /// \note Waiting may execute a deferred function or a task that has not
+    ///       started yet on the calling thread. This execution is not bounded
+    ///       by the timeout, so the call may return after the timeout has
+    ///       elapsed.
     ///
     /// \param timeout  The maximum duration to wait for all the given
     ///                 futures to become ready.
@@ -106,6 +118,12 @@ namespace hpx {
     /// the given futures never become ready; instead it returns as soon as
     /// either all futures have become ready, or the given timeout has
     /// elapsed, whichever happens first.
+    ///
+    ///
+    /// \note Waiting may execute a deferred function or a task that has not
+    ///       started yet on the calling thread. This execution is not bounded
+    ///       by the timeout, so the call may return after the timeout has
+    ///       elapsed.
     ///
     /// \param timeout  The maximum duration to wait for all the given
     ///                 futures to become ready.
@@ -187,6 +205,12 @@ namespace hpx {
     /// either all futures have become ready, or the given timeout has
     /// elapsed, whichever happens first.
     ///
+    ///
+    /// \note Waiting may execute a deferred function or a task that has not
+    ///       started yet on the calling thread. This execution is not bounded
+    ///       by the timeout, so the call may return after the timeout has
+    ///       elapsed.
+    ///
     /// \param timeout  The maximum duration to wait for all the given
     ///                 futures to become ready.
     /// \param futures  An arbitrary number of \a future or \a shared_future
@@ -220,6 +244,12 @@ namespace hpx {
     /// more of the given futures never become ready; instead it returns as soon
     /// as either all futures have become ready, or the given timeout has
     /// elapsed, whichever happens first.
+    ///
+    ///
+    /// \note Waiting may execute a deferred function or a task that has not
+    ///       started yet on the calling thread. This execution is not bounded
+    ///       by the timeout, so the call may return after the timeout has
+    ///       elapsed.
     ///
     /// \param timeout  The maximum duration to wait for all the given
     ///                 futures to become ready.
@@ -293,6 +323,12 @@ namespace hpx {
     /// as either all futures have become ready, or the given timeout has
     /// elapsed, whichever happens first.
     ///
+    ///
+    /// \note Waiting may execute a deferred function or a task that has not
+    ///       started yet on the calling thread. This execution is not bounded
+    ///       by the timeout, so the call may return after the timeout has
+    ///       elapsed.
+    ///
     /// \param timeout  The maximum duration to wait for all the given
     ///                 futures to become ready.
     /// \param first    The iterator pointing to the first element of a
@@ -332,6 +368,12 @@ namespace hpx {
     /// by the given futures while they became ready; instead it returns as soon
     /// as either all futures have become ready, or the given timeout has
     /// elapsed, whichever happens first.
+    ///
+    ///
+    /// \note Waiting may execute a deferred function or a task that has not
+    ///       started yet on the calling thread. This execution is not bounded
+    ///       by the timeout, so the call may return after the timeout has
+    ///       elapsed.
     ///
     /// \param timeout  The maximum duration to wait for all the given
     ///                 futures to become ready.
@@ -386,6 +428,12 @@ namespace hpx {
     /// as either all futures have become ready, or the given timeout has
     /// elapsed, whichever happens first.
     ///
+    ///
+    /// \note Waiting may execute a deferred function or a task that has not
+    ///       started yet on the calling thread. This execution is not bounded
+    ///       by the timeout, so the call may return after the timeout has
+    ///       elapsed.
+    ///
     /// \param timeout  The maximum duration to wait for all the given
     ///                 futures to become ready.
     /// \param futures  A vector or array holding an arbitrary amount of
@@ -439,6 +487,12 @@ namespace hpx {
     /// either the future has become ready, or the given timeout has elapsed,
     /// whichever happens first.
     ///
+    ///
+    /// \note Waiting may execute a deferred function or a task that has not
+    ///       started yet on the calling thread. This execution is not bounded
+    ///       by the timeout, so the call may return after the timeout has
+    ///       elapsed.
+    ///
     /// \param timeout  The maximum duration to wait for the given future to
     ///                 become ready.
     /// \param f        A \a future or \a shared_future for which
@@ -473,6 +527,12 @@ namespace hpx {
     /// by the given futures while they became ready; instead it returns as soon
     /// as either all futures have become ready, or the given timeout has
     /// elapsed, whichever happens first.
+    ///
+    ///
+    /// \note Waiting may execute a deferred function or a task that has not
+    ///       started yet on the calling thread. This execution is not bounded
+    ///       by the timeout, so the call may return after the timeout has
+    ///       elapsed.
     ///
     /// \param timeout  The maximum duration to wait for all the given
     ///                 futures to become ready.
@@ -510,6 +570,12 @@ namespace hpx {
     /// captured by the given futures while they became ready; instead it
     /// returns as soon as either all futures have become ready, or the given
     /// timeout has elapsed, whichever happens first.
+    ///
+    ///
+    /// \note Waiting may execute a deferred function or a task that has not
+    ///       started yet on the calling thread. This execution is not bounded
+    ///       by the timeout, so the call may return after the timeout has
+    ///       elapsed.
     ///
     /// \param timeout  The maximum duration to wait for all the given
     ///                 futures to become ready.

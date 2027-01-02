@@ -9,7 +9,7 @@
 
 #if defined(HPX_HAVE_CXX26_REFLECTION)
 
-#include <hpx/modules/actions_base.hpp>
+#include <hpx/include/actions.hpp>
 
 #include <cstddef>
 #include <string>
@@ -86,28 +86,30 @@ int main()
     {
         HPX_ACTION(app::compute, compute_action);
         HPX_TEST_EQ(std::string(compute_action::get_action_name(nullptr)),
-            std::string("plain action(app::compute)"));
+            std::string("plain action(app::compute(double,double))"));
     }
 
     // Test: action name extraction for void noexcept function
     {
         HPX_ACTION(app::broadcast, broadcast_action);
         HPX_TEST_EQ(std::string(broadcast_action::get_action_name(nullptr)),
-            std::string("plain action(app::broadcast)"));
+            std::string("plain action(app::broadcast(std::int32_t))"));
     }
 
     // Test: action name extraction for multiple parameters
     {
         HPX_ACTION(app::transform, transform_action);
         HPX_TEST_EQ(std::string(transform_action::get_action_name(nullptr)),
-            std::string("plain action(app::transform)"));
+            std::string("plain action(app::transform(float,std::int32_t))"));
     }
 
     // Test: action name extraction for nested namespace
     {
         HPX_ACTION(app::nested::deep_compute, deep_action);
         HPX_TEST_EQ(std::string(deep_action::get_action_name(nullptr)),
-            std::string("plain action(app::nested::deep_compute)"));
+            std::string("plain "
+                        "action(app::nested::deep_compute(std::int32_t,std::"
+                        "int32_t))"));
     }
 
     // Test: arity extraction
@@ -129,7 +131,7 @@ int main()
 
     // Test: auto-registration static member exists (compile-time check)
     // This verifies that reflect_action has the invocation_count_registrar_
-    // static member which enables automatic registration without HPX_REGISTER_ACTION
+    // static member which registers the invocation counts of the action
     {
         HPX_ACTION(app::compute, compute_action);
         using registrar_type =

@@ -23,17 +23,47 @@
 #include <hpx/parallel/util/detail/scoped_executor_parameters.hpp>
 #include <hpx/parallel/util/detail/select_partitioner.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <exception>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util::detail {
+
+    // Hands the shape to the chunks as it is.
+    HPX_CXX_CORE_EXPORT struct default_reshape
+    {
+        using is_transparent = std::true_type;
+
+        template <typename T, typename... Ts>
+        HPX_HOST_DEVICE constexpr T&& operator()(T&& t, Ts&&...) const noexcept
+        {
+            return HPX_FORWARD(T, t);
+        }
+    };
+
+    // Makes the result of a loop after all its chunks have ended. It has a name
+    // so that a scheduler whose work runs elsewhere can tell it from a function
+    // of the application.
+    HPX_CXX_CORE_EXPORT template <typename F, typename FwdIter>
+    struct foreach_result
+    {
+        F f;
+        FwdIter last;
+
+        // by value: what f returns may refer to last
+        constexpr auto operator()()
+        {
+            return HPX_INVOKE(f, HPX_MOVE(last));
+        }
+    };
 
     // Takes the policy by value: its executor is rebound to the cores the
     // shape gets.
@@ -56,9 +86,13 @@ namespace hpx::parallel::util::detail {
         constexpr bool has_variable_chunk_size =
             hpx::execution::experimental::extract_has_variable_chunk_size_v<
                 parameters_type>;
+        // A loop body that runs on reshaped chunks (see merge) can't be run
+        // on the chunk used for measuring, so its chunk size is calculated
+        // without measuring.
         constexpr bool invokes_testing_function =
             hpx::execution::experimental::extract_invokes_testing_function_v<
-                parameters_type>;
+                parameters_type> &&
+            std::is_same_v<std::decay_t<ReShape>, default_reshape>;
 
         std::size_t cores = 1;
         if constexpr (has_variable_chunk_size)
@@ -194,17 +228,6 @@ namespace hpx::parallel::util::detail {
     ///////////////////////////////////////////////////////////////////////
     // The static partitioner simply spawns one chunk of iterations for
     // each available core.
-    HPX_CXX_CORE_EXPORT struct default_reshape
-    {
-        using is_transparent = std::true_type;
-
-        template <typename T, typename... Ts>
-        HPX_HOST_DEVICE constexpr T&& operator()(T&& t, Ts&&...) const noexcept
-        {
-            return HPX_FORWARD(T, t);
-        }
-    };
-
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Result>
     struct foreach_static_partitioner
     {
@@ -296,9 +319,8 @@ namespace hpx::parallel::util::detail {
                 // the predecessor sender could be exposing zero or more
                 // value types
                 return ex::then(HPX_FORWARD(Items, items),
-                    [f = HPX_FORWARD(F, f), last = HPX_MOVE(last)]() mutable {
-                        return HPX_INVOKE(f, HPX_MOVE(last));
-                    });
+                    foreach_result<std::decay_t<F>, FwdIter>{
+                        HPX_FORWARD(F, f), HPX_MOVE(last)});
             }
             else
             {

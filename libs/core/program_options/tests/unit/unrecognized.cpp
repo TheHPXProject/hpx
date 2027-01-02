@@ -68,10 +68,37 @@ void test_unrecognize_config()
     HPX_TEST_EQ(result[5], "option");
 }
 
+void test_config_empty_section()
+{
+    options_description desc;
+
+    string content = "[]\n"
+                     " input = input.txt\n"
+                     "[section]\n"
+                     " optimization = 4\n"
+                     "[]\n"
+                     " opt = option\n";
+
+    stringstream ss(content);
+    vector<option> opts = parse_config_file(ss, desc, true).options;
+
+    HPX_TEST_EQ(opts.size(), std::size_t(3));
+    HPX_TEST_EQ(opts[0].string_key, "input");
+    HPX_TEST_EQ(opts[0].value.size(), std::size_t(1));
+    HPX_TEST_EQ(opts[0].value[0], "input.txt");
+    HPX_TEST_EQ(opts[1].string_key, "section.optimization");
+    HPX_TEST_EQ(opts[1].value.size(), std::size_t(1));
+    HPX_TEST_EQ(opts[1].value[0], "4");
+    HPX_TEST_EQ(opts[2].string_key, "opt");
+    HPX_TEST_EQ(opts[2].value.size(), std::size_t(1));
+    HPX_TEST_EQ(opts[2].value[0], "option");
+}
+
 int main(int /*ac*/, char** /*av*/)
 {
     test_unrecognize_cmdline();
     test_unrecognize_config();
+    test_config_empty_section();
 
-    return 0;
+    return hpx::util::report_errors();
 }

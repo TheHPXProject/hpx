@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx { namespace ranges {
 
@@ -588,10 +590,12 @@ namespace hpx { namespace ranges {
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::ranges {
 
@@ -741,7 +745,10 @@ namespace hpx::ranges {
 
             return hpx::ranges::remove_copy_if(
                 first, last, dest,
-                [value](T const& a) -> bool { return value == a; },
+                [value](auto&& a) -> bool {
+                    return static_cast<bool>(
+                        HPX_FORWARD(decltype(a), a) == value);
+                },
                 HPX_MOVE(proj));
         }
 
@@ -762,7 +769,10 @@ namespace hpx::ranges {
 
             return hpx::ranges::remove_copy_if(
                 HPX_FORWARD(Rng, rng), dest,
-                [value](T const& a) -> bool { return value == a; },
+                [value](auto&& a) -> bool {
+                    return static_cast<bool>(
+                        HPX_FORWARD(decltype(a), a) == value);
+                },
                 HPX_MOVE(proj));
         }
 
@@ -787,7 +797,10 @@ namespace hpx::ranges {
 
             return hpx::ranges::remove_copy_if(
                 HPX_FORWARD(ExPolicy, policy), first, last, dest,
-                [value](T const& a) -> bool { return value == a; },
+                [value](auto&& a) -> bool {
+                    return static_cast<bool>(
+                        HPX_FORWARD(decltype(a), a) == value);
+                },
                 HPX_MOVE(proj));
         }
 
@@ -810,7 +823,10 @@ namespace hpx::ranges {
 
             return hpx::ranges::remove_copy_if(
                 HPX_FORWARD(ExPolicy, policy), HPX_FORWARD(Rng, rng), dest,
-                [value](T const& a) -> bool { return value == a; },
+                [value](auto&& a) -> bool {
+                    return static_cast<bool>(
+                        HPX_FORWARD(decltype(a), a) == value);
+                },
                 HPX_MOVE(proj));
         }
 

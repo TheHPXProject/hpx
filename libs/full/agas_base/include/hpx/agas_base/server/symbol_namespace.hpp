@@ -14,6 +14,7 @@
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/synchronization.hpp>
 
@@ -24,6 +25,7 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #endif
@@ -50,8 +52,11 @@ namespace hpx::agas::server {
         using iterate_names_return_type =
             std::map<std::string, naming::gid_type>;
 
-        using gid_table_type =
-            std::map<std::string, std::shared_ptr<naming::gid_type>>;
+    private:
+        struct binding;
+
+    public:
+        using gid_table_type = std::map<std::string, std::shared_ptr<binding>>;
 
         using on_event_data_map_type = std::multimap<std::string, hpx::id_type>;
 
@@ -136,7 +141,15 @@ namespace hpx::agas::server {
 
         naming::gid_type resolve(std::string const& key);
 
+        // Detach a matching binding immediately. An invalid future means
+        // no match. Its last reader delivers the final credits.
+        hpx::future<hpx::id_type> try_unbind_async(
+            std::string const& key, naming::gid_type const* expected = nullptr);
+
         naming::gid_type unbind(std::string const& key);
+
+        std::pair<bool, hpx::id_type> unbind_if_equals(
+            std::string const& key, naming::gid_type const& expected);
 
         iterate_names_return_type iterate(std::string const& pattern);
 
@@ -146,6 +159,7 @@ namespace hpx::agas::server {
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, bind)
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, resolve)
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, unbind)
+        HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, unbind_if_equals)
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, iterate)
         HPX_DEFINE_COMPONENT_ACTION(symbol_namespace, on_event)
     };
@@ -169,6 +183,13 @@ HPX_ACTION_USES_MEDIUM_STACK(hpx::agas::server::symbol_namespace::unbind_action)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::agas::server::symbol_namespace::unbind_action,
     symbol_namespace_unbind_action)
+
+HPX_ACTION_USES_MEDIUM_STACK(
+    hpx::agas::server::symbol_namespace::unbind_if_equals_action)
+
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::agas::server::symbol_namespace::unbind_if_equals_action,
+    symbol_namespace_unbind_if_equals_action)
 
 HPX_ACTION_USES_MEDIUM_STACK(
     hpx::agas::server::symbol_namespace::iterate_action)

@@ -20,6 +20,7 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <type_traits>
 #include <utility>
 #endif
 
@@ -34,14 +35,16 @@ namespace hpx::util::detail {
         template <typename T>
         HPX_FORCEINLINE static std::size_t _get_function_address(void* f)
         {
-            return traits::get_function_address<T>::call(vtable::get<T>(f));
+            return traits::get_function_address<std::remove_cv_t<T>>::call(
+                vtable::get<T>(f));
         }
         std::size_t (*get_function_address)(void*) = nullptr;
 
         template <typename T>
         HPX_FORCEINLINE static char const* _get_function_annotation(void* f)
         {
-            return traits::get_function_annotation<T>::call(vtable::get<T>(f));
+            return traits::get_function_annotation<std::remove_cv_t<T>>::call(
+                vtable::get<T>(f));
         }
         char const* (*get_function_annotation)(void*) = nullptr;
 
@@ -49,8 +52,8 @@ namespace hpx::util::detail {
         HPX_FORCEINLINE static hpx::tracing::annotation_handle
         _get_function_annotation_tracing(void* f)
         {
-            return traits::get_function_annotation_tracing<T>::call(
-                vtable::get<T>(f));
+            return traits::get_function_annotation_tracing<
+                std::remove_cv_t<T>>::call(vtable::get<T>(f));
         }
         hpx::tracing::annotation_handle (*get_function_annotation_tracing)(
             void*) = nullptr;
@@ -76,8 +79,11 @@ namespace hpx::util::detail {
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
           : get_function_address(
                 &callable_info_vtable::_get_function_address<T>)
+          // a function of a type that can't have a name isn't asked for one
           , get_function_annotation(
-                &callable_info_vtable::_get_function_annotation<T>)
+                traits::has_function_annotation_v<std::remove_cv_t<T>> ?
+                    &callable_info_vtable::_get_function_annotation<T> :
+                    nullptr)
           , get_function_annotation_tracing(
                 &callable_info_vtable::_get_function_annotation_tracing<T>)
           , get_task_size(&callable_info_vtable::_get_task_size<T>)

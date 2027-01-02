@@ -185,6 +185,18 @@ int main()
     HPX_TEST(first != second);
     HPX_TEST((first < second) != (second < first));
 
+    // The endpoint of the parcelport (typed) and the inactive one received
+    // for it have the same type name, but are different: never equal, and
+    // ordered the same way from both sides (the typed one first). Comparing
+    // them must not take the inactive one for a typed one.
+    endpoints_type const made = make_endpoints(1);
+    auto const& typed = made.at("no_such_parcelport");
+    HPX_TEST_EQ(std::string(typed.type()), std::string(first.type()));
+    HPX_TEST(typed != first);
+    HPX_TEST(first != typed);
+    HPX_TEST(typed < first);
+    HPX_TEST(!(first < typed));
+
     return hpx::util::report_errors();
 }
 #endif

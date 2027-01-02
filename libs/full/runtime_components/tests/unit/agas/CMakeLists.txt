@@ -62,6 +62,7 @@ set(split_credit_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
 if(HPX_WITH_NETWORKING)
   set(tests
       ${tests}
+      conditional_symbolic_unbind
       credit_exhaustion
       local_embedded_ref_to_remote_object
       remote_embedded_ref_to_local_object
@@ -73,6 +74,7 @@ if(HPX_WITH_NETWORKING)
   set(credit_exhaustion_FLAGS DEPENDENCIES simple_refcnt_checker_component
                               managed_refcnt_checker_component
   )
+  set(conditional_symbolic_unbind_PARAMETERS LOCALITIES 2)
   set(credit_exhaustion_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
 
   set(local_embedded_ref_to_remote_object_FLAGS

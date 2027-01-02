@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     // clang-format off
@@ -195,10 +197,13 @@ namespace hpx {
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -215,8 +220,14 @@ namespace hpx::parallel {
         {
             while (first1 != last1 && first2 != last2)
             {
-                auto&& value1 = HPX_INVOKE(proj1, *first1);
-                auto&& value2 = HPX_INVOKE(proj2, *first2);
+                // keep the elements alive, the projections may return references
+                // to them even if the iterators return temporaries
+                auto&& element1 = *first1;
+                auto&& element2 = *first2;
+                auto&& value1 = HPX_INVOKE(
+                    proj1, HPX_FORWARD(decltype(element1), element1));
+                auto&& value2 = HPX_INVOKE(
+                    proj2, HPX_FORWARD(decltype(element2), element2));
 
                 if (HPX_INVOKE(comp, value1, value2))
                 {
@@ -233,6 +244,28 @@ namespace hpx::parallel {
             }
             return {first1, first2, dest};
         }
+
+        // the operation for a chunk of the inputs (see set_operation)
+        HPX_CXX_CORE_EXPORT struct set_intersection_operation
+        {
+            static constexpr std::size_t max_results(
+                std::size_t const len1, std::size_t const len2) noexcept
+            {
+                return (std::min) (len1, len2);
+            }
+
+            template <typename Iter1, typename Iter2, typename Iter3,
+                typename F, typename Proj1, typename Proj2>
+            constexpr Iter3 operator()(Iter1 first1, Iter1 last1, Iter2 first2,
+                Iter2 last2, Iter3 dest, F&& f, Proj1&& proj1,
+                Proj2&& proj2) const
+            {
+                return sequential_set_intersection(first1, last1, first2, last2,
+                    dest, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
+                    HPX_FORWARD(Proj2, proj2))
+                    .out;
+            }
+        };
 
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT template <typename Result>
@@ -269,11 +302,6 @@ namespace hpx::parallel {
                 Sent1 last1, Iter2 first2, Sent2 last2, Iter3 dest, F&& f,
                 Proj1&& proj1, Proj2&& proj2)
             {
-                using difference_type1 =
-                    typename std::iterator_traits<Iter1>::difference_type;
-                using difference_type2 =
-                    typename std::iterator_traits<Iter2>::difference_type;
-
                 // Fast early exit for the general executors only; discarded on
                 // the S/R path so decltype(auto) deduces one return type (the
                 // sender). Empty inputs stay correct without it: every chunk
@@ -298,27 +326,10 @@ namespace hpx::parallel {
                     }
                 }
 
-                using buffer_type = typename set_operations_buffer<Iter3>::type;
-                using func_type = std::decay_t<F>;
-
-                // calculate approximate destination index
-                auto f1 = [](difference_type1 idx1,
-                              difference_type2 idx2) -> difference_type1 {
-                    return (std::min) (idx1, idx2);
-                };
-
-                // perform required set operation for one chunk
-                auto f2 = [proj1, proj2](Iter1 part_first1, Iter1 part_last1,
-                              Iter2 part_first2, Iter2 part_last2,
-                              buffer_type* d, func_type const& f) {
-                    return sequential_set_intersection(part_first1, part_last1,
-                        part_first2, part_last2, d, f, proj1, proj2);
-                };
-
-                return set_operation(HPX_FORWARD(ExPolicy, policy), first1,
-                    last1, first2, last2, dest, HPX_FORWARD(F, f),
-                    HPX_FORWARD(Proj1, proj1), HPX_FORWARD(Proj2, proj2),
-                    HPX_MOVE(f1), HPX_MOVE(f2));
+                return set_operation<set_intersection_operation>(
+                    HPX_FORWARD(ExPolicy, policy), first1, last1, first2, last2,
+                    dest, HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
+                    HPX_FORWARD(Proj2, proj2));
             }
         };
     }    // namespace detail

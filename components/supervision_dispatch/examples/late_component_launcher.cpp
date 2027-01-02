@@ -68,6 +68,7 @@
 #include <hpx/include/process.hpp>
 #include <hpx/modules/filesystem.hpp>
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/supervision.hpp>
 
 #include <hpx/supervision_dispatch.hpp>
@@ -515,9 +516,8 @@ namespace {
                         return false;
                     },
                     [&](hpx::exception const& e) {
-                        auto const err = hpx::get_error(e);
-                        if (err != hpx::error::target_fenced &&
-                            err != hpx::error::locality_was_disconnected)
+                        if (hpx::get_error(e) != hpx::error::target_fenced &&
+                            !hpx::parcelset::is_locality_lost_error(e))
                         {
                             throw e;
                         }

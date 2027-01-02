@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx { namespace ranges {
@@ -522,10 +524,12 @@ namespace hpx { namespace ranges {
 #include <hpx/parallel/util/result_types.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::ranges {
 

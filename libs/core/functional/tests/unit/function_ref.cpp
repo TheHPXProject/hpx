@@ -15,8 +15,13 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <cstddef>
+#include <cstring>
 #include <functional>
+#include <memory>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 using std::string;
@@ -603,6 +608,129 @@ static void test_copy_semantics()
     HPX_TEST_EQ(global_int, 3);
 }
 
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+struct annotated_const_callable
+{
+    int operator()() const
+    {
+        return 99;
+    }
+};
+
+namespace hpx::traits {
+
+    template <>
+    struct get_function_annotation<annotated_const_callable>
+    {
+        static constexpr char const* call(
+            annotated_const_callable const&) noexcept
+        {
+            return "annotated_const_callable";
+        }
+    };
+}    // namespace hpx::traits
+#endif
+
+static void test_const_and_reference_wrappers()
+{
+    // Non-const-only callable cannot bind from const lvalue or cref
+    static_assert(std::is_constructible_v<hpx::function_ref<void()>,
+        big_aggregating_structure&>);
+    static_assert(!std::is_constructible_v<hpx::function_ref<void()>,
+        big_aggregating_structure const&>);
+    static_assert(!std::is_assignable_v<hpx::function_ref<void()>&,
+        big_aggregating_structure const&>);
+    static_assert(!std::is_constructible_v<hpx::function_ref<void()>,
+        std::reference_wrapper<big_aggregating_structure const>>);
+
+    // Const callable objects construct and assign cleanly
+    auto const const_lambda = [offset = 40](int x) { return offset + x; };
+    hpx::function_ref<int(int)> f_lambda(const_lambda);
+    HPX_TEST_EQ(f_lambda(2), 42);
+
+    add_to_obj const const_add(10);
+    f_lambda = const_add;
+    HPX_TEST_EQ(f_lambda(5), 15);
+
+    // Const object dispatches to operator()() const, mutable to operator()()
+    write_const_1_nonconst_2 const const_one_or_two{};
+    write_const_1_nonconst_2 mutable_one_or_two{};
+
+    hpx::function_ref<void()> f_const_dispatch(const_one_or_two);
+    global_int = 0;
+    f_const_dispatch();
+    HPX_TEST_EQ(global_int, 1);
+
+    f_const_dispatch = mutable_one_or_two;
+    global_int = 0;
+    f_const_dispatch();
+    HPX_TEST_EQ(global_int, 2);
+
+    f_const_dispatch = const_one_or_two;
+    global_int = 0;
+    f_const_dispatch();
+    HPX_TEST_EQ(global_int, 1);
+
+    // std::cref, hpx::ref, and hpx::cref (temporaries must unwrap, not dangle)
+    add_with_throw_on_copy atc;
+    add_with_throw_on_copy const catc;
+
+    hpx::function_ref<int(int, int)> f_std_cref(std::cref(atc));
+    HPX_TEST_EQ(f_std_cref(2, 3), 5);
+
+    hpx::function_ref<int(int, int)> f_hpx_ref(hpx::ref(atc));
+    HPX_TEST_EQ(f_hpx_ref(4, 5), 9);
+
+    hpx::function_ref<int(int, int)> f_hpx_cref(hpx::cref(catc));
+    HPX_TEST_EQ(f_hpx_cref(6, 7), 13);
+
+    // Lvalue hpx::reference_wrapper and std::reference_wrapper must bind to
+    // the underlying callable rather than the wrapper variable itself
+    add_to_obj target_a(10);
+    add_to_obj target_b(20);
+
+    auto make_from_local_hpx_ref = [](add_to_obj& obj) {
+        auto local_rw = hpx::ref(obj);
+        return hpx::function_ref<int(int)>(local_rw);
+    };
+    hpx::function_ref<int(int)> f_escaped = make_from_local_hpx_ref(target_a);
+    HPX_TEST_EQ(f_escaped(5), 15);
+
+    auto hpx_rw = hpx::ref(target_a);
+    hpx::function_ref<int(int)> f_rebound(hpx_rw);
+    hpx_rw = hpx::ref(target_b);
+    HPX_TEST_EQ(f_rebound(5), 15);
+
+    // std::ref and hpx::ref to a function pointer variable must preserve
+    // reference semantics to that variable
+    int (*fn_ptr)() = &generate_five;
+    hpx::function_ref<int()> f_std_ref_ptr(std::ref(fn_ptr));
+    hpx::function_ref<int()> f_hpx_ref_ptr(hpx::ref(fn_ptr));
+    HPX_TEST_EQ(f_std_ref_ptr(), 5);
+    HPX_TEST_EQ(f_hpx_ref_ptr(), 5);
+    fn_ptr = &generate_three;
+    HPX_TEST_EQ(f_std_ref_ptr(), 3);
+    HPX_TEST_EQ(f_hpx_ref_ptr(), 3);
+
+#if defined(HPX_HAVE_THREAD_DESCRIPTION)
+    annotated_const_callable const annotated{};
+    hpx::function_ref<int()> f_ann(annotated);
+    HPX_TEST_EQ(f_ann(), 99);
+    HPX_TEST(f_ann.get_function_annotation() != nullptr);
+    HPX_TEST_EQ(std::strcmp(f_ann.get_function_annotation(),
+                    "annotated_const_callable"),
+        0);
+    HPX_TEST_EQ(f_ann.get_function_address(),
+        reinterpret_cast<std::size_t>(std::addressof(annotated)));
+
+    hpx::function_ref<int()> f_ann_cref(hpx::cref(annotated));
+    HPX_TEST(f_ann_cref.get_function_annotation() != nullptr);
+    HPX_TEST_EQ(std::strcmp(f_ann_cref.get_function_annotation(),
+                    "annotated_const_callable"),
+        0);
+#endif
+}
+
 int main(int, char*[])
 {
     test_zero_args();
@@ -611,6 +739,7 @@ int main(int, char*[])
     test_ref();
     test_ptr_ref();
     test_copy_semantics();
+    test_const_and_reference_wrappers();
 
     return hpx::util::report_errors();
 }

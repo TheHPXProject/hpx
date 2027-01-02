@@ -26,9 +26,13 @@
 #include <hpx/parallel/util/zip_iterator.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <functional>
 #include <iterator>
+#include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx { namespace parallel { namespace detail {
 
@@ -60,7 +64,8 @@ namespace hpx { namespace parallel { namespace detail {
         T1 const& old_value, T2 const& new_value, Proj&& proj)
     {
         if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          InIter>::value)
+                          InIter,
+                          traits::policy_datapar_backend_t<ExPolicy>>::value)
         {
             return datapar_replace::call<ExPolicy>(
                 first, last, old_value, new_value, HPX_FORWARD(Proj, proj));
@@ -73,22 +78,6 @@ namespace hpx { namespace parallel { namespace detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    ///////////////////////////////////////////////////////////////////////////
-    // The old value of the predicate replace passes to replace_if
-    // (compare_to<V>, see hpx::replace and hpx::ranges::replace), void for
-    // other predicates.
-    template <typename F>
-    struct datapar_replace_old_value_type
-    {
-        using type = void;
-    };
-
-    template <typename V>
-    struct datapar_replace_old_value_type<compare_to<V>>
-    {
-        using type = V;
-    };
-
     // The size of an element in the parallel datapar kernels of replace_if
     // and replace_copy_if. For a predicate that costs about the bytes of its
     // arguments (compare_to of replace and replace_copy, a comparison bound
@@ -100,7 +89,8 @@ namespace hpx { namespace parallel { namespace detail {
     // so an iteration touches the bytes of one element only (its footprint,
     // see memory_task_size). Otherwise it is the size of the predicate
     // called with an element.
-    template <bool InPlace, typename InIter, typename F, typename Proj>
+    template <typename ExPolicy, bool InPlace, typename InIter, typename F,
+        typename Proj>
     [[nodiscard]] hpx::threads::task_size_and_time datapar_replace_task_size(
         F const& f, InIter const& first) noexcept
     {
@@ -115,8 +105,9 @@ namespace hpx { namespace parallel { namespace detail {
         }
         else
         {
-            return task_size_of_iteration<task_size_argument_t<InIter, Proj>>(
-                f, first);
+            return task_size_of_iteration<ExPolicy,
+                task_size_argument_t<InIter, Proj>>(
+                iteration_factors::memory_bound, f, first);
         }
     }
 
@@ -136,6 +127,34 @@ namespace hpx { namespace parallel { namespace detail {
         }
     };
 
+    // The predicate the kernels call in place of f with the policies other than
+    // the vectorpack ones: for a comparison bound to a value the one for packs
+    // (see datapar_bound_comparison), a predicate marked with hpx::simd_safe as
+    // it is.
+    template <typename T, typename F>
+    constexpr decltype(auto) datapar_replace_pack_predicate(F&& f)
+    {
+        if constexpr (datapar_bound_comparison_v<F, T>)
+        {
+            return datapar_bound_comparison<std::decay_t<F>, T>::pack_predicate(
+                HPX_FORWARD(F, f));
+        }
+        else
+        {
+            return HPX_FORWARD(F, f);
+        }
+    }
+
+    // Whether Pred, called with a pack of type Pack, gives the mask of that
+    // pack, which the kernels need. (It may give one for elements of another
+    // type.)
+    template <typename Pred, typename Pack>
+    concept datapar_replace_predicate = requires(Pred& pred, Pack const& pack) {
+        requires std::is_same_v<
+            std::remove_cvref_t<decltype(HPX_INVOKE(pred, pack))>,
+            traits::vector_pack_mask_type_t<Pack>>;
+    };
+
     // Whether replace_if called with ExPolicy, one of the policies other
     // than the vectorpack ones, on a range of InIter runs the datapar kernel
     // with datapar_kernel_policy_t<ExPolicy>, comparing and storing packs of
@@ -150,11 +169,13 @@ namespace hpx { namespace parallel { namespace detail {
     // compare the elements with a value as the kernel compares the lanes:
     //  - the predicate of replace (compare_to), with an old value of the
     //    element type or, for integral elements, of an integral type
-    //    (checked at run time, see datapar_replace_old_value), or
+    //    (checked at run time, see datapar_compare_to_converts), or
     //  - a comparison bound to a value (datapar_bound_comparison_v, for
     //    instance hpx::bind_front(std::less<>(), value) with a value of the
     //    element type or hpx::bind_back(std::equal_to<T>(), value) with the
-    //    element type T) whose predicate for packs accepts them.
+    //    element type T) whose predicate for packs accepts them, or
+    //  - a predicate marked with hpx::simd_safe that gives the mask of a pack,
+    //    which is called as it is passed.
     // Other predicates keep the element-wise loop: what they do with packs
     // can't be known. The kernel stores whole packs, the elements that don't
     // change with their own value, as it does for the vectorpack policies.
@@ -170,10 +191,12 @@ namespace hpx { namespace parallel { namespace detail {
         {
             using value_type = std::iter_value_t<InIter>;
             using old_type =
-                typename datapar_replace_old_value_type<std::decay_t<F>>::type;
+                typename datapar_compare_to_value_type<std::decay_t<F>>::type;
             using new_type = std::remove_cvref_t<T>;
-            if constexpr (util::detail::iterator_datapar_compatible_v<InIter> &&
-                datapar_kernel_value_type_v<value_type> &&
+            if constexpr (util::detail::iterator_datapar_compatible_v<InIter,
+                              traits::policy_datapar_backend_t<ExPolicy>> &&
+                datapar_kernel_value_type_v<value_type,
+                    traits::policy_datapar_backend_t<ExPolicy>> &&
                 datapar_identity_v<Proj> &&
                 ((std::is_arithmetic_v<new_type> &&
                      !(std::is_floating_point_v<new_type> &&
@@ -182,18 +205,20 @@ namespace hpx { namespace parallel { namespace detail {
             {
                 // (nested, the packs are named only for value types the
                 // backend puts into packs)
-                if constexpr (traits::is_vector_pack_v<
-                                  traits::vector_pack_type_t<value_type, 0>>)
+                if constexpr (traits::is_vector_pack_v<traits::datapar_pack_t<
+                                  datapar_native_packs_t<ExPolicy>,
+                                  value_type>>)
                 {
-                    using pack_type = traits::vector_pack_type_t<value_type,
-                        hpx::execution::policy_traits<
-                            datapar_kernel_policy_t<ExPolicy>>::num_lanes>;
+                    using pack_type =
+                        traits::datapar_pack_t<datapar_kernel_packs_t<ExPolicy>,
+                            value_type>;
                     if constexpr (!std::is_void_v<old_type>)
                     {
                         return (std::is_same_v<old_type, value_type> ||
                                    (std::is_integral_v<old_type> &&
                                        std::is_integral_v<value_type>) ) &&
-                            util::detail::iterator_datapar_compatible_v<InIter>;
+                            util::detail::iterator_datapar_compatible_v<InIter,
+                                traits::policy_datapar_backend_t<ExPolicy>>;
                     }
                     else if constexpr (datapar_bound_comparison_v<F,
                                            value_type>)
@@ -202,36 +227,24 @@ namespace hpx { namespace parallel { namespace detail {
                                    datapar_bound_pack_predicate_t<F,
                                        value_type>,
                                    pack_type> &&
-                            util::detail::iterator_datapar_compatible_v<InIter>;
+                            util::detail::iterator_datapar_compatible_v<InIter,
+                                traits::policy_datapar_backend_t<ExPolicy>>;
+                    }
+                    else if constexpr (hpx::traits::is_simd_safe_v<
+                                           std::unwrap_ref_decay_t<F>,
+                                           value_type>)
+                    {
+                        // (called with the elements after the last pack, too,
+                        // where the kernels need a bool)
+                        return datapar_replace_predicate<
+                                   std::remove_reference_t<F>, pack_type> &&
+                            hpx::is_invocable_r_v<bool,
+                                std::remove_reference_t<F>&, value_type&>;
                     }
                 }
             }
         }
         return false;
-    }
-
-    // Whether the old value of a replace that datapar_replace_applies admits
-    // compares with the elements of type T as its conversion to T does:
-    // always for an old value of type T. An integral old value is compared
-    // with integral elements in their common type (as == compares them),
-    // into which the elements convert one to one; an element is equal to it
-    // exactly where it is equal to the old value converted to T, if that
-    // compares equal to the old value in the common type (it doesn't for an
-    // old value of 255 and std::int8_t elements: -1 isn't 255 in int).
-    // Otherwise no element is equal to it.
-    template <typename T, typename V>
-    constexpr bool datapar_replace_old_value(V const& old_value) noexcept
-    {
-        if constexpr (std::is_same_v<V, T>)
-        {
-            return true;
-        }
-        else
-        {
-            using common_type = std::common_type_t<T, V>;
-            return static_cast<common_type>(static_cast<T>(old_value)) ==
-                static_cast<common_type>(old_value);
-        }
     }
 
     // Whether a vectorpack policy compares an old value of type V with
@@ -261,10 +274,10 @@ namespace hpx { namespace parallel { namespace detail {
             using value_type = std::iter_value_t<InIter>;
             InIter end = std::ranges::next(first, last);
             if constexpr (!std::is_void_v<
-                              typename datapar_replace_old_value_type<
+                              typename datapar_compare_to_value_type<
                                   std::decay_t<F>>::type>)
             {
-                if (!datapar_replace_old_value<value_type>(f.value_))
+                if (!datapar_compare_to_converts<value_type>(f.value_))
                 {
                     // no element is equal to the old value
                     return end;
@@ -277,26 +290,25 @@ namespace hpx { namespace parallel { namespace detail {
             }
             else
             {
-                // a comparison bound to a value (see
-                // datapar_bound_comparison)
                 return datapar_replace_if::call<kernel_policy>(first, end,
-                    datapar_bound_comparison<std::decay_t<F>,
-                        value_type>::pack_predicate(HPX_FORWARD(F, f)),
+                    datapar_replace_pack_predicate<value_type>(
+                        HPX_FORWARD(F, f)),
                     static_cast<value_type>(new_value),
                     hpx::traits::identity_projection_for(
                         HPX_FORWARD(Proj, proj)));
             }
         }
-        else if constexpr (hpx::parallel::util::detail::
-                               iterator_datapar_compatible<InIter>::value)
+        else if constexpr (
+            hpx::parallel::util::detail::iterator_datapar_compatible<InIter,
+                traits::policy_datapar_backend_t<ExPolicy>>::value)
         {
             using value_type = std::iter_value_t<InIter>;
             if constexpr (datapar_replace_converts_old_value_v<
-                              typename datapar_replace_old_value_type<
+                              typename datapar_compare_to_value_type<
                                   std::decay_t<F>>::type,
                               value_type, Proj>)
             {
-                if (!datapar_replace_old_value<value_type>(f.value_))
+                if (!datapar_compare_to_converts<value_type>(f.value_))
                 {
                     // no element is equal to the old value
                     return std::ranges::next(first, last);
@@ -364,7 +376,8 @@ namespace hpx { namespace parallel { namespace detail {
         OutIter dest, T const& old_value, T const& new_value, Proj&& proj)
     {
         if constexpr (hpx::parallel::util::detail::iterator_datapar_compatible<
-                          InIter>::value)
+                          InIter,
+                          traits::policy_datapar_backend_t<ExPolicy>>::value)
         {
             return datapar_replace_copy::call<ExPolicy>(first, sent, dest,
                 old_value, new_value, HPX_FORWARD(Proj, proj));
@@ -420,7 +433,8 @@ namespace hpx { namespace parallel { namespace detail {
                               std::iter_value_t<OutIter>>)
             {
                 return util::detail::iterator_datapar_compatible_v<
-                    hpx::util::zip_iterator<InIter, OutIter>>;
+                    hpx::util::zip_iterator<InIter, OutIter>,
+                    traits::policy_datapar_backend_t<ExPolicy>>;
             }
         }
         return false;
@@ -443,8 +457,28 @@ namespace hpx { namespace parallel { namespace detail {
         {
             using kernel_policy = datapar_kernel_policy_t<ExPolicy>;
             using value_type = std::iter_value_t<InIter>;
+
+            if (first == last)
+            {
+                return {first, dest};
+            }
+
+            // A store can change the object denoted by new_value. In that
+            // case the scalar loop must read it at each matching element.
+            auto const* replacement = std::addressof(new_value);
+            auto const* out_begin = std::to_address(dest);
+            auto const* out_end = std::to_address(
+                dest + hpx::parallel::detail::distance(first, last));
+            std::less<void const volatile*> const less;
+            if (less(replacement, out_end) && less(out_begin, replacement + 1))
+            {
+                return sequential_replace_copy_if_t<ExPolicy>::invoke_default(
+                    first, last, dest, HPX_FORWARD(F, f), new_value,
+                    HPX_FORWARD(Proj, proj));
+            }
+
             if constexpr (!std::is_void_v<
-                              typename datapar_replace_old_value_type<
+                              typename datapar_compare_to_value_type<
                                   std::decay_t<F>>::type>)
             {
                 auto const old_value = static_cast<value_type>(f.value_);
@@ -452,7 +486,7 @@ namespace hpx { namespace parallel { namespace detail {
                 // where no element can be equal to the old value, the
                 // elements equal to its conversion are copied as they are
                 auto const replacement =
-                    datapar_replace_old_value<value_type>(f.value_) ?
+                    datapar_compare_to_converts<value_type>(f.value_) ?
                     static_cast<value_type>(new_value) :
                     old_value;
 
@@ -463,26 +497,25 @@ namespace hpx { namespace parallel { namespace detail {
             }
             else
             {
-                // a comparison bound to a value (see
-                // datapar_bound_comparison)
                 return datapar_replace_copy_if::call<kernel_policy>(first, last,
                     dest,
-                    datapar_bound_comparison<std::decay_t<F>,
-                        value_type>::pack_predicate(HPX_FORWARD(F, f)),
+                    datapar_replace_pack_predicate<value_type>(
+                        HPX_FORWARD(F, f)),
                     static_cast<value_type>(new_value),
                     hpx::traits::identity_projection_for(
                         HPX_FORWARD(Proj, proj)));
             }
         }
-        else if constexpr (hpx::parallel::util::detail::
-                               iterator_datapar_compatible<InIter>::value &&
+        else if constexpr (
+            hpx::parallel::util::detail::iterator_datapar_compatible<InIter,
+                traits::policy_datapar_backend_t<ExPolicy>>::value &&
             hpx::traits::is_contiguous_iterator_v<OutIter>)
         {
             // (the kernel stores whole packs to the output, which has to be
             // contiguous)
             using value_type = std::iter_value_t<InIter>;
             if constexpr (datapar_replace_converts_old_value_v<
-                              typename datapar_replace_old_value_type<
+                              typename datapar_compare_to_value_type<
                                   std::decay_t<F>>::type,
                               value_type, Proj>)
             {
@@ -491,7 +524,7 @@ namespace hpx { namespace parallel { namespace detail {
                 // where no element can be equal to the old value, the
                 // elements equal to its conversion are copied as they are
                 auto const replacement =
-                    datapar_replace_old_value<value_type>(f.value_) ?
+                    datapar_compare_to_converts<value_type>(f.value_) ?
                     static_cast<value_type>(new_value) :
                     old_value;
 
@@ -543,7 +576,8 @@ namespace hpx { namespace parallel { namespace detail {
     inline constexpr bool datapar_replace_iteration_applies_v<ExPolicy, InIter,
         replace_if_iteration<P, F, T, Proj>> =
         (hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
-            util::detail::iterator_datapar_compatible_v<InIter>) ||
+            util::detail::iterator_datapar_compatible_v<InIter,
+                traits::policy_datapar_backend_t<ExPolicy>>) ||
         datapar_replace_applies<ExPolicy, InIter, InIter, F, T, Proj>();
 
     template <typename ExPolicy, typename InIter, typename OutIter, typename P,
@@ -552,13 +586,14 @@ namespace hpx { namespace parallel { namespace detail {
         hpx::util::zip_iterator<InIter, OutIter>,
         replace_copy_if_iteration<P, F, T, Proj>> =
         (hpx::is_vectorpack_execution_policy_v<ExPolicy> &&
-            util::detail::iterator_datapar_compatible_v<InIter> &&
+            util::detail::iterator_datapar_compatible_v<InIter,
+                traits::policy_datapar_backend_t<ExPolicy>> &&
             hpx::traits::is_contiguous_iterator_v<OutIter>) ||
         datapar_replace_copy_applies<ExPolicy, InIter, InIter, OutIter, F, T,
             Proj>();
 
     // The size of an element in the parts that run the datapar kernels (see
-    // datapar_replace_task_size).
+    // datapar_replace_task_size), unless the cost of the loop gives its time.
     template <typename ExPolicy, typename Iter, typename Iteration>
     struct replace_if_task_size<ExPolicy, Iter, Iteration,
         std::enable_if_t<
@@ -568,30 +603,36 @@ namespace hpx { namespace parallel { namespace detail {
         [[nodiscard]] static hpx::threads::task_size_and_time call(
             Iteration const& f, InIter const& first) noexcept
         {
-            return datapar_replace_task_size<Iteration::in_place, InIter,
-                typename Iteration::predicate_type,
-                typename Iteration::projection_type>(f.f_, first);
+            return task_size_with_cost(
+                replace_if_cost_v<ExPolicy, InIter, Iteration>,
+                datapar_replace_task_size<ExPolicy, Iteration::in_place, InIter,
+                    typename Iteration::predicate_type,
+                    typename Iteration::projection_type>(f.f_, first));
         }
     };
 }}}    // namespace hpx::parallel::detail
 
-// A call of the loop body of the parallel replace_if and replace_copy_if with
-// a policy whose parts run the datapar kernels (see
-// datapar_replace_iteration_applies_v) handles a pack of the kernel's
-// policy, as the vectorpack policies do (see policy_elements_per_call).
-template <typename ExPolicy, typename Iter, typename Iteration>
-    requires(
-        hpx::parallel::detail::datapar_replace_iteration_applies_v<ExPolicy,
-            Iter, Iteration>)
-struct hpx::parallel::util::detail::elements_per_call<ExPolicy, Iter, Iteration>
-{
-    [[nodiscard]] static constexpr std::size_t call(
-        Iteration const&, hpx::threads::task_size const size) noexcept
+namespace hpx::parallel::util::detail {
+
+    // A call of the loop body of the parallel replace_if and replace_copy_if
+    // with a policy whose parts run the datapar kernels (see
+    // datapar_replace_iteration_applies_v) handles a pack of the kernel's
+    // policy, as the vectorpack policies do (see policy_elements_per_call).
+    // (nvcc rejects the specialization outside of its namespace)
+    template <typename ExPolicy, typename Iter, typename Iteration>
+        requires(
+            hpx::parallel::detail::datapar_replace_iteration_applies_v<ExPolicy,
+                Iter, Iteration>)
+    struct elements_per_call<ExPolicy, Iter, Iteration>
     {
-        return hpx::parallel::util::detail::policy_elements_per_call<
-            hpx::parallel::detail::datapar_kernel_policy_t<ExPolicy>,
-            Iter>::call(size);
-    }
-};
+        [[nodiscard]] static constexpr std::size_t call(
+            Iteration const&, hpx::threads::task_size const size) noexcept
+        {
+            return policy_elements_per_call<
+                hpx::parallel::detail::datapar_kernel_policy_t<ExPolicy>,
+                Iter>::call(size);
+        }
+    };
+}    // namespace hpx::parallel::util::detail
 
 #endif

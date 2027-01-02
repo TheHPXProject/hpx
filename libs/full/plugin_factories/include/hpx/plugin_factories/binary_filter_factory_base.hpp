@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-#include <hpx/plugin_factories/macros.hpp>2026 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying

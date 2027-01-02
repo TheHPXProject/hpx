@@ -9,6 +9,7 @@ set(tests
     polymorphic_pointer
     polymorphic_nonintrusive
     polymorphic_nonintrusive_abstract
+    polymorphic_same_name
     polymorphic_semiintrusive_template
     polymorphic_template
     smart_ptr_polymorphic

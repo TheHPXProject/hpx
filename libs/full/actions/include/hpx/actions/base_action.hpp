@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2021 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2011 Bryce Lelbach
 //  Copyright (c)      2011 Thomas Heller
 //
@@ -26,6 +26,8 @@
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <exception>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #endif
@@ -57,6 +59,38 @@ namespace hpx::actions {
         virtual action_flavor get_action_type() const = 0;
 
         virtual bool has_continuation() const = 0;
+
+        /// Pass the given error to the continuation of this action, as
+        /// continuation::trigger_error does: the error is sent to the LCO the
+        /// continuation targets. The parcel layer calls this if sending the
+        /// parcel of this action failed and nobody else can tell the
+        /// continuation, for instance on a locality that forwarded the
+        /// parcel (see parcelset::parcel::trigger_continuation_error).
+        ///
+        /// \returns false if the action has no continuation, or one without
+        ///          an LCO to send the error to (nothing was done then), true
+        ///          once the error was passed on.
+        ///
+        /// \note    May throw, for instance if the continuation's LCO can't
+        ///          be resolved. A failed send of the error is reported by
+        ///          the parcel layer.
+        virtual bool trigger_continuation_error(
+            std::exception_ptr const& e) = 0;
+
+        /// Pass the given error to the object this action was meant for, if
+        /// that object is an LCO and the action carries the value for it (not
+        /// one that only signals an event). The parcel layer calls
+        /// this if sending the parcel of this action failed: the LCO gets the
+        /// error instead of the value.
+        ///
+        /// \param target The destination of the action
+        ///
+        /// \returns false if the action's target isn't waiting for it (nothing
+        ///          was done then), true once the error was passed on.
+        ///
+        /// \note    May throw, as trigger_continuation_error
+        virtual bool trigger_destination_error(
+            naming::gid_type const& target, std::exception_ptr const& e) = 0;
 
         /// The \a get_thread_function constructs a proper thread function for
         /// a \a thread, encapsulating the functionality and the arguments
@@ -92,7 +126,10 @@ namespace hpx::actions {
         virtual bool does_termination_detection() const = 0;
 
         /// Perform thread initialization
-        virtual void schedule_thread(naming::gid_type const& target,
+        ///
+        /// \returns      This function returns whether the action was executed
+        ///               right away, as opposed to by a new thread.
+        virtual bool schedule_thread(naming::gid_type const& target,
             naming::address_type lva, naming::component_type comptype,
             std::size_t num_thread) = 0;
 
@@ -106,13 +143,20 @@ namespace hpx::actions {
         virtual serialization::binary_filter* get_serialization_filter()
             const = 0;
 
+        /// Whether saving the arguments of this action may need the
+        /// preprocessing pass of the archive (see
+        /// hpx::traits::needs_preprocessing). The continuation is not looked
+        /// at: if it needs the pass, the optimistic save gives up at run
+        /// time.
+        virtual bool needs_preprocessing() const = 0;
+
         /// Return an embedded parcel if available (e.g. routing action).
         virtual hpx::optional<parcelset::parcel> get_embedded_parcel()
             const = 0;
 
         /// Return a pointer to the message handler to be used for this action.
-        virtual parcelset::policies::message_handler* get_message_handler(
-            parcelset::locality const& loc) const = 0;
+        virtual std::shared_ptr<parcelset::policies::message_handler>
+        get_message_handler(parcelset::locality const& loc) const = 0;
 
         /// Return the GPU on which device data in the arguments of this
         /// action should be received, given the local address of the target
@@ -124,7 +168,11 @@ namespace hpx::actions {
         virtual void load(serialization::input_archive& ar) = 0;
         virtual void save(serialization::output_archive& ar) = 0;
 
-        virtual void load_schedule(serialization::input_archive& ar,
+        /// Load the action and schedule it, unless it is deferred
+        ///
+        /// \returns      This function returns whether the action was executed
+        ///               right away, as opposed to by a new thread or not yet.
+        virtual bool load_schedule(serialization::input_archive& ar,
             naming::gid_type&& target, naming::address_type lva,
             naming::component_type comptype, std::size_t num_thread,
             bool& deferred_schedule) = 0;

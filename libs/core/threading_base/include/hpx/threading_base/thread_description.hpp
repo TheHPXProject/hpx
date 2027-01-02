@@ -30,6 +30,11 @@ namespace hpx::detail {
 namespace hpx::threads {
 
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
+    namespace detail {
+
+        HPX_CXX_CORE_EXPORT class atomic_thread_description;
+    }    // namespace detail
+
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT struct thread_description
     {
@@ -64,6 +69,8 @@ namespace hpx::threads {
 
         data data_;
         hpx::tracing::annotation_handle desc_tracing_{};
+
+        friend class detail::atomic_thread_description;
 
         void init_from_alternative_name(char const* altname);
 
@@ -186,9 +193,11 @@ namespace hpx::threads {
     };
 #else
     ///////////////////////////////////////////////////////////////////////////
+    /// Placeholder thread description used when descriptions are disabled.
     HPX_CXX_CORE_EXPORT struct thread_description
     {
     public:
+        /// Identifies whether a description contains text or an address.
         enum class data_type : std::uint8_t
         {
             description = 0,
@@ -202,12 +211,15 @@ namespace hpx::threads {
     public:
         thread_description() noexcept = default;
 
+        /// Constructs a placeholder, ignoring the supplied description.
         constexpr thread_description(char const* /*desc*/) noexcept {}
+        /// Constructs a placeholder, ignoring the supplied description.
         constexpr explicit thread_description(
             std::string const& /*desc*/) noexcept
         {
         }
 
+        /// Constructs a placeholder, ignoring the callable and alternate name.
         template <typename F,
             typename =
                 std::enable_if_t<!std::is_same_v<F, thread_description> &&
@@ -217,6 +229,7 @@ namespace hpx::threads {
         {
         }
 
+        /// Constructs a placeholder, ignoring the action and alternative name.
         template <typename Action,
             typename = std::enable_if_t<traits::is_action_v<Action>>>
         explicit constexpr thread_description(
@@ -224,26 +237,31 @@ namespace hpx::threads {
         {
         }
 
+        /// Returns the placeholder's description kind.
         [[nodiscard]] static constexpr data_type kind() noexcept
         {
             return data_type::description;
         }
 
+        /// Returns the placeholder description, "\<unknown\>".
         [[nodiscard]] static constexpr char const* get_description() noexcept
         {
             return "<unknown>";
         }
 
+        /// Returns zero because this placeholder stores no address.
         [[nodiscard]] static constexpr std::size_t get_address() noexcept
         {
             return 0;
         }
 
+        /// Returns whether this placeholder is valid, which is always true.
         [[nodiscard]] explicit constexpr operator bool() const noexcept
         {
             return valid();
         }
 
+        /// Returns true for the placeholder description.
         [[nodiscard]] static constexpr bool valid() noexcept
         {
             return true;
@@ -297,6 +315,9 @@ namespace hpx::threads {
     ///                   of hpx#exception.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT threads::thread_description
     get_thread_description(thread_id_type const& id, error_code& ec = throws);
+
+    /// The functions set_thread_description and set_thread_lco_description
+    /// change the description of a thread and return the one it had before.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT threads::thread_description
     set_thread_description(thread_id_type const& id,
         threads::thread_description const& desc = threads::thread_description(),

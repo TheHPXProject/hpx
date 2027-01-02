@@ -23,7 +23,8 @@ changed.
     hpx thread info <id>      the data of one HPX thread
     hpx thread <id>           show HPX thread <id> in the selected OS thread
                               from frame #1 on (bt, frame, up, ... then work
-                              on its stack)
+                              on its stack; a later frame if the OS thread's
+                              newest frames are inlined)
     hpx thread restore        show the OS thread's own stack again
     hpx bt <id> [n]           backtrace of HPX thread <id>
     hpx bt all [state] [n]    backtraces of all HPX threads (only those in
@@ -60,6 +61,11 @@ HPX_X86_64_CONTEXT = {
 # callee-saved registers (not d8 to d15).
 AARCH64_SAVED_REGISTERS = frozenset("x%d" % i for i in range(19, 31))
 
+# On riscv64 jump_fcontext saves fs0 to fs11, s0 to s11 and ra, and ra once
+# more as the address to continue at; the stack is shown with the general
+# purpose callee-saved registers (s0 to s11) and ra, not fs0 to fs11.
+RISCV64_SAVED_REGISTERS = frozenset(["ra"] + ["s%d" % i for i in range(12)])
+
 # hpx::threads::thread_schedule_state (libs/core/thread_support/include/hpx/
 # thread_support/thread_enums.hpp), in the upper 8 bits of the thread's state
 SCHEDULE_STATES = ["unknown", "active", "pending", "suspended", "depleted",
@@ -76,6 +82,9 @@ def arch_name():
         return "aarch64"
     if "x86-64" in name or "x86_64" in name:
         return "x86_64"
+    if "riscv" in name:
+        # gdb calls it riscv:rv64; HPX runs only on 64-bit RISC-V
+        return "riscv64"
     return name
 
 
@@ -126,9 +135,21 @@ def children(value):
     """The elements of a standard container."""
     vis = gdb.default_visualizer(value)
     if vis is not None and hasattr(vis, "children"):
-        for _, child in vis.children():
-            yield child
-        return
+        # The printers of the standard library look up the types of their
+        # nodes, e.g. std::__detail::_Hash_node<T, false> for an unordered
+        # set. Debug information doesn't always have them (libstdc++ 13 with
+        # gcc 13, RelWithDebInfo), and then the printer fails at its first
+        # element. Collect all elements first, so that a printer that fails
+        # leaves nothing half done, and walk libstdc++'s members below
+        # instead.
+        try:
+            elements = [child for _, child in vis.children()]
+        except gdb.error:
+            elements = None
+        if elements is not None:
+            for child in elements:
+                yield child
+            return
     tname = type_name(value.type)
     if tname.startswith("std::vector<"):
         begin = value["_M_impl"]["_M_start"]
@@ -522,6 +543,80 @@ def _parse_aarch64(lines):
     return {"regs": regs, "pc": pc - base, "sp": sp}
 
 
+def _parse_riscv64(lines):
+    """The layout of Boost.Context's jump_fcontext for riscv64
+    (jump_riscv64_sysv_elf_gas.S): it makes room on the stack (addi sp,sp,-N),
+    saves the registers there (sd, fsd), keeps the stack pointer as the
+    fcontext (mv a2,sp), switches to the other context's stack (mv sp,a0),
+    loads its registers and the address to continue at (ld a2,off(sp)), frees
+    the room (addi sp,sp,N) and jumps (jr a2)."""
+    regs, pc, sp = {}, None, None
+    cur, base, switched = 0, None, False
+    loaded = {}
+    # x8 is both s0 and fp; the disassembler may use either name
+    alias = {"fp": "s0"}
+    # the stack adjustment: older disassemblers (e.g. gdb 13) print addi with
+    # an immediate as add, and the compressed form may show as c.addi16sp
+    adjust = ("addi", "add", "c.addi16sp", "c.addi")
+    adjusted = [False, False]
+    for line in lines:
+        ins = line.split(None, 1)
+        if not ins:
+            continue
+        op, args = ins[0], (ins[1] if len(ins) > 1 else "")
+        args = args.split("#")[0].replace(" ", "")
+        if not switched:
+            m = re.fullmatch(r"sp,(?:sp,)?(-?0x[0-9a-f]+|-?\d+)", args)
+            if op in adjust and m:
+                cur += _number(m.group(1))
+                adjusted[0] = True
+                continue
+            m = re.fullmatch(r"(\w+),(-?0x[0-9a-f]+|-?\d+)?\(sp\)", args)
+            if op in ("sd", "c.sdsp") and m:
+                r = alias.get(m.group(1), m.group(1))
+                off = cur + _number(m.group(2) or "0")
+                if r == "ra" and "ra" in regs:
+                    # ra a second time: the address to continue at
+                    pc = off
+                else:
+                    regs[r] = off
+                continue
+            if op == "mv" and re.fullmatch(r"\w+,sp", args):
+                # the fcontext: the stack pointer after saving
+                base = cur
+                continue
+            if op == "mv" and re.fullmatch(r"sp,\w+", args):
+                switched, cur = True, 0
+            continue
+        m = re.fullmatch(r"(\w+),(-?0x[0-9a-f]+|-?\d+)?\(sp\)", args)
+        if op in ("ld", "c.ldsp") and m:
+            loaded[alias.get(m.group(1), m.group(1))] = \
+                cur + _number(m.group(2) or "0")
+            continue
+        m = re.fullmatch(r"sp,(?:sp,)?(-?0x[0-9a-f]+|-?\d+)", args)
+        if op in adjust and m:
+            cur += _number(m.group(1))
+            adjusted[1] = True
+            continue
+        if op in ("jr", "jalr", "c.jr") or (op == "ret" and not args):
+            # the address jumped to was loaded from the other context, at the
+            # offset where this one saved its own (pc, from the second ra)
+            target = args.split(",")[-1].split("(")[0] if args else "ra"
+            if pc is None and target in loaded and base is not None:
+                # loaded counts from the fcontext, pc from before saving
+                pc = loaded[target] + base
+            sp = cur
+            break
+    # without the stack adjustments the offsets and the stack pointer would be
+    # wrong: a layout that isn't understood is rejected, not guessed
+    if base is None or pc is None or sp is None or not regs or \
+            not all(adjusted) or sp <= 0:
+        return None
+    regs = {r: off - base for r, off in regs.items()
+            if r in RISCV64_SAVED_REGISTERS}
+    return {"regs": regs, "pc": pc - base, "sp": sp}
+
+
 def _jump_fcontext_address():
     try:
         sym = gdb.lookup_global_symbol("jump_fcontext") or \
@@ -579,6 +674,8 @@ def fcontext_layout():
             layout = _parse_x86_64(lines)
         elif arch == "aarch64":
             layout = _parse_aarch64(lines)
+        elif arch == "riscv64":
+            layout = _parse_riscv64(lines)
     except gdb.error:
         layout = None
     if layout is None:
@@ -609,16 +706,20 @@ if _FrameId is None:
 class HpxThreadUnwinder(gdb.unwinder.Unwinder):
     """Shows a suspended HPX thread in an OS thread without changing any
     register (which a core file doesn't allow): the OS thread's newest frame
-    (#0) stays, its caller (#1 on) is the HPX thread's stack, with the
-    registers the thread's context switch saved."""
+    (#0, with the frames inlined into it) stays, its caller (#1 on) is the HPX
+    thread's stack, with the registers the thread's context switch saved."""
 
     def __init__(self):
         super().__init__("hpx-thread")
         self.os_thread = None    # (inferior number, thread number)
         self.values = None       # register name: value
+        # the level of the OS thread's newest frame that isn't inlined: gdb
+        # unwinds only real frames, and inlined frames above one (a libc
+        # with debug information inlines its futex wait, for one) come first
+        self.level = 0
 
     def __call__(self, pending_frame):
-        if self.values is None or pending_frame.level() != 0:
+        if self.values is None or pending_frame.level() != self.level:
             return None
         current = gdb.selected_thread()
         if current is None or \
@@ -655,26 +756,46 @@ class State:
         values[pc_name] = read_word(start + layout["pc"])
         values[sp_name] = start + layout["sp"]
         current = gdb.selected_thread()
+        # the OS thread's own frames, without the overlay, to find its
+        # newest real frame
+        self.unwinder.values = None
+        gdb.invalidate_cached_frames()
+        level = 0
+        frame = gdb.newest_frame()
+        while frame is not None and frame.type() == gdb.INLINE_FRAME:
+            level += 1
+            frame = frame.older()
+        self.unwinder.level = level
         self.unwinder.os_thread = (current.inferior.num, current.num)
         self.unwinder.values = values
         gdb.invalidate_cached_frames()
 
+    def top_level(self):
+        """The level of the HPX thread's top frame: the caller of the OS
+        thread's newest real frame (#1 unless inlined frames come first)."""
+        return self.unwinder.level + 1
+
     def confirm(self, thread):
-        """Raises if frame #1 of the selected OS thread isn't the HPX
-        thread's top frame (the unwinder 'hpx-thread' disabled, or another
-        unwinder in front of it)."""
+        """Raises if the frame at top_level() of the selected OS thread isn't
+        the HPX thread's top frame (the unwinder 'hpx-thread' disabled, or
+        another unwinder in front of it)."""
         pc_name = "rip" if arch_name() == "x86_64" else "pc"
+        top = self.top_level()
         try:
-            caller = gdb.newest_frame().older()
+            caller = gdb.newest_frame()
+            for _ in range(top):
+                if caller is None:
+                    break
+                caller = caller.older()
             ok = caller is not None and \
                 caller.pc() == self.unwinder.values[pc_name]
         except gdb.error:
             ok = False
         if not ok:
             raise gdb.GdbError(
-                "the stack of HPX thread 0x%x is unavailable: frame #1 isn't "
+                "the stack of HPX thread 0x%x is unavailable: frame #%d isn't "
                 "its frame (is the unwinder 'hpx-thread' enabled? see 'info "
-                "unwinder')" % thread.addr)
+                "unwinder')" % (thread.addr, top))
 
     def saved(self):
         """what is shown now and the selected frame's level, for
@@ -683,12 +804,16 @@ class State:
             level = gdb.selected_frame().level()
         except gdb.error:
             level = None
-        return self.unwinder.os_thread, self.unwinder.values, level
+        # (the unwind level belongs to the OS thread shown, it is saved with
+        # it)
+        return (self.unwinder.os_thread, self.unwinder.values,
+                self.unwinder.level, level)
 
     def reinstate(self, saved):
         """shows again what saved() saw, and selects the frame of the same
         level (invalidating the frames selects frame #0) if it's there"""
-        self.unwinder.os_thread, self.unwinder.values, level = saved
+        (self.unwinder.os_thread, self.unwinder.values, self.unwinder.level,
+         level) = saved
         gdb.invalidate_cached_frames()
         if not level:
             return
@@ -707,6 +832,7 @@ class State:
             return
         self.unwinder.values = None
         self.unwinder.os_thread = None
+        self.unwinder.level = 0
         gdb.invalidate_cached_frames()
 
 
@@ -856,7 +982,8 @@ class HpxThreadCmd(gdb.Command):
     """hpx thread <id>: show the suspended HPX thread <id> (its thread_data
 address) in the selected OS thread: frame #0 stays the OS thread's own frame,
 from frame #1 on bt, frame, up, info locals and so on work on the HPX thread's
-stack. 'hpx thread restore' shows the OS thread's own stack again (continuing
+stack (from a later frame if frames are inlined into the OS thread's newest
+one). 'hpx thread restore' shows the OS thread's own stack again (continuing
 the program does that too)."""
 
     def __init__(self):
@@ -875,19 +1002,24 @@ the program does that too)."""
             return
         # everything that can fail before the overlay is shown, or inside
         # the rollback block
-        message = "HPX thread 0x%x (%s) in OS thread %d from frame #1 on " \
-            "(frame #0 is the OS thread's own), 'hpx thread restore' to " \
-            "go back\n" % (thread.addr, thread.description(),
-                           gdb.selected_thread().num)
+        # (read before the overlay is shown: a failure leaves the view as it
+        # was)
+        description = thread.description()
+        os_thread = gdb.selected_thread().num
         saved = state.saved()
         try:
             state.load(thread)
             state.confirm(thread)
-            frame = gdb.execute("frame 1", to_string=True)
+            top = state.top_level()
+            # (hex, so that 'set input-radix' doesn't change it)
+            frame = gdb.execute("frame 0x%x" % top, to_string=True)
         except BaseException:
             state.reinstate(saved)
             raise
-        gdb.write(message + frame)
+        gdb.write("HPX thread 0x%x (%s) in OS thread %d from frame #%d on "
+                  "(the frames before it are the OS thread's own), 'hpx "
+                  "thread restore' to go back\n%s" % (
+                      thread.addr, description, os_thread, top, frame))
 
 
 class HpxThreadRestore(gdb.Command):
@@ -939,16 +1071,17 @@ e.g. suspended or pending) that have a stack to show."""
             # starts at #1
             # no frame filter may hide frame #1, and the count is hex so
             # that 'set input-radix' doesn't change it
-            out = gdb.execute("bt -no-filters 0x%x" % (frames + 1),
+            top = state.top_level()
+            out = gdb.execute("bt -no-filters 0x%x" % (frames + top),
                               to_string=True)
             lines = out.splitlines()
             start = next((i for i, line in enumerate(lines)
-                          if line.startswith("#1 ")), None)
+                          if line.startswith("#%d " % top)), None)
             if start is None:
                 # gdb's own message, if any, follows frame #0
                 gdb.write("no frame of HPX thread 0x%x found\n" % thread.addr)
                 rest = [line for line in lines
-                        if not line.startswith("#0 ")]
+                        if not re.match(r"#[0-9]+ ", line)]
                 if rest:
                     gdb.write("\n".join(rest) + "\n")
             else:

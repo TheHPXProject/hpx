@@ -6,8 +6,11 @@
 
 #include <hpx/init.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <iostream>
+#include <iterator>
+#include <list>
 #include <string>
 #include <vector>
 
@@ -83,12 +86,73 @@ void test_stable_partition_moves()
     }
 }
 
+///////////////////////////////////////////////////////////////////////////////
+// The elements in front of the first one that doesn't satisfy the predicate
+// are already in place and must not be moved onto themselves: this leaves a
+// std::string empty. The strings are long enough to be allocated on the heap.
+template <typename Container, typename StablePartition>
+void test_stable_partition_strings(StablePartition&& stable_partition)
+{
+    auto const pred = [](std::string const& s) { return s[0] < 'm'; };
+    auto const make = [](std::string const& keys) {
+        Container c;
+        std::size_t index = 0;
+        for (char const key : keys)
+        {
+            // the index tells elements with the same key apart
+            c.push_back(std::string(40, key) + std::to_string(index++));
+        }
+        return c;
+    };
+
+    // leading matches, all match, none match, one element, empty, repeated
+    // keys
+    for (std::string const keys :
+        {"abxcy", "abc", "xyz", "a", "x", "", "aabbxaxbyab"})
+    {
+        Container c = make(keys);
+        Container expected = make(keys);
+        auto const expected_size = std::distance(expected.begin(),
+            std::stable_partition(expected.begin(), expected.end(), pred));
+
+        auto const result = stable_partition(c, pred);
+
+        HPX_TEST_EQ(std::distance(c.begin(), result), expected_size);
+        HPX_TEST_EQ(c.size(), expected.size());
+        HPX_TEST(
+            std::equal(c.begin(), c.end(), expected.begin(), expected.end()));
+    }
+}
+
+void test_stable_partition_strings()
+{
+    using namespace hpx::execution;
+    using vector_type = std::vector<std::string>;
+    using list_type = std::list<std::string>;
+
+    test_stable_partition_strings<vector_type>([](auto& c, auto pred) {
+        return hpx::stable_partition(c.begin(), c.end(), pred);
+    });
+    test_stable_partition_strings<vector_type>([](auto& c, auto pred) {
+        return hpx::stable_partition(seq, c.begin(), c.end(), pred);
+    });
+    test_stable_partition_strings<vector_type>([](auto& c, auto pred) {
+        return hpx::stable_partition(par, c.begin(), c.end(), pred);
+    });
+
+    // bidirectional iterators use the sequential version
+    test_stable_partition_strings<list_type>([](auto& c, auto pred) {
+        return hpx::stable_partition(par, c.begin(), c.end(), pred);
+    });
+}
+
 void stable_partition_test()
 {
     test_stable_partition<std::random_access_iterator_tag>();
     test_stable_partition<std::bidirectional_iterator_tag>();
 
     test_stable_partition_moves();
+    test_stable_partition_strings();
 }
 
 template <typename IteratorTag>

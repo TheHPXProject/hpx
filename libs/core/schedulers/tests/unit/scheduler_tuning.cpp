@@ -27,8 +27,11 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace policies = hpx::threads::policies;
@@ -37,8 +40,44 @@ using tuned_scheduler = policies::local_priority_tuned_scheduler<>;
 
 std::atomic<int> attached{0};
 
-struct test_tuner final : policies::scheduler_tuner
+// a tuner part with the given name, writing the given settings
+struct named_part : policies::scheduler_tuner_part
 {
+    named_part(std::string_view const name,
+        std::span<std::string_view const> const settings) noexcept
+      : name_(name)
+      , settings_(settings)
+    {
+    }
+
+    [[nodiscard]] std::string_view name() const noexcept override
+    {
+        return name_;
+    }
+
+    [[nodiscard]] std::span<std::string_view const> settings()
+        const noexcept override
+    {
+        return settings_;
+    }
+
+private:
+    std::string_view name_;
+    std::span<std::string_view const> settings_;
+};
+
+constexpr std::string_view steal_check_interval[] = {
+    "hpx.idle_backoff_steal_check_interval"};
+constexpr std::string_view wake_one_max_size[] = {
+    "hpx.scheduler_policy.wake_one_max_size"};
+
+struct test_tuner final : named_part
+{
+    test_tuner() noexcept
+      : named_part("test", steal_check_interval)
+    {
+    }
+
     void attach(policies::scheduler_tuning_parameters& parameters) override
     {
         ++attached;
@@ -190,6 +229,217 @@ void test_registry()
         caught = e.get_error() == hpx::error::bad_parameter;
     }
     HPX_TEST(caught);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+// The parts of a tuner, without a runtime: a part that adds the number of
+// threads it saw run to a setting of its own, and one that counts its updates
+// in another; each with a period of its own.
+constexpr std::string_view count_threads_settings[] = {"test.threads"};
+constexpr std::string_view count_updates_settings[] = {"test.updates"};
+
+struct count_threads_part final : named_part
+{
+    explicit count_threads_part(std::chrono::milliseconds const period)
+      : named_part("count-threads", count_threads_settings)
+      , period_(period)
+    {
+    }
+
+    void attach(policies::scheduler_tuning_parameters& parameters) override
+    {
+        id = parameters.find("test.threads");
+    }
+
+    [[nodiscard]] std::chrono::milliseconds period() const override
+    {
+        return period_;
+    }
+
+    void update(policies::scheduler_tuning_counters const& counters,
+        policies::scheduler_tuning_parameters& parameters) override
+    {
+        parameters.set_all(id,
+            parameters.get<std::uint32_t>(id) +
+                counters.get(0, policies::scheduler_counter::run_unknown));
+    }
+
+    std::chrono::milliseconds const period_;
+    std::size_t id = policies::scheduler_tuning_parameters::npos;
+};
+
+struct count_updates_part final : named_part
+{
+    explicit count_updates_part(std::chrono::milliseconds const period)
+      : named_part("count-updates", count_updates_settings)
+      , period_(period)
+    {
+    }
+
+    void attach(policies::scheduler_tuning_parameters& parameters) override
+    {
+        id = parameters.find("test.updates");
+    }
+
+    [[nodiscard]] std::chrono::milliseconds period() const override
+    {
+        return period_;
+    }
+
+    void update(policies::scheduler_tuning_counters const&,
+        policies::scheduler_tuning_parameters& parameters) override
+    {
+        parameters.set_all(id, parameters.get<std::uint32_t>(id) + 1);
+    }
+
+    std::chrono::milliseconds const period_;
+    std::size_t id = policies::scheduler_tuning_parameters::npos;
+};
+
+// sees the settings as the other parts decided them in after_update
+struct watch_part final : named_part
+{
+    watch_part()
+      : named_part("watch", {})
+    {
+    }
+
+    void after_update(policies::scheduler_tuning_counters const&,
+        policies::scheduler_tuning_parameters const& parameters) override
+    {
+        seen.push_back({parameters.get<std::uint32_t>(
+                            parameters.find("test.threads")),
+            parameters.get<std::uint32_t>(parameters.find("test.updates"))});
+    }
+
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> seen;
+};
+
+// the settings each after_update saw, for the parts named in the given
+// order, over 10 updates
+std::vector<std::pair<std::uint32_t, std::uint32_t>> run_parts(
+    std::vector<std::string> const& order)
+{
+    std::vector<std::unique_ptr<policies::scheduler_tuner_part>> parts;
+    watch_part* watch = nullptr;
+    for (std::string const& name : order)
+    {
+        if (name == "count-threads")
+        {
+            parts.push_back(std::make_unique<count_threads_part>(
+                std::chrono::milliseconds(10)));
+        }
+        else if (name == "count-updates")
+        {
+            // every third update of the tuner (29 ms is nearer to 30 than
+            // to 20)
+            parts.push_back(std::make_unique<count_updates_part>(
+                std::chrono::milliseconds(29)));
+        }
+        else
+        {
+            auto part = std::make_unique<watch_part>();
+            watch = part.get();
+            parts.push_back(HPX_MOVE(part));
+        }
+    }
+
+    policies::scheduler_tuner tuner(HPX_MOVE(parts));
+    policies::scheduler_tuning_parameters parameters(1);
+    parameters.add("test.threads", 0u, 1000000u, false, 0u);
+    parameters.add("test.updates", 0u, 1000000u, false, 0u);
+    tuner.attach(parameters);
+    HPX_TEST_EQ(tuner.update_period().count(), 10);
+
+    policies::scheduler_tuning_counters counters(1);
+    for (int i = 0; i != 10; ++i)
+    {
+        counters.add(0, policies::scheduler_counter::run_unknown, 5);
+        tuner.update(counters, parameters);
+    }
+    HPX_TEST(watch != nullptr);
+    return watch->seen;
+}
+
+void test_parts()
+{
+    // the parts give the same result in any order, and after_update sees
+    // what all of them decided in the update
+    auto const seen = run_parts({"count-threads", "count-updates", "watch"});
+    HPX_TEST_EQ(seen.size(), std::size_t(10));
+    HPX_TEST(seen == run_parts({"watch", "count-updates", "count-threads"}));
+    HPX_TEST(seen == run_parts({"count-updates", "watch", "count-threads"}));
+
+    // the counters only grow: 5, 15, 30, ... after the first updates
+    HPX_TEST_EQ(seen[0].first, 5u);
+    HPX_TEST_EQ(seen[1].first, 15u);
+    // count-updates decides at every third update
+    HPX_TEST_EQ(seen[1].second, 0u);
+    HPX_TEST_EQ(seen[2].second, 1u);
+    HPX_TEST_EQ(seen[9].second, 3u);
+
+    // two parts can't write the same setting
+    bool caught = false;
+    try
+    {
+        std::vector<std::unique_ptr<policies::scheduler_tuner_part>> parts;
+        parts.push_back(std::make_unique<count_threads_part>(
+            std::chrono::milliseconds(10)));
+        parts.push_back(std::make_unique<count_threads_part>(
+            std::chrono::milliseconds(20)));
+        policies::scheduler_tuner tuner(HPX_MOVE(parts));
+    }
+    catch (hpx::exception const& e)
+    {
+        caught = e.get_error() == hpx::error::bad_parameter;
+    }
+    HPX_TEST(caught);
+
+    // a tuner without a part with a period never updates
+    policies::scheduler_tuner tuner;
+    policies::scheduler_tuning_parameters parameters(1);
+    tuner.attach(parameters);
+    HPX_TEST_EQ(tuner.update_period().count(), 0);
+}
+
+// create_scheduler_tuner takes a comma separated list of part names
+void test_part_list()
+{
+    policies::register_scheduler_tuner_part(
+        "count-threads", [](policies::scheduler_tuner_context const&) {
+            return std::make_unique<count_threads_part>(
+                std::chrono::milliseconds(10));
+        });
+    policies::register_scheduler_tuner_part(
+        "count-threads-too", [](policies::scheduler_tuner_context const&) {
+            return std::make_unique<count_threads_part>(
+                std::chrono::milliseconds(10));
+        });
+
+    HPX_TEST(policies::create_scheduler_tuner("")->parts().empty());
+    HPX_TEST(policies::create_scheduler_tuner("static")->parts().empty());
+    HPX_TEST_EQ(policies::create_scheduler_tuner(" null , count-threads ")
+                    ->parts()
+                    .size(),
+        std::size_t(2));
+    HPX_TEST(policies::create_scheduler_tuner("count-threads,null")
+                 ->find<count_threads_part>() != nullptr);
+
+    auto const fails = [](std::string_view const names) {
+        try
+        {
+            [[maybe_unused]] auto tuner =
+                policies::create_scheduler_tuner(names);
+        }
+        catch (hpx::exception const& e)
+        {
+            return e.get_error() == hpx::error::bad_parameter;
+        }
+        return false;
+    };
+    HPX_TEST(fails("null,null"));
+    HPX_TEST(fails("count-threads,count-threads-too"));
+    HPX_TEST(fails("null,no_such_part"));
 }
 
 void test_float_clamping()
@@ -351,15 +601,20 @@ void test_concurrent_set_all_get()
 std::atomic<std::uint32_t> wake_one_max_size_target{0};
 std::atomic<std::uint32_t> wake_one_max_size_applied{0};
 
-struct wake_size_tuner final : policies::scheduler_tuner
+struct wake_size_tuner final : named_part
 {
+    wake_size_tuner() noexcept
+      : named_part("wake_size", wake_one_max_size)
+    {
+    }
+
     void attach(policies::scheduler_tuning_parameters& parameters) override
     {
         id = parameters.find("hpx.scheduler_policy.wake_one_max_size");
         HPX_TEST_NEQ(id, policies::scheduler_tuning_parameters::npos);
     }
 
-    [[nodiscard]] std::chrono::milliseconds update_period() const override
+    [[nodiscard]] std::chrono::milliseconds period() const override
     {
         return std::chrono::milliseconds(1);
     }
@@ -655,8 +910,13 @@ int test_wake_one_unsized_off()
 }
 
 // a tuner that sets the largest size in attach, and never updates
-struct attach_wake_size_tuner final : policies::scheduler_tuner
+struct attach_wake_size_tuner final : named_part
 {
+    attach_wake_size_tuner() noexcept
+      : named_part("attach_wake_size", wake_one_max_size)
+    {
+    }
+
     void attach(policies::scheduler_tuning_parameters& parameters) override
     {
         std::size_t const id =
@@ -683,6 +943,8 @@ int main(int argc, char* argv[])
 {
     test_storage();
     test_registry();
+    test_parts();
+    test_part_list();
     test_float_clamping();
     test_add_setting_errors();
     test_concurrent_set_all_get();
@@ -699,7 +961,7 @@ int main(int argc, char* argv[])
     }
 
     {
-        policies::register_scheduler_tuner(
+        policies::register_scheduler_tuner_part(
             "test", [](policies::scheduler_tuner_context const&) {
                 return std::make_unique<test_tuner>();
             });
@@ -712,7 +974,7 @@ int main(int argc, char* argv[])
     }
 
     {
-        policies::register_scheduler_tuner(
+        policies::register_scheduler_tuner_part(
             "wake_size", [](policies::scheduler_tuner_context const&) {
                 return std::make_unique<wake_size_tuner>();
             });
@@ -729,7 +991,7 @@ int main(int argc, char* argv[])
     }
 
     {
-        policies::register_scheduler_tuner(
+        policies::register_scheduler_tuner_part(
             "attach_wake_size", [](policies::scheduler_tuner_context const&) {
                 return std::make_unique<attach_wake_size_tuner>();
             });

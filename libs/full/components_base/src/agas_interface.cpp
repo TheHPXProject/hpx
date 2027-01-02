@@ -1,5 +1,5 @@
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
-//  Copyright (c) 2007-2022 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -69,6 +70,12 @@ namespace hpx::agas {
         return detail::unregister_name_async(name);
     }
 
+    hpx::future<bool> unregister_name(
+        std::string const& name, hpx::id_type const& expected)
+    {
+        return detail::unregister_name_if_equals_async(name, expected);
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     hpx::future<hpx::id_type> resolve_name(std::string const& name)
     {
@@ -79,6 +86,12 @@ namespace hpx::agas {
         launch::sync_policy, std::string const& name, error_code& ec)
     {
         return detail::resolve_name(name, ec);
+    }
+
+    std::string get_locality_name(
+        launch::sync_policy, hpx::id_type const& locality, error_code& ec)
+    {
+        return detail::get_locality_name(locality, ec);
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -294,7 +307,7 @@ namespace hpx::agas {
 
     ///////////////////////////////////////////////////////////////////////////
 #if defined(HPX_HAVE_NETWORKING)
-    parcelset::endpoints_type const& resolve_locality(
+    std::shared_ptr<parcelset::endpoints_type const> resolve_locality(
         naming::gid_type const& gid, error_code& ec)
     {
         return detail::resolve_locality(gid, ec);
@@ -374,12 +387,23 @@ namespace hpx::agas {
         return detail::end_migration(id);
     }
 
+    bool end_migration(hpx::id_type const& id, naming::address const& addr)
+    {
+        return detail::end_migration_with_address(id, addr);
+    }
+
     hpx::future<void> mark_as_migrated(naming::gid_type const& gid,
         hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,
         bool expect_to_be_marked_as_migrating)
     {
         return detail::mark_as_migrated(
             gid, HPX_MOVE(f), expect_to_be_marked_as_migrating);
+    }
+
+    bool mark_as_migrated(naming::gid_type const& gid, naming::address_type lva,
+        hpx::move_only_function<bool()>&& f)
+    {
+        return detail::mark_as_migrated_with_lva(gid, lva, HPX_MOVE(f));
     }
 
     std::pair<bool, components::pinned_ptr> was_object_migrated(

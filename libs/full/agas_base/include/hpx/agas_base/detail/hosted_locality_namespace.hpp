@@ -52,6 +52,9 @@ namespace hpx::agas::detail {
 
         bool free(naming::gid_type const& locality) override;
 
+        void release_name(naming::gid_type const& locality) override;
+        std::string get_name(naming::gid_type const& locality) override;
+
         std::vector<std::uint32_t> localities() override;
 
         parcelset::endpoints_type resolve_locality(

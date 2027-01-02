@@ -13,6 +13,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx {
@@ -153,12 +155,14 @@ namespace hpx {
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -197,9 +201,19 @@ namespace hpx::parallel {
             // Check  the special conditions
             if (nth == first)
             {
-                RandomIt it = detail::min_element<RandomIt>().call(
-                    hpx::execution::seq, first, end, HPX_FORWARD(Compare, comp),
-                    HPX_FORWARD(Proj, proj));
+                RandomIt it = first;
+                if constexpr (std::copyable<std::iter_value_t<RandomIt>>)
+                {
+                    it = detail::min_element<RandomIt>().call(
+                        hpx::execution::seq, first, end,
+                        HPX_FORWARD(Compare, comp), HPX_FORWARD(Proj, proj));
+                }
+                else
+                {
+                    // (detail::min_element copies the elements)
+                    it = std::min_element(
+                        first, end, wrapped_comp_type(comp, proj));
+                }
 
                 if (it != first)
                 {
@@ -244,6 +258,8 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename Iter>
         struct nth_element : algorithm<nth_element<Iter>, Iter>
         {
+            // (the elements are written by partition, which takes care of those
+            // that share memory, and by the calling thread)
             constexpr nth_element() noexcept
               : algorithm<nth_element, Iter>("nth_element")
             {
@@ -298,20 +314,24 @@ namespace hpx::parallel {
                                 return last_iter;
                             }
 
-                            while (begin != last_iter)
+                            // the loop narrows down last_iter, return the
+                            // end of the input range
+                            RandomIt return_last = last_iter;
+
+                            // a range of one element is already in place,
+                            // and pivot9 needs at least two
+                            while (last_iter - begin > 1)
                             {
                                 detail::pivot9(begin, last_iter, comp);
 
                                 RandomIt partition_iter =
                                     hpx::parallel::detail::partition<RandomIt>()
-                                        .sequential(
-                                            hpx::execution::seq, begin + 1,
-                                            last_iter,
-                                            [val = *begin, &comp](
-                                                auto const& elem) {
-                                                return HPX_INVOKE(
-                                                    comp, elem, val);
-                                            },
+                                        .sequential(hpx::execution::seq,
+                                            begin + 1, last_iter,
+                                            before_pivot<RandomIt,
+                                                wrapped_comp_type>{
+                                                pivot_element<RandomIt>(begin),
+                                                comp},
                                             hpx::identity_v);
 
                                 --partition_iter;
@@ -338,7 +358,7 @@ namespace hpx::parallel {
                                 }
                             }
 
-                            return last_iter;
+                            return return_last;
                         });
                 }
                 else
@@ -365,19 +385,20 @@ namespace hpx::parallel {
 
                         auto comp = wrapped_comp_type(
                             HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
-                        while (first != last_iter)
+                        // a range of one element is already in place, and
+                        // pivot9 needs at least two
+                        while (last_iter - first > 1)
                         {
                             detail::pivot9(first, last_iter, comp);
 
                             partition_iter =
                                 hpx::parallel::detail::partition<RandomIt>()
-                                    .call(
-                                        policy(hpx::execution::non_task),
+                                    .call(policy(hpx::execution::non_task),
                                         first + 1, last_iter,
-                                        [val = *first, &comp](
-                                            auto const& elem) {
-                                            return HPX_INVOKE(comp, elem, val);
-                                        },
+                                        before_pivot<RandomIt,
+                                            wrapped_comp_type>{
+                                            pivot_element<RandomIt>(first),
+                                            comp},
                                         hpx::identity_v);
 
                             --partition_iter;

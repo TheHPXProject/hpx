@@ -17,7 +17,7 @@ get support for using HPX.
 
 ### Reporting security issues and vulnerabilities
 
-Please send us an [email](info@stellar-group.org) describing the issue. See our
+Please send us an [email](mailto:info@stellar-group.org) describing the issue. See our
 [security policy](https://github.com/TheHPXProject/hpx/blob/master/.github/SECURITY.md)
 for details.
 

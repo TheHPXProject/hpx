@@ -122,3 +122,6 @@
 #include <simd>
 #endif
 #endif
+
+// Headers that HPX's modules have listed as THIRD_PARTY_HEADERS
+@module_third_party_headers@

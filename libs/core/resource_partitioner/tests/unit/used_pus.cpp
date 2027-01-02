@@ -1,4 +1,4 @@
-//  Copyright (c) 2017 Hartmut Kaiser
+//  Copyright (c) 2017-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -17,6 +17,9 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+// the number of processing units the main thread may run on
+std::size_t main_thread_pus = 0;
 
 int hpx_main()
 {
@@ -41,6 +44,14 @@ int hpx_main()
     {
         HPX_TEST_EQ(rp.get_num_worker_cores(),
             (std::min) (num_workers, topo.get_number_of_cores()));
+
+        // the worker threads aren't bound: this one may run wherever the main
+        // thread may
+        if (main_thread_pus > 1)
+        {
+            HPX_TEST_EQ(
+                hpx::threads::count(topo.get_cpubind_mask()), main_thread_pus);
+        }
     }
     else
     {
@@ -62,6 +73,9 @@ int hpx_main()
 
 int main(int argc, char* argv[])
 {
+    main_thread_pus =
+        hpx::threads::count(hpx::threads::create_topology().get_cpubind_mask());
+
     hpx::local::init_params init_args;
     init_args.cfg = {"hpx.os_threads=" +
         std::to_string(((std::min) (std::size_t(4),

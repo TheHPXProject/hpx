@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2023 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <iostream>
 #include <string>
+#include <vector>
 
 #include <asio/io_context.hpp>
 #include <asio/ip/tcp.hpp>
@@ -19,6 +20,22 @@
 namespace hpx::util {
 
     std::string map_hostnames::map(
+        std::string const& host_name, std::uint16_t port) const
+    {
+        // A single host name is mapped as it always was. A list is mapped
+        // entry by entry: each entry is the name of this host on one network.
+        if (host_name.find(',') == std::string::npos)
+            return map_one(host_name, port);
+
+        std::vector<std::string> addresses = split_address_list(host_name);
+        for (std::string& address : addresses)
+        {
+            address = map_one(HPX_MOVE(address), port);
+        }
+        return join_address_list(addresses);
+    }
+
+    std::string map_hostnames::map_one(
         std::string host_name, std::uint16_t port) const
     {
         if (host_name == "localhost")

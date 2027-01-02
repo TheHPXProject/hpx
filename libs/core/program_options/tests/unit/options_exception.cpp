@@ -255,6 +255,52 @@ void test_missing_value()
     }
 }
 
+void test_invalid_value_with_placeholder()
+{
+    options_description desc;
+    desc.add_options()("number", value<int>(), "an integer");
+
+    char const* cmdline[] = {"program", "--number", "%value%"};
+    variables_map vm;
+
+    try
+    {
+        store(parse_command_line(sizeof(cmdline) / sizeof(char const*),
+                  const_cast<char**>(cmdline), desc),
+            vm);
+        notify(vm);
+        HPX_TEST(false);
+    }
+    catch (invalid_option_value& e)
+    {
+        HPX_TEST_EQ(e.kind(), validation_error::invalid_option_value);
+        HPX_TEST_EQ(string(e.what()),
+            "the argument ('%value%') for option '--number' is invalid");
+    }
+}
+
+void test_unknown_option_with_placeholder()
+{
+    options_description desc;
+    desc.add_options()("number", value<int>(), "an integer");
+
+    char const* cmdline[] = {"program", "--%canonical_option%"};
+    variables_map vm;
+
+    try
+    {
+        store(parse_command_line(sizeof(cmdline) / sizeof(char const*),
+                  const_cast<char**>(cmdline), desc),
+            vm);
+        HPX_TEST(false);
+    }
+    catch (unknown_option& e)
+    {
+        HPX_TEST_EQ(
+            string(e.what()), "unrecognized option '--%canonical_option%'");
+    }
+}
+
 int main(int /*ac*/, char** /*av*/)
 {
     test_ambiguous();
@@ -266,6 +312,8 @@ int main(int /*ac*/, char** /*av*/)
     test_multiple_occurrences_with_different_names();
     test_multiple_occurrences_with_non_key_names();
     test_missing_value();
+    test_invalid_value_with_placeholder();
+    test_unknown_option_with_placeholder();
 
     return hpx::util::report_errors();
 }

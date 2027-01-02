@@ -1,6 +1,6 @@
 //  Copyright (c) 2006, Giovanni P. Deretta
 //  Copyright (c) 2007 Robert Perricone
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2011 Bryce Adelstein-Lelbach
 //  Copyright (c) 2013-2016 Thomas Heller
 //  Copyright (c) 2017 Christopher Taylor
@@ -20,6 +20,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/coroutines/detail/get_stack_pointer.hpp>
 #include <hpx/coroutines/detail/posix_utility.hpp>
+#include <hpx/coroutines/detail/stack_counters.hpp>
 #include <hpx/coroutines/detail/swap_context.hpp>
 #include <hpx/coroutines/signal_handler_debugging.hpp>
 #include <hpx/modules/debugging.hpp>
@@ -102,11 +103,18 @@ namespace hpx::threads::coroutines {
     inline constexpr std::size_t const coroutine_stackoverflow_addr_epsilon =
         1000UL;
 
-    static inline void check_coroutine_stack_overflow(
-        siginfo_t* infoptr, void* ctxptr)
+    // Returns whether the fault reported by a SIGSEGV is a stack overflow of
+    // the coroutine running on this thread. It only reads the signal context,
+    // which is safe in a signal handler.
+    static inline bool is_coroutine_stack_overflow(
+        siginfo_t const* infoptr, void const* ctxptr) noexcept
     {
-        ucontext_t* uc_ctx = static_cast<ucontext_t*>(ctxptr);
-        char* sigsegv_ptr = static_cast<char*>(infoptr->si_addr);
+        // a SIGSEGV sent by kill or pthread_kill has no faulting address
+        if (!is_signal_from_fault(infoptr))
+            return false;
+
+        auto const* uc_ctx = static_cast<ucontext_t const*>(ctxptr);
+        char const* sigsegv_ptr = static_cast<char const*>(infoptr->si_addr);
 
         // A stack overflow faults next to the stack pointer of the faulting
         // code (a push, a call or a store into a new frame), wherever the frame
@@ -117,8 +125,8 @@ namespace hpx::threads::coroutines {
 #else
         auto const sp = uc_ctx->uc_mcontext.gregs[REG_ESP];
 #endif
-        char* stk_ptr =
-            reinterpret_cast<char*>(static_cast<std::uintptr_t>(sp));
+        char const* stk_ptr =
+            reinterpret_cast<char const*>(static_cast<std::uintptr_t>(sp));
 
         std::ptrdiff_t addr_delta = (sigsegv_ptr > stk_ptr) ?
             (sigsegv_ptr - stk_ptr) :
@@ -126,72 +134,22 @@ namespace hpx::threads::coroutines {
 
         // faults that are not close to the stack pointer, like a null pointer
         // dereference, are not reported as a stack overflow
-        if (static_cast<size_t>(addr_delta) <
-            coroutine_stackoverflow_addr_epsilon)
-        {
-            // the address as 0x and all its hex digits, without std::cerr,
-            // which isn't safe to use in a signal handler
-            char address[2 + 2 * sizeof(sigsegv_ptr) + 1] = {'0', 'x'};
-            auto value = reinterpret_cast<std::uintptr_t>(sigsegv_ptr);
-            for (std::size_t i = 2 * sizeof(sigsegv_ptr); i != 0; --i)
-            {
-                address[1 + i] = "0123456789abcdef"[value & 0xf];
-                value >>= 4;
-            }
-            address[sizeof(address) - 1] = '\0';
-
-            write_on_terminate("Stack overflow in coroutine at address ");
-            write_on_terminate(address);
-            write_on_terminate(".\n\n");
-
-            write_on_terminate(
-                "Configure the hpx runtime to allocate a larger coroutine "
-                "stack size.\nUse the hpx.stacks.small_size, "
-                "hpx.stacks.medium_size,\nhpx.stacks.large_size, or "
-                "hpx.stacks.huge_size configuration\nflags to configure "
-                "coroutine stack sizes.\n\n");
-        }
+        return static_cast<size_t>(addr_delta) <
+            coroutine_stackoverflow_addr_epsilon;
     }
 
+    // This handler replaces the one of the runtime for SIGSEGV (see
+    // hpx::set_error_handlers), so it reports every fault, not only stack
+    // overflows. It runs on the alternate signal stack of the thread, as the
+    // coroutine stack has no room left after an overflow.
     static inline void sigsegv_handler(
         int signum, siginfo_t* infoptr, void* ctxptr)
     {
-        if (attach_debugger_on_sigv)
-        {
-            hpx::util::attach_debugger();
-        }
-
-        // The stack trace below may still block on a lock held by the
-        // faulting thread (for instance in malloc), end the process anyway
-        start_signal_handler_watchdog();
-
-        if (diagnostics_on_terminate)
-        {
-            if (exception_verbosity >= 2 && !build_string_on_terminate.empty())
-            {
-                write_on_terminate(build_string_on_terminate.c_str());
-                write_on_terminate("\n");
-            }
-
-#if defined(HPX_HAVE_STACKTRACES)
-            if (exception_verbosity >= 1)
-            {
-                std::string const trace = hpx::util::trace(trace_depth);
-                write_on_terminate("{stack-trace}: ");
-                write_on_terminate(trace.c_str());
-                write_on_terminate("\n");
-            }
-#endif
-
-            char const* reason = strsignal(signum);
-            write_on_terminate("{what}: ");
-            write_on_terminate(reason ? reason : "Unknown signal");
-            write_on_terminate("\n");
-
-            check_coroutine_stack_overflow(infoptr, ctxptr);
-
-            std::abort();
-        }
+        // Doesn't return. It does only what is safe in a signal handler: the
+        // fault may have happened while this thread held a lock (in malloc,
+        // in the logging), see signal_handler_debugging.hpp
+        terminate_on_signal(
+            signum, infoptr, is_coroutine_stack_overflow(infoptr, ctxptr));
     }
 #endif
 
@@ -406,13 +364,34 @@ namespace hpx::threads::coroutines::detail::lx {
                 return;
 
             HPX_ASSERT(m_stack);
-            if (posix::reset_stack(
-                    m_stack, static_cast<std::size_t>(m_stack_size)))
+            if (posix::reset_stack(m_stack,
+                    static_cast<std::size_t>(m_stack_size), m_stack_dirty))
             {
 #if defined(HPX_HAVE_COROUTINE_COUNTERS)
                 increment_stack_unbind_count();
 #endif
             }
+        }
+
+        // whether the stack waits for release_stack (unbind_on_reset=3)
+        bool stack_dirty() const noexcept
+        {
+            return m_stack_dirty;
+        }
+
+        // advise a dirty stack; the coroutine must not be running (a rebind
+        // clears the mark, so a suspended coroutine is never dirty)
+        bool release_stack() noexcept
+        {
+            if (!posix::release_stack(m_stack,
+                    static_cast<std::size_t>(m_stack_size), m_stack_dirty))
+            {
+                return false;
+            }
+#if defined(HPX_HAVE_COROUTINE_COUNTERS)
+            increment_stack_unbind_count();
+#endif
+            return true;
         }
 
         void rebind_stack()
@@ -424,6 +403,8 @@ namespace hpx::threads::coroutines::detail::lx {
 #if defined(HPX_HAVE_COROUTINE_COUNTERS)
             increment_stack_recycle_count();
 #endif
+            posix::rebind_dirty_stack(
+                m_stack, static_cast<std::size_t>(m_stack_size), m_stack_dirty);
 
             // On rebind, we initialize our stack to ensure a virgin stack
             // NOLINTNEXTLINE(bugprone-sizeof-expression)
@@ -447,42 +428,27 @@ namespace hpx::threads::coroutines::detail::lx {
                 context_size;
         }
 
-        using counter_type = std::atomic<std::int64_t>;
-
 #if defined(HPX_HAVE_COROUTINE_COUNTERS)
     private:
-        static counter_type& get_stack_unbind_counter() noexcept
-        {
-            static counter_type counter(0);
-            return counter;
-        }
-
-        static counter_type& get_stack_recycle_counter() noexcept
-        {
-            static counter_type counter(0);
-            return counter;
-        }
-
         static std::uint64_t increment_stack_unbind_count() noexcept
         {
-            return ++get_stack_unbind_counter();
+            return increment_stack_unbind_counter();
         }
 
         static std::uint64_t increment_stack_recycle_count() noexcept
         {
-            return ++get_stack_recycle_counter();
+            return increment_stack_recycle_counter();
         }
 
     public:
         static std::uint64_t get_stack_unbind_count(bool reset) noexcept
         {
-            return util::get_and_reset_value(get_stack_unbind_counter(), reset);
+            return read_stack_unbind_counter(reset);
         }
 
         static std::uint64_t get_stack_recycle_count(bool reset) noexcept
         {
-            return util::get_and_reset_value(
-                get_stack_recycle_counter(), reset);
+            return read_stack_recycle_counter(reset);
         }
 #endif
 
@@ -552,9 +518,10 @@ namespace hpx::threads::coroutines::detail::lx {
                 segv_stack.install();
 
                 std::memset(&action, '\0', sizeof(action));
-                // a second fault while printing the diagnostics ends the
-                // process instead of entering the handler again
-                action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND;
+                // A second fault waits for the reporting thread, or restores
+                // the default action for a fault on the thread that reports
+                // (see terminate_on_signal).
+                action.sa_flags = SA_SIGINFO | SA_ONSTACK;
                 action.sa_sigaction = &sigsegv_handler;
 
                 sigemptyset(&action.sa_mask);
@@ -605,6 +572,8 @@ namespace hpx::threads::coroutines::detail::lx {
 
         std::ptrdiff_t m_stack_size;
         void* m_stack;
+        // set when the stack waits for release_stack (unbind_on_reset=3)
+        bool m_stack_dirty = false;
 
 #if defined(HPX_HAVE_STACKOVERFLOW_DETECTION) &&                               \
     !defined(HPX_HAVE_ADDRESS_SANITIZER)

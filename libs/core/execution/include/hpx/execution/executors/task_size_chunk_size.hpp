@@ -97,34 +97,25 @@ namespace hpx::execution::experimental {
         hpx::chrono::steady_duration measure_iteration(
             Executor&&, F&& f, std::size_t const count) const
         {
-            using function_type = std::decay_t<F>;
-            if (std::size_t const bytes =
-                    hpx::traits::get_task_bytes<function_type>::call(f);
-                bytes != 0 && count != 0)
+            hpx::threads::task_size_and_time const timing =
+                hpx::traits::get_task_timing<std::decay_t<F>>::call(f);
+            if (timing.bytes != 0 && count != 0)
             {
-                std::size_t const rate = detail::get_loop_bytes_per_ns(count,
-                    bytes,
-                    hpx::traits::get_task_footprint<function_type>::call(f));
+                std::size_t const rate = detail::get_loop_bytes_per_ns(
+                    count, timing.bytes, timing.footprint);
                 return detail::iteration_time(
-                    detail::time_of_bytes(bytes, rate),
-                    hpx::traits::get_task_bytes_factor<function_type>::call(f),
-                    detail::get_min_iteration_time(),
-                    hpx::traits::get_task_operations_time<function_type>::call(
-                        f));
+                    detail::time_of_bytes(timing.bytes, rate), timing.factor,
+                    detail::get_min_iteration_time(), timing.operations);
             }
-            if (auto const time =
-                    hpx::traits::get_task_time<function_type>::call(f);
-                time.count() > 0)
+            if (timing.time.count() > 0)
             {
-                return time;
+                return timing.time;
             }
-            auto const size =
-                hpx::traits::get_task_size<function_type>::call(f);
-            if (size == hpx::threads::task_size::unknown)
+            if (timing.size == hpx::threads::task_size::unknown)
             {
                 return hpx::chrono::null_duration;
             }
-            return hpx::threads::task_size_duration(size);
+            return hpx::threads::task_size_duration(timing.size);
         }
 
         // The cores of the table of the cores by work configured for the
@@ -194,10 +185,12 @@ namespace hpx::execution::experimental {
             auto const chunked_cores = [&]() {
                 auto const [min_chunk_time, chunks_per_core] =
                     get_values(costs.min_chunk_time);
+                auto const chunk_factor = static_cast<ps_rep>(
+                    (std::min<std::uintmax_t>) (chunks_per_core,
+                        (std::numeric_limits<ps_rep>::max)()));
                 std::size_t const iterations_per_core =
                     scaled_quotient(to_picoseconds(min_chunk_time).count(),
-                        static_cast<ps_rep>(chunks_per_core),
-                        per_iteration.count());
+                        chunk_factor, per_iteration.count());
                 std::size_t const cores = iterations_per_core == 0 ?
                     count :
                     count / iterations_per_core;
@@ -274,17 +267,17 @@ namespace hpx::execution::experimental {
                     return true;
                 }
 
-                if (bounds.core_cost.count() > 0 &&
-                    !(work < single_core_work({bounds.min_chunk_time,
-                                 bounds.core_cost, bounds.start_cost,
-                                 std::chrono::nanoseconds(0)})))
+                // named, as nvcc can't compile a braced list as the argument
+                chunking_costs costs{
+                    bounds.min_chunk_time, bounds.core_cost, bounds.start_cost};
+                if (costs.core_cost.count() > 0 &&
+                    !(work < single_core_work(costs)))
                 {
                     return false;
                 }
+                costs.core_cost = std::chrono::nanoseconds(0);
                 return !bounds.without_core_cost ||
-                    work < single_core_work({bounds.min_chunk_time,
-                               std::chrono::nanoseconds(0), bounds.start_cost,
-                               std::chrono::nanoseconds(0)});
+                    work < single_core_work(costs);
             }
             else
             {
@@ -323,9 +316,11 @@ namespace hpx::execution::experimental {
             }
 
             auto const [min_chunk_time, chunks_per_core] = get_values(exec);
-            std::size_t const num_chunks =
-                chunks_per_core * (std::max) (cores, std::size_t(1));
-            std::size_t const balanced = (count + num_chunks - 1) / num_chunks;
+            // Rounding up twice avoids forming cores * chunks_per_core
+            // or adding a divisor to count.
+            std::size_t const per_core = count / cores + (count % cores != 0);
+            std::size_t const balanced =
+                per_core / chunks_per_core + (per_core % chunks_per_core != 0);
 
             // iterations that run for at least min_chunk_time, rounding up
             // (without adding to the times, which can be the largest number
@@ -510,3 +505,15 @@ namespace hpx::execution::experimental {
     };
     /// \endcond
 }    // namespace hpx::execution::experimental
+
+/// \cond NOINTERNAL
+namespace hpx::traits {
+
+    // saves a duration and a count
+    template <>
+    struct needs_preprocessing<
+        hpx::execution::experimental::task_size_chunk_size> : std::false_type
+    {
+    };
+}    // namespace hpx::traits
+/// \endcond

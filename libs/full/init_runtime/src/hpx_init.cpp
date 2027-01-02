@@ -66,6 +66,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <functional>
@@ -188,7 +189,7 @@ namespace hpx::detail {
     static void list_symbolic_name(std::string const&, hpx::id_type const&);
     static void list_component_type(
         std::string const&, components::component_type);
-    static int force_disconnect_on_console(hpx::id_type const&);
+    static int force_disconnect_on_console(hpx::id_type const&, double);
 }    // namespace hpx::detail
 
 HPX_PLAIN_ACTION_ID(hpx::detail::console_print, console_print_action,
@@ -368,10 +369,16 @@ namespace hpx::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // disconnect a locality, shutdown_timeout is in seconds (negative: use the
+    // default)
+    static int force_disconnect_impl(hpx::id_type const& locality,
+        double shutdown_timeout, hpx::error_code& ec);
+
     // disconnect a locality on behalf of a non-console locality
-    int force_disconnect_on_console(hpx::id_type const& locality)
+    int force_disconnect_on_console(
+        hpx::id_type const& locality, double const shutdown_timeout)
     {
-        return hpx::force_disconnect(locality);
+        return force_disconnect_impl(locality, shutdown_timeout, hpx::throws);
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -427,6 +434,8 @@ namespace hpx {
                 cmdline.rtcfg_.use_stack_guard_pages();
             threads::coroutines::detail::posix::unbind_on_reset =
                 cmdline.rtcfg_.stack_unbind_on_reset();
+            threads::coroutines::detail::posix::keep_resident =
+                cmdline.rtcfg_.stack_keep_resident();
 #endif
 #ifdef HPX_HAVE_VERIFY_LOCKS
             if (cmdline.rtcfg_.enable_lock_detection())
@@ -710,7 +719,13 @@ namespace hpx {
                 return rt.run(hpx::bind_front(f, vm));
 
             // Run this runtime instance without a hpx_main
-            return rt.run();
+            int const result = rt.run();
+
+            // Every process counts its failing tests (HPX_TEST, etc.)
+            // separately. Usually, hpx_main reports those, but it doesn't run
+            // here. Report the tests that failed in actions on this locality,
+            // otherwise nobody would notice them.
+            return result != 0 ? result : hpx::util::report_errors();
         }
 
         static int start(hpx::runtime& rt,
@@ -875,6 +890,22 @@ namespace hpx {
                     return result;
                 }
 
+#if !defined(HPX_WINDOWS)
+                // The handlers of fatal signals print the locality, but can't
+                // ask for it. A runtime started before in this process may
+                // have set it: it isn't known until this one sets it (a
+                // distributed runtime once AGAS assigned it). Reset here,
+                // before init_environment() installs the handlers and before
+                // params.rp_callback runs, so that a crash anywhere during
+                // this startup isn't reported as one of the locality of an
+                // earlier runtime. (Only once no runtime is up, the locality
+                // of a running one stays.)
+                // (no locality: the value of naming::invalid_locality_id,
+                // which isn't available in a local build)
+                hpx::threads::coroutines::set_locality_id_on_terminate(
+                    ~static_cast<std::uint32_t>(0));
+#endif
+
 #if defined(HPX_HAVE_NETWORKING)
                 hpx::util::command_line_handling cmdline{
                     hpx::util::runtime_configuration(argv[0], params.mode,
@@ -1006,6 +1037,11 @@ namespace hpx {
                     {
                         LPROGRESS_ << "creating local runtime";
                         rt.reset(new hpx::runtime(cmdline.rtcfg_, true));
+#if !defined(HPX_WINDOWS)
+                        // a local runtime is locality 0
+                        hpx::threads::coroutines::set_locality_id_on_terminate(
+                            0);
+#endif
                     }
                     else
                     {
@@ -1251,8 +1287,9 @@ namespace hpx {
 
 #if defined(HPX_HAVE_DISTRIBUTED_RUNTIME)
     ///////////////////////////////////////////////////////////////////////////
-    int force_disconnect(
-        [[maybe_unused]] hpx::id_type const& locality, error_code& ec)
+    int detail::force_disconnect_impl(
+        [[maybe_unused]] hpx::id_type const& locality,
+        [[maybe_unused]] double const shutdown_timeout, error_code& ec)
     {
 #if defined(HPX_HAVE_FORCE_DISCONNECT)
         if (!threads::get_self_ptr())
@@ -1263,7 +1300,14 @@ namespace hpx {
             return -1;
         }
 
-        if (!is_running())
+        // A locality may also be removed from a pre-shutdown function. These
+        // run between the two rounds of termination detection of
+        // hpx::finalize(), and each of the following steps asks for the
+        // localities that exist by then. Later, the localities are being
+        // shut down already, and a removal would race with that.
+        if (runtime const* rt = get_runtime_ptr(); rt == nullptr ||
+            (rt->get_state() != hpx::state::running &&
+                rt->get_state() != hpx::state::pre_shutdown))
         {
             HPX_THROWS_IF(ec, hpx::error::invalid_status,
                 "hpx::force_disconnect",
@@ -1291,8 +1335,9 @@ namespace hpx {
                 return -1;
             }
 
-            int const result =
-                hpx::async<force_disconnect_action>(console, locality).get(ec);
+            int const result = hpx::async<force_disconnect_action>(
+                console, locality, shutdown_timeout)
+                                   .get(ec);
             return ec ? -1 : result;
         }
 
@@ -1326,7 +1371,7 @@ namespace hpx {
             return -1;
         }
 
-        bool const res = p->remove_locality(locality, ec);
+        bool const res = p->remove_locality(locality, shutdown_timeout, ec);
         return ec || !res ? -1 : 0;
 #else
         HPX_THROWS_IF(ec, hpx::error::invalid_status, "hpx::force_disconnect",
@@ -1335,6 +1380,25 @@ namespace hpx {
             "it.");
         return -1;
 #endif
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    int force_disconnect(hpx::id_type const& locality, error_code& ec)
+    {
+        return detail::force_disconnect_impl(locality, -1.0, ec);
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    int force_disconnect(hpx::id_type const& locality,
+        hpx::chrono::steady_duration const shutdown_timeout, error_code& ec)
+    {
+        // the runtime expects the timeout in seconds, a negative one would
+        // stand for the default
+        auto const shutdown_timeout_s =
+            std::chrono::duration_cast<std::chrono::duration<double>>(
+                shutdown_timeout.value());
+        return detail::force_disconnect_impl(
+            locality, (std::max) (0.0, shutdown_timeout_s.count()), ec);
     }
 #endif
 

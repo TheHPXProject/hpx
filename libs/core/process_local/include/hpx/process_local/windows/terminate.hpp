@@ -23,7 +23,7 @@ namespace hpx::process::windows {
     HPX_CXX_CORE_EXPORT template <typename Process>
     void terminate(Process const& p)
     {
-        if (!::TerminateProcess(p.process_handle(), EXIT_FAILURE))
+        if (!::TerminateProcess(p.native_handle(), EXIT_FAILURE))
         {
             HPX_THROW_EXCEPTION(hpx::error::invalid_status,
                 "process::terminate", "TerminateProcess() failed");
@@ -33,7 +33,7 @@ namespace hpx::process::windows {
     HPX_CXX_CORE_EXPORT template <typename Process>
     void terminate(Process const& p, hpx::error_code& ec)
     {
-        if (!::TerminateProcess(p.process_handle(), EXIT_FAILURE))
+        if (!::TerminateProcess(p.native_handle(), EXIT_FAILURE))
         {
             HPX_THROWS_IF(ec, hpx::error::invalid_status, "process::terminate",
                 "TerminateProcess() failed");

@@ -214,7 +214,7 @@ namespace hpx::util::detail::any {
 
         template <typename Char_>
         static std::basic_ostream<Char_>& stream_out(
-            std::basic_ostream<Char>& o, void* const* obj)
+            std::basic_ostream<Char_>& o, void* const* obj)
         {
             o << **reinterpret_cast<T* const*>(obj);
             return o;
@@ -634,6 +634,19 @@ namespace hpx::util::detail::any {
     // helper types allowing to access internal data of basic_any
     struct stream_support;
     struct any_cast_support;
+
+    template <typename T>
+    struct is_in_place_type : std::false_type
+    {
+    };
+
+    template <typename T>
+    struct is_in_place_type<std::in_place_type_t<T>> : std::true_type
+    {
+    };
+
+    template <typename T>
+    inline constexpr bool is_in_place_type_v = is_in_place_type<T>::value;
 }    // namespace hpx::util::detail::any
 
 namespace hpx::util {
@@ -678,10 +691,10 @@ namespace hpx::util {
 
         // Perfect forwarding of T
         template <typename T>
-            requires(!std::is_same_v<basic_any, std::decay_t<T>>)
-        explicit basic_any(T&& x,
-            std::enable_if_t<std::is_copy_constructible_v<std::decay_t<T>>>* =
-                nullptr)
+            requires(!std::is_same_v<basic_any, std::decay_t<T>> &&
+                        !detail::any::is_in_place_type_v<std::decay_t<T>> &&
+                        std::is_copy_constructible_v<std::decay_t<T>>)
+        explicit basic_any(T&& x)
           : table(detail::any::get_table<std::decay_t<T>>::template get<void,
                 void, void, std::true_type>())
           , object(nullptr)
@@ -707,7 +720,8 @@ namespace hpx::util {
         }
 
         template <typename T, typename U, typename... Ts>
-            requires(std::is_constructible_v<std::decay_t<T>, Ts...> &&
+            requires(std::is_constructible_v<std::decay_t<T>,
+                         std::initializer_list<U>&, Ts...> &&
                         std::is_copy_constructible_v<std::decay_t<T>>)
         explicit basic_any(
             std::in_place_type_t<T>, std::initializer_list<U> il, Ts&&... ts)
@@ -870,10 +884,10 @@ namespace hpx::util {
 
         // Perfect forwarding of T
         template <typename T>
-            requires(!std::is_same_v<basic_any, std::decay_t<T>>)
-        explicit basic_any(T&& x,
-            std::enable_if_t<std::is_copy_constructible_v<std::decay_t<T>>>* =
-                nullptr)
+            requires(!std::is_same_v<basic_any, std::decay_t<T>> &&
+                        !detail::any::is_in_place_type_v<std::decay_t<T>> &&
+                        std::is_copy_constructible_v<std::decay_t<T>>)
+        explicit basic_any(T&& x)
           : table(detail::any::get_table<std::decay_t<T>>::template get<void,
                 void, Char, std::true_type>())
           , object(nullptr)
@@ -899,7 +913,8 @@ namespace hpx::util {
         }
 
         template <typename T, typename U, typename... Ts>
-            requires(std::is_constructible_v<std::decay_t<T>, Ts...> &&
+            requires(std::is_constructible_v<std::decay_t<T>,
+                         std::initializer_list<U>&, Ts...> &&
                         std::is_copy_constructible_v<std::decay_t<T>>)
         explicit basic_any(
             std::in_place_type_t<T>, std::initializer_list<U> il, Ts&&... ts)
@@ -943,6 +958,7 @@ namespace hpx::util {
         static void new_object(void*& object, std::true_type, Ts&&... ts)
         {
             using value_type = std::decay_t<T>;
+            // NOLINTNEXTLINE(bugprone-multi-level-implicit-pointer-conversion)
             new (&object) value_type(HPX_FORWARD(Ts, ts)...);
         }
 
@@ -975,7 +991,7 @@ namespace hpx::util {
         template <typename T>
             requires(!std::is_same_v<basic_any, std::decay_t<T>> &&
                 std::is_copy_constructible_v<std::decay_t<T>>)
-        basic_any& operator=(T&& rhs) noexcept
+        basic_any& operator=(T&& rhs)
         {
             basic_any(HPX_FORWARD(T, rhs)).swap(*this);
             return *this;
@@ -1057,10 +1073,10 @@ namespace hpx::util {
 
         // Perfect forwarding of T
         template <typename T>
-            requires(!std::is_same_v<basic_any, std::decay_t<T>>)
-        explicit basic_any(T&& x,
-            std::enable_if_t<std::is_move_constructible_v<std::decay_t<T>>>* =
-                nullptr)
+            requires(!std::is_same_v<basic_any, std::decay_t<T>> &&
+                        !detail::any::is_in_place_type_v<std::decay_t<T>> &&
+                        std::is_move_constructible_v<std::decay_t<T>>)
+        explicit basic_any(T&& x)
           : table(detail::any::get_table<std::decay_t<T>>::template get<void,
                 void, void, std::false_type>())
           , object(nullptr)
@@ -1073,7 +1089,7 @@ namespace hpx::util {
 
         template <typename T, typename... Ts>
             requires(std::is_constructible_v<std::decay_t<T>, Ts...> &&
-                        std::is_copy_constructible_v<std::decay_t<T>>)
+                        std::is_move_constructible_v<std::decay_t<T>>)
         explicit basic_any(std::in_place_type_t<T>, Ts&&... ts)
           : table(detail::any::get_table<std::decay_t<T>>::template get<void,
                 void, void, std::false_type>())
@@ -1086,8 +1102,9 @@ namespace hpx::util {
         }
 
         template <typename T, typename U, typename... Ts>
-            requires(std::is_constructible_v<std::decay_t<T>, Ts...> &&
-                        std::is_copy_constructible_v<std::decay_t<T>>)
+            requires(std::is_constructible_v<std::decay_t<T>,
+                         std::initializer_list<U>&, Ts...> &&
+                        std::is_move_constructible_v<std::decay_t<T>>)
         explicit basic_any(
             std::in_place_type_t<T>, std::initializer_list<U> il, Ts&&... ts)
           : table(detail::any::get_table<std::decay_t<T>>::template get<void,
@@ -1216,10 +1233,10 @@ namespace hpx::util {
 
         // Perfect forwarding of T
         template <typename T>
-            requires(!std::is_same_v<basic_any, std::decay_t<T>>)
-        explicit basic_any(T&& x,
-            std::enable_if_t<std::is_move_constructible_v<std::decay_t<T>>>* =
-                nullptr)
+            requires(!std::is_same_v<basic_any, std::decay_t<T>> &&
+                        !detail::any::is_in_place_type_v<std::decay_t<T>> &&
+                        std::is_move_constructible_v<std::decay_t<T>>)
+        explicit basic_any(T&& x)
           : table(detail::any::get_table<std::decay_t<T>>::template get<void,
                 void, Char, std::false_type>())
           , object(nullptr)
@@ -1232,7 +1249,7 @@ namespace hpx::util {
 
         template <typename T, typename... Ts>
             requires(std::is_constructible_v<std::decay_t<T>, Ts...> &&
-                        std::is_copy_constructible_v<std::decay_t<T>>)
+                        std::is_move_constructible_v<std::decay_t<T>>)
         explicit basic_any(std::in_place_type_t<T>, Ts&&... ts)
           : table(detail::any::get_table<std::decay_t<T>>::template get<void,
                 void, Char, std::false_type>())
@@ -1245,8 +1262,9 @@ namespace hpx::util {
         }
 
         template <typename T, typename U, typename... Ts>
-            requires(std::is_constructible_v<std::decay_t<T>, Ts...> &&
-                        std::is_copy_constructible_v<std::decay_t<T>>)
+            requires(std::is_constructible_v<std::decay_t<T>,
+                         std::initializer_list<U>&, Ts...> &&
+                        std::is_move_constructible_v<std::decay_t<T>>)
         explicit basic_any(
             std::in_place_type_t<T>, std::initializer_list<U> il, Ts&&... ts)
           : table(detail::any::get_table<std::decay_t<T>>::template get<void,
@@ -1272,6 +1290,7 @@ namespace hpx::util {
         static void new_object(void*& object, std::true_type, Ts&&... ts)
         {
             using value_type = std::decay_t<T>;
+            // NOLINTNEXTLINE(bugprone-multi-level-implicit-pointer-conversion)
             new (&object) value_type(HPX_FORWARD(Ts, ts)...);
         }
 
@@ -1295,7 +1314,7 @@ namespace hpx::util {
         template <typename T>
             requires(!std::is_same_v<basic_any, std::decay_t<T>> &&
                 std::is_move_constructible_v<std::decay_t<T>>)
-        basic_any& operator=(T&& rhs) noexcept
+        basic_any& operator=(T&& rhs)
         {
             basic_any(HPX_FORWARD(T, rhs)).swap(*this);
             return *this;
@@ -1527,14 +1546,32 @@ namespace hpx {
     /// \returns static_cast<T>(*std::any_cast<U>(&operand))
     HPX_CXX_CORE_EXPORT template <typename T, typename IArch, typename OArch,
         typename Char, typename Copyable>
-    T const& any_cast(
-        util::basic_any<IArch, OArch, Char, Copyable> const& operand)
+    T any_cast(util::basic_any<IArch, OArch, Char, Copyable> const& operand)
     {
-        using nonref = std::remove_reference_t<T>;
+        using nonref = std::remove_cv_t<std::remove_reference_t<T>>;
 
-        return hpx::any_cast<nonref const&>(
-            const_cast<util::basic_any<IArch, OArch, Char, Copyable>&>(
-                operand));
+        nonref const* result = hpx::any_cast<nonref>(&operand);
+        if (!result)
+            throw hpx::bad_any_cast(operand.type(), typeid(T));
+        return static_cast<T>(*result);
+    }
+
+    /// \brief \copybrief hpx::any_cast(util::basic_any<IArch,OArch,Char,Copyable>* operand)
+    /// Let \a U be \a std::remove_cv_t<std::remove_reference_t<T>>
+    /// The program is ill-formed if \a std::is_constructible_v<T, U> is false.
+    ///
+    /// \param operand target any object
+    /// \returns static_cast<T>(std::move(*std::any_cast<U>(&operand)))
+    HPX_CXX_CORE_EXPORT template <typename T, typename IArch, typename OArch,
+        typename Char, typename Copyable>
+    T any_cast(util::basic_any<IArch, OArch, Char, Copyable>&& operand)
+    {
+        using nonref = std::remove_cv_t<std::remove_reference_t<T>>;
+
+        nonref* result = hpx::any_cast<nonref>(&operand);
+        if (!result)
+            throw hpx::bad_any_cast(operand.type(), typeid(T));
+        return static_cast<T>(HPX_MOVE(*result));
     }
 }    // namespace hpx
 

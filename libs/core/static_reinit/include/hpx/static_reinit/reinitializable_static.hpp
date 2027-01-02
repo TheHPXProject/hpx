@@ -107,7 +107,14 @@ namespace hpx::util {
         // defines __CUDACC__ in its host pass as well, which left the static
         // unconstructed in any .cu file, and the copy of the static in an
         // executable built from .cu files can replace the one in libhpx.
-        reinitializable_static()
+        //
+        // Keep the constructors out of line. std::call_once passes its arguments
+        // to the callback in thread_local variables. Once it is inlined, the
+        // compiler may reuse the address of those variables across a point
+        // where the HPX thread suspends. If the HPX thread resumes on another
+        // worker thread, the arguments are written to the variables of the
+        // previous worker and the callback dereferences a null pointer.
+        HPX_NOINLINE reinitializable_static()
         {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
             // do not rely on ADL to find the proper call_once
@@ -118,7 +125,7 @@ namespace hpx::util {
 
         template <typename U>
             requires(!std::is_same_v<U, reinitializable_static>)
-        reinitializable_static(U const& val)
+        HPX_NOINLINE reinitializable_static(U const& val)
         {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
             // do not rely on ADL to find the proper call_once

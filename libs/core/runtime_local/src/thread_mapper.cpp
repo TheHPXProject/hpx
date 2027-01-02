@@ -15,6 +15,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #if defined(HPX_WINDOWS)
 #include <windows.h>
@@ -56,16 +57,6 @@ namespace hpx::util {
         {
         }
 
-        void os_thread_data::invalidate()
-        {
-            tid_ = thread_mapper::invalid_tid;
-            cleanup_.reset();
-        }
-
-        bool os_thread_data::is_valid() const
-        {
-            return tid_ != thread_mapper::invalid_tid;
-        }
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
@@ -75,12 +66,11 @@ namespace hpx::util {
     {
         std::scoped_lock m(mtx_);
 
-        std::uint32_t i = 0;
-        for (auto&& tinfo : thread_map_)
+        for (auto& [index, tinfo] : thread_map_)
         {
             if (tinfo.cleanup_)
             {
-                [[maybe_unused]] auto _ = tinfo.cleanup_(i++);
+                [[maybe_unused]] auto _ = tinfo.cleanup_(index);
             }
         }
     }
@@ -91,9 +81,9 @@ namespace hpx::util {
         std::unique_lock m(mtx_);
 
         auto const tid = detail::get_system_thread_id();
-        for (auto&& tinfo : thread_map_)
+        for (auto const& entry : thread_map_)
         {
-            if (tinfo.tid_ == tid)
+            if (entry.second.tid_ == tid)
             {
                 m.unlock();
 
@@ -103,43 +93,41 @@ namespace hpx::util {
             }
         }
 
-        // create mappings
-        thread_map_.emplace_back(name, type);
+        // Callers can retain an index after unregistration, so do not reuse it.
+        if (next_index_ == invalid_index)
+        {
+            m.unlock();
+            HPX_THROW_EXCEPTION(hpx::error::out_of_memory,
+                "thread_mapper::register_thread", "thread indices exhausted");
+        }
 
-        std::size_t const idx = thread_map_.size() - 1;
-        label_map_[name] = idx;
-
-        return static_cast<std::uint32_t>(idx);
+        auto const entry =
+            thread_map_.try_emplace(next_index_, name, type).first;
+        auto const on_error =
+            hpx::experimental::scope_fail([&] { thread_map_.erase(entry); });
+        label_map_[name] = next_index_;
+        return next_index_++;
     }
 
     bool thread_mapper::unregister_thread()
     {
         std::scoped_lock m(mtx_);
 
-        std::uint32_t i = 0;
         auto const tid = detail::get_system_thread_id();
-        for (auto&& tinfo : thread_map_)
+        for (auto it = thread_map_.begin(); it != thread_map_.end(); ++it)
         {
+            auto& [index, tinfo] = *it;
             if (tinfo.tid_ == tid)
             {
                 label_map_.erase(tinfo.label_);
                 if (tinfo.cleanup_)
                 {
-                    [[maybe_unused]] auto _ = tinfo.cleanup_(i);
+                    [[maybe_unused]] auto _ = tinfo.cleanup_(index);
                 }
 
-                std::size_t const size = thread_map_.size();
-                if (static_cast<std::size_t>(i) == size)
-                {
-                    thread_map_.resize(size - 1);
-                }
-                else
-                {
-                    tinfo.invalidate();
-                }
+                thread_map_.erase(it);
                 return true;
             }
-            ++i;
         }
         return false;
     }
@@ -149,14 +137,13 @@ namespace hpx::util {
     {
         std::scoped_lock m(mtx_);
 
-        auto const idx = static_cast<std::size_t>(tix);
-        if (idx >= thread_map_.size() ||
-            !thread_map_[tix].is_valid())    //-V108
+        auto const it = thread_map_.find(tix);
+        if (it == thread_map_.end())
         {
             return false;
         }
 
-        thread_map_[tix].cleanup_ = cb;    //-V108
+        it->second.cleanup_ = cb;
         return true;
     }
 
@@ -164,14 +151,13 @@ namespace hpx::util {
     {
         std::scoped_lock m(mtx_);
 
-        auto const idx = static_cast<std::size_t>(tix);
-        if (idx >= thread_map_.size() ||
-            !thread_map_[tix].is_valid())    //-V108
+        auto const it = thread_map_.find(tix);
+        if (it == thread_map_.end())
         {
             return false;
         }
 
-        thread_map_[tix].cleanup_.reset();    //-V108
+        it->second.cleanup_.reset();
         return true;
     }
 
@@ -179,12 +165,8 @@ namespace hpx::util {
     {
         std::scoped_lock m(mtx_);
 
-        auto const idx = static_cast<std::size_t>(tix);
-        if (idx >= thread_map_.size())
-        {
-            return std::thread::id{};
-        }
-        return thread_map_[idx].id_;
+        auto const it = thread_map_.find(tix);
+        return it == thread_map_.end() ? std::thread::id{} : it->second.id_;
     }
 
     std::uint64_t thread_mapper::get_thread_native_handle(
@@ -192,12 +174,9 @@ namespace hpx::util {
     {
         std::scoped_lock m(mtx_);
 
-        auto const idx = static_cast<std::size_t>(tix);
-        if (idx >= thread_map_.size())
-        {
-            return thread_mapper::invalid_tid;
-        }
-        return thread_map_[idx].tid_;
+        auto const it = thread_map_.find(tix);
+        return it == thread_map_.end() ? thread_mapper::invalid_tid :
+                                         it->second.tid_;
     }
 
 #if defined(HPX_HAVE_PAPI) && defined(__linux__) && !defined(__ANDROID) &&     \
@@ -206,27 +185,17 @@ namespace hpx::util {
     {
         std::lock_guard<mutex_type> m(mtx_);
 
-        auto idx = static_cast<std::size_t>(tix);
-        if (idx >= thread_map_.size())
-        {
-            return -1;
-        }
-        return thread_map_[idx].linux_tid_;
+        auto const it = thread_map_.find(tix);
+        return it == thread_map_.end() ? -1 : it->second.linux_tid_;
     }
 #endif
 
-    std::string const& thread_mapper::get_thread_label(
-        std::uint32_t const tix) const
+    std::string thread_mapper::get_thread_label(std::uint32_t const tix) const
     {
         std::scoped_lock m(mtx_);
 
-        auto const idx = static_cast<std::size_t>(tix);
-        if (idx >= thread_map_.size())
-        {
-            static std::string invalid_label;
-            return invalid_label;
-        }
-        return thread_map_[idx].label_;
+        auto const it = thread_map_.find(tix);
+        return it == thread_map_.end() ? std::string{} : it->second.label_;
     }
 
     runtime_local::os_thread_type thread_mapper::get_thread_type(
@@ -234,12 +203,10 @@ namespace hpx::util {
     {
         std::scoped_lock m(mtx_);
 
-        auto const idx = static_cast<std::size_t>(tix);
-        if (idx >= thread_map_.size())
-        {
-            return runtime_local::os_thread_type::unknown;
-        }
-        return thread_map_[idx].type_;
+        auto const it = thread_map_.find(tix);
+        return it == thread_map_.end() ?
+            runtime_local::os_thread_type::unknown :
+            it->second.type_;
     }
 
     std::uint32_t thread_mapper::get_thread_index(
@@ -252,7 +219,7 @@ namespace hpx::util {
         {
             return invalid_index;
         }
-        return static_cast<std::uint32_t>(it->second);
+        return it->second;
     }
 
     std::uint32_t thread_mapper::get_thread_count() const
@@ -277,8 +244,8 @@ namespace hpx::util {
                 .type_ = runtime_local::os_thread_type::unknown};
         }
 
-        auto const idx = static_cast<std::size_t>(it->second);
-        if (idx >= thread_map_.size())
+        auto const thread = thread_map_.find(it->second);
+        if (thread == thread_map_.end())
         {
             return runtime_local::os_thread_data{.label_ = "",
                 .id_ = std::thread::id{},
@@ -286,7 +253,7 @@ namespace hpx::util {
                 .type_ = runtime_local::os_thread_type::unknown};
         }
 
-        auto const& tinfo = thread_map_[idx];
+        auto const& tinfo = thread->second;
         return runtime_local::os_thread_data{.label_ = tinfo.label_,
             .id_ = tinfo.id_,
             .native_handle_ = tinfo.tid_,
@@ -296,14 +263,22 @@ namespace hpx::util {
     bool thread_mapper::enumerate_os_threads(
         hpx::function<bool(os_thread_data const&)> const& f) const
     {
-        std::scoped_lock m(mtx_);
-        for (auto const& tinfo : thread_map_)
+        std::vector<os_thread_data> snapshot;
         {
-            os_thread_data data{.label_ = tinfo.label_,
-                .id_ = tinfo.id_,
-                .native_handle_ = tinfo.tid_,
-                .type_ = tinfo.type_};
+            std::scoped_lock m(mtx_);
+            snapshot.reserve(thread_map_.size());
+            for (auto const& entry : thread_map_)
+            {
+                auto const& tinfo = entry.second;
+                snapshot.push_back(os_thread_data{.label_ = tinfo.label_,
+                    .id_ = tinfo.id_,
+                    .native_handle_ = tinfo.tid_,
+                    .type_ = tinfo.type_});
+            }
+        }
 
+        for (auto const& data : snapshot)
+        {
             if (!f(data))
             {
                 return false;

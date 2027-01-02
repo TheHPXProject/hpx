@@ -9,6 +9,7 @@ set(tests
     chunk_size_larger_than_count
     chunk_size_variable_regression
     count_3646
+    empty_range_value_initialized
     fill_executor_5016
     findfirstof_more_searched_for
     find_proxy_support
@@ -23,10 +24,13 @@ set(tests
     includes_empty_ranges
     is_sorted_until_chunk_boundary
     make_heap_pow2
+    merge_auto_chunk_size_8878
     minimal_findend
     mismatch_differently_sized_ranges
+    named_chunk_functions_8886
     num_cores
     partial_sort_early_return
+    partial_sort_throwing_comparator
     prefetching_iterator
     ranges_distinct_sentinel_8003
     ranges_distinct_sentinel_8129
@@ -42,7 +46,9 @@ set(tests
     search_zerolength
     set_operations_3442
     set_operations_8064
+    set_operations_8637
     sort_depth_limit_fallback
+    spin_sort_throwing_comparator
     stable_merge_2964
     static_chunker_2282
     transform_inclusive_scan_4786

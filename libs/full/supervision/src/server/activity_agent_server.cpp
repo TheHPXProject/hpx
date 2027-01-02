@@ -53,6 +53,12 @@ namespace hpx::supervision::server {
     bool activity_agent_component::invoke_if_active(
         activity_notification const& notify)
     {
+        // Keep this agent alive until the delivery has finished, for the
+        // same reason as in agent_component::invoke_if_active (see
+        // agent_server.cpp): the manager's reference may go away while the
+        // callback runs, and finish_delivery() must not touch freed memory.
+        hpx::id_type const keep_alive = get_id();
+
         {
             std::lock_guard<hpx::spinlock> l(mtx_);
             if (!active_)

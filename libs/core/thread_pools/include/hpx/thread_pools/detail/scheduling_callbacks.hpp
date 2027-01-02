@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/thread_pools/detail/scheduling_counters.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -49,8 +50,6 @@ namespace hpx::threads::detail {
         // where the scheduling loop counts the runs of fast idle rounds it
         // measured, their rounds and their total time in nanoseconds (the
         // worker's counter data; none if null)
-        std::int64_t* fast_idle_runs_ = nullptr;
-        std::int64_t* fast_idle_rounds_ = nullptr;
-        std::int64_t* fast_idle_run_time_ = nullptr;
+        fast_idle_counters* fast_idle_runs_ = nullptr;
     };
 }    // namespace hpx::threads::detail

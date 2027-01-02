@@ -105,7 +105,7 @@ namespace hpx {
                     void* ptr = alloc.allocate(count);
 
                     char* address = static_cast<char*>(ptr);
-                    *reinterpret_cast<std::size_t*>(address) = size;
+                    *static_cast<std::size_t*>(ptr) = size;
 
                     return address;
                 }
@@ -123,7 +123,7 @@ namespace hpx {
                     void* const ptr = alloc.allocate(count);
 
                     char* address = static_cast<char*>(ptr);
-                    *reinterpret_cast<std::size_t*>(address) = size;
+                    *static_cast<std::size_t*>(ptr) = size;
 
                     auto const alloc_address =
                         (reinterpret_cast<std::uintptr_t>(ptr) + size +
@@ -212,15 +212,15 @@ namespace hpx {
             void operator delete(void* const ptr) noexcept
             {
                 // the size is stored before the address
-                char* address = static_cast<char*>(ptr) - sizeof(std::size_t);
-                dealloc(address, *reinterpret_cast<std::size_t*>(address));
+                void* address = static_cast<char*>(ptr) - sizeof(std::size_t);
+                dealloc(address, *static_cast<std::size_t*>(address));
             }
 
             void operator delete(
                 void* const ptr, std::size_t const size) noexcept
             {
-                char* address = static_cast<char*>(ptr) - sizeof(std::size_t);
-                HPX_ASSERT(*reinterpret_cast<std::size_t*>(address) == size);
+                void* address = static_cast<char*>(ptr) - sizeof(std::size_t);
+                HPX_ASSERT(*static_cast<std::size_t*>(address) == size);
                 dealloc(address, size);
             }
         };
@@ -262,7 +262,7 @@ namespace hpx {
                     void* const ptr = alloc.allocate(count);
 
                     char* address = static_cast<char*>(ptr);
-                    *reinterpret_cast<std::size_t*>(address) = size;
+                    *static_cast<std::size_t*>(ptr) = size;
 
                     // NOLINTNEXTLINE(bugprone-multi-level-implicit-pointer-conversion)
                     std::memcpy(address + size + sizeof(std::size_t), &dealloc,
@@ -306,7 +306,7 @@ namespace hpx {
 
                     // store size
                     char* address = static_cast<char*>(ptr);
-                    *reinterpret_cast<std::size_t*>(address) = size;
+                    *static_cast<std::size_t*>(ptr) = size;
 
                     // store deleter
 
@@ -345,7 +345,7 @@ namespace hpx {
                     };
 
                 char* address = static_cast<char*>(ptr);
-                *reinterpret_cast<std::size_t*>(address) = size;
+                *static_cast<std::size_t*>(ptr) = size;
 
                 // NOLINTNEXTLINE(bugprone-multi-level-implicit-pointer-conversion)
                 std::memcpy(address + sizeof(std::size_t) + size, &dealloc,
@@ -375,9 +375,8 @@ namespace hpx {
             void operator delete(void* const ptr) noexcept
             {
                 // the size is stored before the address
-                char* address = static_cast<char*>(ptr) - sizeof(std::size_t);
-                std::size_t const size =
-                    *reinterpret_cast<std::size_t*>(address);
+                void* address = static_cast<char*>(ptr) - sizeof(std::size_t);
+                std::size_t const size = *static_cast<std::size_t*>(address);
 
                 dealloc_fn dealloc;
 
@@ -391,8 +390,8 @@ namespace hpx {
                 void* const ptr, std::size_t const size) noexcept
             {
                 // the size is stored before the address
-                char* address = static_cast<char*>(ptr) - sizeof(std::size_t);
-                HPX_ASSERT(size == *reinterpret_cast<std::size_t*>(address));
+                void* address = static_cast<char*>(ptr) - sizeof(std::size_t);
+                HPX_ASSERT(size == *static_cast<std::size_t*>(address));
 
                 dealloc_fn dealloc;
 

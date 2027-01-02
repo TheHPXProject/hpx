@@ -177,10 +177,30 @@ void test_wait_any_n()
     }
 }
 
+// waiting for any future of an empty range must throw instead of hanging
+void test_wait_any_empty()
+{
+    std::vector<hpx::future<int>> futures;
+
+    bool caught_exception = false;
+    try
+    {
+        hpx::wait_any(futures.begin(), futures.end());
+        HPX_TEST(false);
+    }
+    catch (hpx::exception const& e)
+    {
+        HPX_TEST_EQ(e.get_error(), hpx::error::bad_parameter);
+        caught_exception = true;
+    }
+    HPX_TEST(caught_exception);
+}
+
 int hpx_main()
 {
     test_wait_any();
     test_wait_any_n();
+    test_wait_any_empty();
     return hpx::local::finalize();
 }
 

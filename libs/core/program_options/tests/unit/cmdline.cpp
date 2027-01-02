@@ -616,6 +616,19 @@ void test_implicit_value()
     test_cmdline("foo? bar?", style, test_cases1);
 }
 
+void test_invalid_style()
+{
+    using namespace command_line_style;
+
+    detail::cmdline cmd({"--foo"});
+    HPX_TEST_THROW(cmd.style(allow_long), invalid_command_line_style);
+
+    char const* argv[] = {"program"};
+    HPX_TEST_THROW(
+        (void) parse_command_line(1, argv, options_description(), allow_long),
+        invalid_command_line_style);
+}
+
 int main(int /*ac*/, char** /*av*/)
 {
     test_long_options();
@@ -630,6 +643,7 @@ int main(int /*ac*/, char** /*av*/)
     test_style_parser();
     test_unregistered();
     test_implicit_value();
+    test_invalid_style();
 
     return hpx::util::report_errors();
 }

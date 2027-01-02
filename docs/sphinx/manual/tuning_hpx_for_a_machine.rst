@@ -33,7 +33,8 @@ says so.
 
    ``hpx_tune`` is new. Its areas, options and the contents of its files may
    still change; the version of a file's format (``hpx.tuning.file_version``)
-   stays ``1`` until they have settled.
+   goes up when a change makes older files unreadable, and the runtime warns
+   about a file of another version.
 
 .. _hpx_tune_building:
 
@@ -125,7 +126,7 @@ instance, a file of the idle area for two schedulers (shortened):
 
    [hpx.tuning]
    # the version of this file's format
-   file_version = 1
+   file_version = 2
 
    [hpx.tuning.fingerprint]
    # every entry is compared with the host at startup, unless its comment says otherwise
@@ -199,6 +200,16 @@ With ``--report`` the results are also written to a JSON file.
 The areas
 =========
 
+The areas below are those of |hpx| itself. A module of another repository
+built with |hpx| can add an area of its own with the CMake function
+``hpx_add_tuner_area``: its sources register the area with
+``HPX_TUNE_REGISTER_AREA`` (see ``tools/tuners/area.hpp``) and are compiled
+into ``hpx_tune``, which offers it as any other area:
+
+.. code-block:: cmake
+
+   hpx_add_tuner_area(tensix SOURCES tensix_area.cpp HEADERS tensix_area.hpp)
+
 .. _hpx_tune_idle:
 
 The idle area (``--idle``)
@@ -222,7 +233,7 @@ The idle area tunes the settings of :ref:`thread_scheduler_idle_backoff`:
     written only where a pool has a slower state, in which most worker threads
     stay awake and poll slowly; otherwise the default (no cap) is kept.
 
-``hpx.scheduler_tuner.wake_cost``
+``hpx.scheduler_tuner.adaptive-spin.wake_cost``
     For the ``adaptive-spin`` tuner of the ``local-priority-tuned-fifo``
     scheduler only: the measured cost of a wake up, the price of a wake up in
     the tuner's cost model (see :ref:`ini_hpx_scheduler_tuner`). The tuner
@@ -233,9 +244,9 @@ The idle area tunes the settings of :ref:`thread_scheduler_idle_backoff`:
     spin would have ended, with a longer one idle worker threads keep
     spinning where sleeping would save the time. The reason in the file
     gives the measured cost. It goes into the section of that scheduler and
-    tuner, where it takes precedence over ``hpx.scheduler_tuner.wake_cost``.
+    tuner, where it takes precedence over ``hpx.scheduler_tuner.adaptive-spin.wake_cost``.
 
-``hpx.scheduler_tuner.spin_weight``
+``hpx.scheduler_tuner.adaptive-spin.spin_weight``
     For the ``adaptive-spin`` tuner only, as ``wake_cost``: the price of a
     microsecond of spinning against one of a wake up. The area times a fixed
     compute kernel on the first core with nothing else running, and with
@@ -265,7 +276,8 @@ processes on Windows).
        ``local-priority-tuned-fifo`` has a tuner; without one it gets the
        tuner the runtime gives it (``HPX_SCHEDULER_TUNER``, else
        ``static``), so that its section is the one its pools read. A tuner
-       for another scheduler is an error.
+       for another scheduler, or ``none`` for ``local-priority-tuned-fifo``,
+       is an error.
    * * ``--pool-size``, ``-p``
      * A pool size in worker threads to measure the cap for; may be given
        more than once. The default is the number of cores of the machine, and
@@ -283,7 +295,9 @@ processes on Windows).
 The check of the idle area starts, for each scheduler and tuner of the file, a
 child process with two pools, one of a pool size that has a section of its own
 in the file (if there is one) and one of a size that has none. Each pool's
-settings have to be those of the section the runtime takes for it.
+settings have to be those of the section the runtime takes for it. Rows no
+built-in tuner reads, such as ``none`` under ``local-priority-tuned-fifo`` or a
+tuner under another scheduler, are reported as not checked.
 
 .. _hpx_tune_chunk:
 
@@ -597,3 +611,54 @@ goes through the device conduit where the settings say so and nowhere else, in
 each direction. A check that can't move data on both sides of the threshold
 fails. A file that turns host chunks through the conduit on, where this
 build of |hpx| can't move them, fails the check.
+
+.. _iteration_factors_file:
+
+Iteration factors for a machine
+===============================
+
+|hpx| predicts what an iteration of a parallel algorithm on builtin types
+costs from the bytes it reads and writes, the rate at which a core copies data
+and a factor of the algorithm's loop. The factors are constants, so that they
+cost nothing at runtime, and |hpx|'s own are a compromise between several
+x86-64 and Arm cores. If the code runs on one kind of machine only, |hpx| can
+be built with factors measured there. They aren't part of the file
+``hpx_tune`` writes:
+
+#. Build the benchmark ``task_size_single_loop_test`` with |hpx|'s own
+   factors, in the configuration the applications will use
+   (``HPX_WITH_TESTS_BENCHMARKS=ON``), and run it on the machine, at least
+   four times for each executor the loops will run on, best on several
+   nodes. A single run often shows gains that the next one doesn't have:
+
+   .. code-block:: shell-session
+
+      $ task_size_single_loop_test --rates --loops=all \
+            --executor=shared_suspending_fork_join > sfj1.csv
+      $ task_size_single_loop_test --rates --loops=all \
+            --executor=parallel > parallel1.csv
+
+#. Write the factors that make the loops faster to a file:
+
+   .. code-block:: shell-session
+
+      $ tools/iteration_factors.py --write=my_machine.cmake \
+            my_machine=sfj1.csv my_machine=sfj2.csv ... \
+            my_machine=parallel1.csv my_machine=parallel2.csv ...
+
+   A factor for which the loops gain less than 3 percent (``--min-gain``), or
+   on which fewer than three of four runs agree, stays as it is.
+
+#. Configure |hpx| with ``HPX_WITH_ITERATION_FACTORS_FILE=my_machine.cmake``.
+
+The file is a CMake script that can be edited and kept with the
+configurations of a machine, for cross-compiling as well. Factors it doesn't
+have keep |hpx|'s value. The configuration fails for a name |hpx| doesn't know
+and for factors measured with another built-in copy rate than |hpx|'s. The
+factors are installed with |hpx|'s headers, so that applications are compiled
+with the same ones.
+
+Measure again after changing the compiler or updating |hpx|: a factor belongs
+to the loop the compiler made of an algorithm. A build with datapar kernels
+measures the factors of the kernels (named ``..._kernel``), one without them
+those of the element-wise loops.

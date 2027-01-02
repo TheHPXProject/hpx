@@ -30,12 +30,31 @@ namespace hpx::process::posix::initializers {
         void on_fork_setup(PosixExecutor&) const
         {
             io_service_.notify_fork(IOService::fork_prepare);
+            prepared_ = true;
         }
 
         template <class PosixExecutor>
         void on_fork_success(PosixExecutor&) const
         {
-            io_service_.notify_fork(IOService::fork_parent);
+            notify_parent();
+        }
+
+        // A launch that failed after fork_prepare was sent may not have
+        // called on_fork_success (a failed fork doesn't, nor does a launch
+        // that an earlier initializer has failed): the parent is notified
+        // here then, so that the sequence of notifications is complete.
+        template <class PosixExecutor>
+        void on_launch_error(PosixExecutor&) const noexcept
+        {
+            try
+            {
+                notify_parent();
+            }
+            // NOLINTNEXTLINE(bugprone-empty-catch)
+            catch (...)
+            {
+                // on_launch_error must not throw, the launch fails anyway
+            }
         }
 
         template <class PosixExecutor>
@@ -45,7 +64,21 @@ namespace hpx::process::posix::initializers {
         }
 
     private:
+        // notifies the parent once for each fork_prepare
+        void notify_parent() const
+        {
+            if (prepared_)
+            {
+                prepared_ = false;
+                io_service_.notify_fork(IOService::fork_parent);
+            }
+        }
+
         IOService& io_service_;
+
+        // whether fork_prepare was sent and fork_parent not yet (the
+        // executor calls the hooks of a launch on one thread, in order)
+        mutable bool prepared_ = false;
     };
 
     HPX_CXX_CORE_EXPORT template <class IOService>

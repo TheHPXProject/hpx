@@ -11,6 +11,7 @@
 #include <hpx/iterator_support/tests/iterator_tests.hpp>
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
@@ -204,6 +205,70 @@ void test_chunk_size_larger_than_count()
     }
 }
 
+// counts how often an iterator is moved
+struct move_counting_iterator
+  : hpx::util::iterator_adaptor<move_counting_iterator, int*>
+{
+    using base_type = hpx::util::iterator_adaptor<move_counting_iterator, int*>;
+
+    move_counting_iterator() = default;
+
+    explicit move_counting_iterator(int* p) noexcept
+      : base_type(p)
+    {
+    }
+
+    static inline std::size_t moves = 0;
+
+private:
+    friend class hpx::util::iterator_core_access;
+
+    void increment() noexcept
+    {
+        ++moves;
+        ++this->base_reference();
+    }
+
+    void decrement() noexcept
+    {
+        ++moves;
+        --this->base_reference();
+    }
+
+    void advance(std::ptrdiff_t n) noexcept
+    {
+        ++moves;
+        this->base_reference() += n;
+    }
+};
+
+// The iterators of an empty range may be value-initialized, and those can't
+// be moved, not even by zero (libstdc++'s debug mode rejects that before gcc
+// 13.3). The chunks of an empty range must leave them alone.
+void test_empty_range_doesnt_move()
+{
+    using iterator = chunk_size_iterator<move_counting_iterator>;
+
+    move_counting_iterator::moves = 0;
+
+    // the chunks get_bulk_iteration_shape builds for an empty range
+    move_counting_iterator const it{};
+    auto const first = iterator(it, 1);
+    auto const last = iterator(it, 1, 0, 0);
+
+    HPX_TEST(first == last);
+    HPX_TEST_EQ(move_counting_iterator::moves, static_cast<std::size_t>(0));
+
+    // the chunks of a non-empty range still move it
+    std::vector<int> data(4);
+    auto chunk = iterator(move_counting_iterator(data.data()), 2, 4);
+    HPX_TEST_EQ(move_counting_iterator::moves, static_cast<std::size_t>(0));
+
+    ++chunk;
+    HPX_TEST_NEQ(move_counting_iterator::moves, static_cast<std::size_t>(0));
+    HPX_TEST(hpx::get<0>(*chunk).base() == data.data() + 2);
+}
+
 int main(int, char*[])
 {
     // Test the built-in integer types.
@@ -224,6 +289,8 @@ int main(int, char*[])
     test_container<std::list<unsigned int>>(6);
 
     test_chunk_size_larger_than_count();
+
+    test_empty_range_doesnt_move();
 
     return hpx::util::report_errors();
 }

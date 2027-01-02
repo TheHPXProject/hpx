@@ -88,21 +88,13 @@ if(HPX_WITH_TESTS
    AND HPX_WITH_NETWORKING
 )
   add_hpx_example_test(
-    "1d_stencil"
-    1d_stencil_8_localities
-    EXECUTABLE
-    1d_stencil_8
-    PSEUDO_DEPS_NAME
-    1d_stencil_8
-    LOCALITIES
-    4
-    THREADS_PER_LOCALITY
-    2
-    ARGS
-    --hpx:bind=none
-    --nx=4096
-    --np=48
-    --hpx:ini=hpx.parcel.conduit_host_threshold=16384
+    "1d_stencil" 1d_stencil_8_localities
+    EXECUTABLE 1d_stencil_8
+    PSEUDO_DEPS_NAME 1d_stencil_8
+    LOCALITIES 4
+    THREADS_PER_LOCALITY 2
+    ARGS --hpx:bind=none --nx=4096 --np=48
+         --hpx:ini=hpx.parcel.conduit_host_threshold=16384
   )
 endif()
 

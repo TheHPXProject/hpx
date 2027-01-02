@@ -46,14 +46,15 @@ namespace hpx::parcelset::policies::mpi {
 
         using buffer_type = parcel_buffer<>;
 
-        constexpr int ack_tag() const noexcept
+        int ack_tag() const noexcept
         {
-            return static_cast<int>(tag_ | util::mpi_environment::MPI_ACK_TAG);
+            return tag_ | util::mpi_environment::MPI_ACK_TAG;
         }
 
     public:
-        receiver_connection(
-            int src, std::vector<char> header_buffer, Parcelport& pp)
+        // header_data: the received header, read here only (the piggybacked
+        // data and transmission chunks are copied out of it)
+        receiver_connection(int src, char* header_data, Parcelport& pp)
           : state_(connection_state::initialized)
           , src_(src)
           , request_(MPI_REQUEST_NULL)
@@ -64,8 +65,14 @@ namespace hpx::parcelset::policies::mpi {
           , ack_(0)
           , pp_(pp)
         {
-            header header_ = header(header_buffer.data());
+            header header_ = header(header_data);
             header_.assert_valid();
+
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+            // every message carries at least one parcel, the count is zero only
+            // if the sender has not set it
+            HPX_ASSERT(header_.num_parcels() != 0);
+#endif
 
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
             parcelset::data_point& data = buffer_.data_point_;
@@ -420,6 +427,9 @@ namespace hpx::parcelset::policies::mpi {
                 // handle the received zero-copy parcels.
                 HPX_ASSERT(buffer_.num_chunks_.first != 0 &&
                     pp_.allow_zero_copy_receive_optimizations());
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+                pp_.add_received_data(data);
+#endif
                 handle_received_parcels(HPX_MOVE(parcels_));
                 buffer_ = buffer_type{};
             }
@@ -475,7 +485,7 @@ namespace hpx::parcelset::policies::mpi {
         Parcelport& pp_;
 
         std::vector<parcelset::parcel> parcels_;
-        std::vector<std::vector<char>> chunk_buffers_;
+        std::vector<parcelset::parcel_data_type> chunk_buffers_;
     };
 }    // namespace hpx::parcelset::policies::mpi
 

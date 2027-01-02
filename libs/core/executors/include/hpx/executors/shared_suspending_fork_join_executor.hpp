@@ -56,18 +56,22 @@ namespace hpx::execution::experimental {
     /// parallel_executor. The properties (with_processing_units_count,
     /// with_first_core, with_priority, with_stacksize, with_hint,
     /// with_annotation) give a shared_suspending_fork_join_executor and
-    /// apply to its worker threads (except for the hint) and to that
-    /// parallel_executor, which also runs the regions that fall back and is
-    /// the executor of the task policies. A region claims the calling
-    /// thread's slot first and fills up from the slots that hold it and
-    /// span the fewest sockets, NUMA nodes and shared caches, so that
-    /// concurrent regions started on different cores take different slots
-    /// and each stays near its caller; the first core is only where a
-    /// calling thread that runs on none of the executor's PUs starts to
-    /// look. The worker threads get
-    /// thread_priority::bound if the priority is thread_priority::default_
-    /// (as it is by default), so that they stay on their cores, while the
-    /// tasks of the parallel_executor can be stolen.
+    /// apply to its worker threads and to that parallel_executor, which also
+    /// runs the regions that fall back and is the executor of the task
+    /// policies. The worker threads have fixed places: of a hint, a region
+    /// uses only the placement mode, which says which chunks each of them
+    /// gets (neighboring ones by default and for the depth-first modes, every
+    /// n-th one of n threads for the breadth-first modes if all of them are on
+    /// one NUMA node) and whether it starts with its last one (the reverse
+    /// modes). A region claims the calling thread's slot first and fills up
+    /// from the slots that hold it and span the fewest sockets, NUMA nodes and
+    /// shared caches, so that concurrent regions started on different cores
+    /// take different slots and each stays near its caller; the first core is
+    /// only where a calling thread that runs on none of the executor's PUs
+    /// starts to look. The worker threads get thread_priority::bound if the
+    /// priority is thread_priority::default_ (as it is by default), so that
+    /// they stay on their cores, while the tasks of the parallel_executor can
+    /// be stolen.
     HPX_CXX_CORE_EXPORT using shared_suspending_fork_join_executor =
         basic_suspending_fork_join_executor<true>;
 }    // namespace hpx::execution::experimental

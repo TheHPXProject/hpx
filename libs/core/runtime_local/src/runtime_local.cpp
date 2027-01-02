@@ -191,60 +191,26 @@ namespace hpx {
 namespace hpx {
 
     ///////////////////////////////////////////////////////////////////////////
+    // The handler of the fatal signals (see set_error_handlers). The signal
+    // may have interrupted a thread at any point, possibly while it held a
+    // lock in malloc, in the logging or in the thread manager, so the handler
+    // only reports the signal with what is safe in a signal handler and ends
+    // the process; see coroutines::terminate_on_signal. This form, without
+    // the siginfo, can't tell where the signal comes from.
     [[noreturn]] HPX_CORE_EXPORT void termination_handler(int signum)
     {
-        if (signum != SIGINT &&
-            hpx::threads::coroutines::attach_debugger_on_sigv)
-        {
-            util::attach_debugger();
-        }
-
-        // The stack trace below may still block on a lock held by the thread
-        // that received the signal (for instance in malloc), end the process
-        // anyway
-        hpx::threads::coroutines::start_signal_handler_watchdog();
-
-        if (hpx::threads::coroutines::diagnostics_on_terminate)
-        {
-            int const verbosity = hpx::threads::coroutines::exception_verbosity;
-            char const* reason = strsignal(signum);
-
-            // built in set_error_handlers, building it here may need locks
-            // held by the thread that received the signal
-            std::string const& build_string =
-                hpx::threads::coroutines::build_string_on_terminate;
-            if (verbosity >= 2 && !build_string.empty())
-            {
-                hpx::threads::coroutines::write_on_terminate(
-                    build_string.c_str());
-                hpx::threads::coroutines::write_on_terminate("\n");
-            }
-
-#if defined(HPX_HAVE_STACKTRACES)
-            if (verbosity >= 1)
-            {
-                // set in set_error_handlers, reading the configuration here
-                // may need locks
-                std::string const trace =
-                    hpx::util::trace(hpx::threads::coroutines::trace_depth);
-                hpx::threads::coroutines::write_on_terminate("{stack-trace}: ");
-                hpx::threads::coroutines::write_on_terminate(trace.c_str());
-                hpx::threads::coroutines::write_on_terminate("\n");
-            }
-#endif
-
-#if defined(HPX_HAVE_LOGGING)
-            LRT_(debug).format("Terminating due to system signal({})", signum);
-            hpx::detail::try_log_runtime_threads();
-#endif
-
-            hpx::threads::coroutines::write_on_terminate("{what}: ");
-            hpx::threads::coroutines::write_on_terminate(
-                reason ? reason : "Unknown reason");
-            hpx::threads::coroutines::write_on_terminate("\n");
-        }
-        std::abort();
+        hpx::threads::coroutines::terminate_on_signal(signum, nullptr);
     }
+
+    namespace detail {
+
+        // installed with SA_SIGINFO to report the address of a fault
+        [[noreturn]] void termination_handler_siginfo(
+            int signum, siginfo_t* info, void*)
+        {
+            hpx::threads::coroutines::terminate_on_signal(signum, info);
+        }
+    }    // namespace detail
 }    // namespace hpx
 
 #endif
@@ -327,12 +293,19 @@ namespace hpx {
                     full_build_string();
             }
 
-            struct sigaction new_action;
-            new_action.sa_handler = hpx::termination_handler;
+            // collect what else the handlers print, but can't find out
+            // safely
+            hpx::threads::coroutines::prepare_signal_handlers();
+
+            struct sigaction new_action = {};
+            new_action.sa_sigaction = detail::termination_handler_siginfo;
             sigemptyset(&new_action.sa_mask);
-            // a second signal while printing the diagnostics ends the process
-            // instead of entering the handler again
-            new_action.sa_flags = SA_RESETHAND;
+            // The handler stays installed for a second signal of the same
+            // kind: another thread that receives one waits for the reporting
+            // thread to end the process, and a fault on the reporting thread
+            // itself restores the default action and raises the signal again
+            // (see coroutines::terminate_on_signal).
+            new_action.sa_flags = SA_SIGINFO;
 
             sigaction(SIGINT, &new_action, nullptr);    // Interrupted
             sigaction(SIGBUS, &new_action, nullptr);    // Bus error
@@ -1048,11 +1021,19 @@ namespace hpx {
         // The runtime override for the 1-in-N task-sampling rate.
         // Compile-time HPX_TRACING_SAMPLE_RATE is the default; a value in
         // hpx.tracing.sample_rate (from the INI or command line) wins.
-        void configure_tracing_sample_rate(
-            hpx::util::runtime_configuration const& cfg)
+        void configure_tracing(hpx::util::runtime_configuration const& cfg)
         {
             threads::set_tracing_sample_rate(hpx::util::get_entry_as<int>(
                 cfg, "hpx.tracing.sample_rate", HPX_TRACING_SAMPLE_RATE));
+
+            // Nothing at all is recorded until the program enables it.
+            hpx::tracing::enable_tracing(hpx::util::get_entry_as<int>(cfg,
+                                             "hpx.tracing.enabled", 1) != 0);
+
+            // The rounds of background work can be left out.
+            hpx::tracing::trace_background_work(
+                hpx::util::get_entry_as<int>(
+                    cfg, "hpx.tracing.background_work", 1) != 0);
         }
 #endif
     }    // namespace
@@ -1076,7 +1057,7 @@ namespace hpx {
         configure_executor_values(rtcfg_);
 
 #if defined(HPX_HAVE_TRACY)
-        configure_tracing_sample_rate(rtcfg_);
+        configure_tracing(rtcfg_);
 #endif
     }
 
@@ -1172,10 +1153,13 @@ namespace hpx {
         return "console";
     }
 
-    std::uint32_t runtime::assign_cores(std::string const&, std::uint32_t)
+    std::uint32_t runtime::assign_cores(
+        std::string const&, std::uint32_t, std::uint32_t)
     {
         return 0;
     }
+
+    void runtime::release_cores(std::uint32_t) {}
 
     std::uint32_t runtime::assign_cores()
     {
@@ -1953,7 +1937,14 @@ namespace hpx {
             }
 
             report_error(exception_, false);
-            finalize(-1.0);    // make sure the application exits
+
+            // Make sure the application exits. Not with finalize(): it waits
+            // for all work of the application to finish, on all localities,
+            // also for work that waits for this hpx_main and never finishes
+            // now (e.g. another locality waiting in a barrier this one
+            // doesn't reach anymore, #8967). finalize_after_error() aborts
+            // such work instead, this locality knows the application failed.
+            finalize_after_error(-1.0);
         }
 
         return {threads::thread_schedule_state::terminated,
@@ -2304,6 +2295,12 @@ namespace hpx {
         return 0;
     }
 
+    int runtime::finalize_after_error(double shutdown_timeout)
+    {
+        // nothing outside this process can wait for the failed hpx_main
+        return finalize(shutdown_timeout);
+    }
+
     bool runtime::is_networking_enabled()
     {
         return false;
@@ -2474,12 +2471,12 @@ namespace hpx {
 #pragma GCC diagnostic pop
 #endif
 
+        // Register before publishing the name in thread-local storage, so a
+        // failed registration leaves the thread ready for another attempt.
+        thread_support_->register_thread(fullname.c_str(), type);
         detail::thread_name() = HPX_MOVE(fullname);
 
         char const* name = detail::thread_name().c_str();
-
-        // initialize thread mapping for external libraries (i.e. PAPI)
-        thread_support_->register_thread(name, type);
 
         // set thread name as shown in Visual Studio
         util::set_thread_name(name);

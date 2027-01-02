@@ -27,7 +27,7 @@ namespace hpx::parallel::traits {
     // EVE's choose takes masks of other element types: count in integers of
     // the size of the elements, their additions take less time than those of
     // floating point values.
-    HPX_CXX_CORE_EXPORT template <typename T, eve::width_type Width>
+    template <typename T, eve::width_type Width>
     struct vector_pack_counter<eve::wide<T, Width>>
     {
         using value_type = eve::as_integer_t<T, unsigned>;

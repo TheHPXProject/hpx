@@ -17,21 +17,21 @@ namespace hpx::parallel::traits {
     ////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE auto choose(
-        datapar::experimental::simd_mask<T, Abi> msk,
-        datapar::experimental::simd<T, Abi> v_true,
-        datapar::experimental::simd<T, Abi> v_false) noexcept
+        detail::ts_simd::simd_mask<T, Abi> msk,
+        detail::ts_simd::simd<T, Abi> v_true,
+        detail::ts_simd::simd<T, Abi> v_false) noexcept
     {
-        return datapar::experimental::choose(msk, v_true, v_false);
+        return detail::ts_simd::choose(msk, v_true, v_false);
     }
 
     ////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename T, typename Abi>
     HPX_HOST_DEVICE HPX_FORCEINLINE void mask_assign(
-        datapar::experimental::simd_mask<T, Abi> msk,
-        datapar::experimental::simd<T, Abi>& v,
-        datapar::experimental::simd<T, Abi> val) noexcept
+        detail::ts_simd::simd_mask<T, Abi> msk,
+        detail::ts_simd::simd<T, Abi>& v,
+        detail::ts_simd::simd<T, Abi> val) noexcept
     {
-        datapar::experimental::mask_assign(msk, v, val);
+        detail::ts_simd::mask_assign(msk, v, val);
     }
 }    // namespace hpx::parallel::traits
 

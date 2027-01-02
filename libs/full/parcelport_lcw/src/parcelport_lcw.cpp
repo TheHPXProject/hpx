@@ -1,5 +1,5 @@
 //  Copyright (c) 2025 Jiakun Yan
-//  Copyright (c) 2007-2013 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2014-2015 Thomas Heller
 //  Copyright (c)      2020 Google
 //
@@ -37,10 +37,23 @@
 #include <cstddef>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <type_traits>
 #include <vector>
 
 namespace hpx::parcelset::policies::lcw {
+
+    namespace {
+
+        // Not inlined, and with a fence: a task that was suspended can
+        // continue on another worker, and has to use that one's (see #6540)
+        HPX_NOINLINE unsigned int& tls_rand_seed()
+        {
+            HPX_COMPILER_FENCE;
+            static thread_local unsigned int seed = rand();
+            return seed;
+        }
+    }    // namespace
 
     parcelset::locality parcelport::here()
     {
@@ -156,7 +169,9 @@ namespace hpx::parcelset::policies::lcw {
         base_type::send_early_parcel(dest, HPX_MOVE(p));
     }
 
-    bool parcelport::do_background_work(
+    // Not inlined, as do_stop() calls this in a loop in which it suspends (see
+    // #6540)
+    HPX_NOINLINE bool parcelport::do_background_work(
         std::size_t num_thread, parcelport_background_mode mode)
     {
         static thread_local bool devices_to_progress_initialized = false;
@@ -214,8 +229,17 @@ namespace hpx::parcelset::policies::lcw {
     bool parcelport::background_work(
         std::size_t num_thread, parcelport_background_mode mode)
     {
-        if (stopped_)
+        // nothing when the worker may not poll the network now (no_poll: the
+        // progress of the sender and receiver is the polling), if there is
+        // one device: with more, each worker drains the completion queues of
+        // its own device, which nobody else would then; the threads of the
+        // progress pool don't come here
+        if (stopped_ ||
+            ((mode & parcelport_background_mode::no_poll) &&
+                config_t::ndevices == 1))
+        {
             return false;
+        }
 
         bool has_work = false;
         if (mode & parcelport_background_mode::send)
@@ -256,6 +280,13 @@ namespace hpx::parcelset::policies::lcw {
         return sender_p->send_immediate(pp, dest,
             HPX_FORWARD(sender_base::parcel_buffer_type, buffer),
             HPX_FORWARD(sender_base::callback_fn_type, callbackFn));
+    }
+
+    void parcelport::abort_outgoing_connections(std::error_code const& reason)
+    {
+        sender_p->abandon(error_code(reason, reason.message(),
+            "lcw::parcelport::abort_outgoing_connections", __FILE__, __LINE__,
+            throwmode::lightweight));
     }
 
     void parcelport::io_service_work()
@@ -400,8 +431,7 @@ namespace hpx::parcelset::policies::lcw {
         }
         case config_t::progress_strategy_t::random:
         {
-            static thread_local unsigned int tls_rand_seed = rand();
-            auto device = devices[rand_r(&tls_rand_seed) % devices.size()];
+            auto device = devices[rand_r(&tls_rand_seed()) % devices.size()];
             ret = util::lcw_environment::do_progress(device.device) || ret;
             break;
         }
@@ -411,15 +441,17 @@ namespace hpx::parcelset::policies::lcw {
         return ret;
     }
 
-    parcelport::device_t& parcelport::get_tls_device()
+    // Not inlined, and with a fence: a task that was suspended can
+    // continue on another worker, and has to use that one's (see #6540)
+    HPX_NOINLINE parcelport::device_t& parcelport::get_tls_device()
     {
+        HPX_COMPILER_FENCE;
         static thread_local std::size_t tls_device_idx = -1;
 
         if (HPX_UNLIKELY(!is_initialized ||
                 hpx::threads::get_self_id() == hpx::threads::invalid_thread_id))
         {
-            static thread_local unsigned int tls_rand_seed = rand();
-            return devices[rand_r(&tls_rand_seed) % devices.size()];
+            return devices[rand_r(&tls_rand_seed()) % devices.size()];
         }
         if (tls_device_idx == std::size_t(-1))
         {

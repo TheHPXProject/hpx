@@ -43,7 +43,6 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
-#include <type_traits>
 #include <vector>
 #endif
 
@@ -246,12 +245,12 @@ namespace hpx::string_util {
 
             static bool isspace(char_type c) noexcept
             {
-                return std::isspace(c) != 0;
+                return std::isspace(static_cast<unsigned char>(c)) != 0;
             }
 
             static bool ispunct(char_type c) noexcept
             {
-                return std::ispunct(c) != 0;
+                return std::ispunct(static_cast<unsigned char>(c)) != 0;
             }
         };
 
@@ -326,23 +325,6 @@ namespace hpx::string_util {
                 t = Token();
             }
         };
-
-        HPX_CXX_CORE_EXPORT template <typename Iterator>
-        struct class_iterator_category
-        {
-            using type = typename Iterator::iterator_category;
-        };
-
-        // This portably gets the iterator_tag without partial template
-        // specialization
-        HPX_CXX_CORE_EXPORT template <typename Iterator>
-        struct get_iterator_category
-        {
-            using iterator_category =
-                std::conditional_t<std::is_pointer_v<Iterator>,
-                    std::random_access_iterator_tag,
-                    typename class_iterator_category<Iterator>::type>;
-        };
     }    // namespace detail
 
     //===========================================================================
@@ -387,8 +369,9 @@ namespace hpx::string_util {
         template <typename InputIterator, typename Token>
         bool operator()(InputIterator& next, InputIterator end, Token& tok)
         {
-            using assigner = detail::assign_or_plus_equal<typename detail::
-                    get_iterator_category<InputIterator>::iterator_category>;
+            using assigner =
+                detail::assign_or_plus_equal<typename std::iterator_traits<
+                    InputIterator>::iterator_category>;
 
             HPX_ASSERT(!offsets_.empty());
 
@@ -426,7 +409,7 @@ namespace hpx::string_util {
 
             if (!return_partial_last_)
             {
-                if (i < (c - 1))
+                if (i < c)
                 {
                     return false;
                 }
@@ -478,13 +461,17 @@ namespace hpx::string_util {
         // use ispunct() for kept delimiters and isspace for dropped.
         char_separator() = default;
 
-        static constexpr void reset() noexcept {}
+        constexpr void reset() noexcept
+        {
+            m_output_done = false;
+        }
 
         template <typename InputIterator, typename Token>
         bool operator()(InputIterator& next, InputIterator end, Token& tok)
         {
-            using assigner = detail::assign_or_plus_equal<typename detail::
-                    get_iterator_category<InputIterator>::iterator_category>;
+            using assigner =
+                detail::assign_or_plus_equal<typename std::iterator_traits<
+                    InputIterator>::iterator_category>;
 
             assigner::clear(tok);
 

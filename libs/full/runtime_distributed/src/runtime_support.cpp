@@ -6,9 +6,12 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/performance_counters.hpp>
 #include <hpx/modules/runtime_components.hpp>
+#include <hpx/modules/synchronization.hpp>
 #include <hpx/runtime_distributed/runtime_support.hpp>
+#include <hpx/runtime_distributed/server/migrate_component.hpp>
 
 #include <mutex>
 #include <utility>
@@ -17,6 +20,51 @@ HPX_PLUGIN_EXPORT_LIST(HPX_PLUGIN_COMPONENT_PREFIX, factory)
 HPX_REGISTER_REGISTRY_MODULE()
 
 #include <hpx/config/warnings_prefix.hpp>
+
+///////////////////////////////////////////////////////////////////////////////
+namespace hpx::components {
+
+    namespace {
+
+        // see testing::set_migration_commit_hook
+        struct migration_commit_hook
+        {
+            hpx::spinlock mtx;
+            hpx::function<void(hpx::id_type const&)> hook;
+        };
+
+        migration_commit_hook& get_migration_commit_hook()
+        {
+            static migration_commit_hook hook;
+            return hook;
+        }
+    }    // namespace
+
+    void testing::set_migration_commit_hook(
+        hpx::function<void(hpx::id_type const&)> hook)
+    {
+        auto& h = get_migration_commit_hook();
+        std::lock_guard<hpx::spinlock> l(h.mtx);
+        h.hook = HPX_MOVE(hook);
+    }
+
+    void server::detail::call_migration_commit_hook(
+        hpx::id_type const& to_migrate)
+    {
+        hpx::function<void(hpx::id_type const&)> hook;
+        {
+            auto& h = get_migration_commit_hook();
+            std::lock_guard<hpx::spinlock> l(h.mtx);
+            hook = h.hook;
+        }
+
+        // called without holding the lock, the hook may wait
+        if (hook)
+        {
+            hook(to_migrate);
+        }
+    }
+}    // namespace hpx::components
 
 namespace hpx::components::server {
 

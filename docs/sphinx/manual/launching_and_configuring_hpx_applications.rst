@@ -1,5 +1,5 @@
 ..
-    Copyright (C) 2007-2015 Hartmut Kaiser
+    Copyright (C) 2007-2026 Hartmut Kaiser
     Copyright (C) 2011-2012 Bryce Adelstein-Lelbach
 
     SPDX-License-Identifier: BSL-1.0
@@ -176,6 +176,8 @@ The |hpx| configuration section
    os_threads = 1
    cores = all
    localities = 1
+   locality_name = ${HPX_LOCALITY_NAME}
+   startup_timeout = ${HPX_STARTUP_TIMEOUT:-1.0}
    program_name =
    cmd_line =
    lock_detection = ${HPX_LOCK_DETECTION:0}
@@ -186,6 +188,8 @@ The |hpx| configuration section
    scheduler = local-priority-fifo
    numa_sensitive = 1
    max_background_threads = ${HPX_MAX_BACKGROUND_THREADS:$[hpx.os_threads]}
+   polling_workers = ${HPX_POLLING_WORKERS:all}
+   polling_refused_rounds = ${HPX_POLLING_REFUSED_ROUNDS:4}
    max_idle_loop_count = ${HPX_MAX_IDLE_LOOP_COUNT:<hpx_idle_loop_count_max>}
    max_busy_loop_count = ${HPX_MAX_BUSY_LOOP_COUNT:<hpx_busy_loop_count_max>}
    fast_idle_cap_time = ${HPX_FAST_IDLE_CAP_TIME:0}
@@ -208,7 +212,8 @@ The |hpx| configuration section
    large_size = ${HPX_LARGE_STACK_SIZE:<hpx_large_stack_size>}
    huge_size = ${HPX_HUGE_STACK_SIZE:<hpx_huge_stack_size>}
    use_guard_pages = ${HPX_THREAD_GUARD_PAGE:1}
-   unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:1}
+   unbind_on_reset = ${HPX_STACKS_UNBIND_ON_RESET:3}
+   keep_resident = ${HPX_STACKS_KEEP_RESIDENT:0}
 
 .. _ini_hpx:
 
@@ -242,6 +247,27 @@ The |hpx| configuration section
    * * ``hpx.localities``
      * This setting reflects the number of localities the application is running
        on. Defaults to ``1``.
+   * * ``hpx.locality_name``
+     * The explicit name of this locality, under which the other localities
+       find it with ``hpx::find_locality(name)``, and which
+       ``hpx::get_locality_name()`` returns. A name belongs to one locality at a
+       time: a locality whose name is taken doesn't start. The name is free
+       again once its locality has disconnected or is found lost. Defaults to
+       the value of the environment variable ``HPX_LOCALITY_NAME``, no name if
+       that isn't set.
+   * * ``hpx.startup_timeout``
+     * How long a locality that connects to a running application may take to
+       start, in seconds. If it isn't running by then, for instance because
+       locality 0 was lost meanwhile, a message is written to ``stderr`` and
+       the process ends with exit code ``70``, without shutting down the
+       runtime. The time includes the startup functions, but not
+       ``hpx_main``. If the start fails otherwise, it includes the shutdown that
+       follows (with ``hpx::start``, until ``hpx::stop`` has returned). If the
+       locality has registered already, the application still counts it, and
+       doesn't end until it is removed with ``hpx::force_disconnect``, as any
+       other lost locality. Other localities aren't limited. Defaults to the
+       value of the environment variable ``HPX_STARTUP_TIMEOUT``, or to ``-1.0``
+       (no limit) if that isn't set.
    * * ``hpx.program_name``
      * This setting reflects the program name of the application instance.
        Initialized from the command line ``argv[0]``.
@@ -290,7 +316,41 @@ The |hpx| configuration section
        are used to execute background work (the worker threads with the
        smallest indices in each thread pool), see
        :ref:`thread_scheduler_background_work`. By default this is the number
-       of worker threads (``hpx.os_threads``).
+       of worker threads (``hpx.os_threads``); ``0`` means all of them as
+       well.
+   * * ``hpx.polling_workers``
+     * This setting chooses which worker threads may poll the network in
+       their background work, for the parcelports that ask the scheduler:
+       ``all`` (the default) lets every worker thread that does background
+       work poll; a number ``N`` lets the first ``N`` worker threads of each
+       thread pool poll; ``load`` lets one idle worker thread poll, which
+       keeps that role when it finds work, until its next busy step of
+       background work (after ``hpx.max_busy_loop_count`` tasks) or until it
+       goes to sleep, and then hands it to the next idle worker thread, while
+       busy worker threads poll in their background work only as long as no
+       idle worker thread holds the role; ``load=k`` (``k`` greater than
+       zero) lets up to ``k`` idle worker threads hold the role at once, and
+       busy worker threads poll while fewer than ``k`` hold it. The scheduler
+       ``local-priority-tuned-fifo`` makes this a tunable setting of the same
+       name: ``0`` for ``all`` and
+       ``k`` for ``load=k`` (a tuner that changes it replaces a number ``N``
+       of worker threads chosen here); its tuner part ``polling-rule``
+       decides ``k`` while the scheduler runs (see
+       :ref:`ini_hpx_scheduler_tuner`). A parcelport that lets only some
+       worker threads progress it ignores the choice: the MPI parcelport
+       with ``hpx.parcel.mpi.background_threads`` set or without
+       multi-threaded MPI, the mailbox parcelports with
+       ``worker_progress`` greater than one, and the LCI and LCW
+       parcelports with more than one device (``ndevices``, two by
+       default), where each worker thread drains its own device.
+   * * ``hpx.polling_refused_rounds``
+     * With ``hpx.polling_workers`` set to ``load`` or ``load=k``, an idle
+       worker thread that asks for the polling role and is refused spins this
+       many short rounds of pause instructions (16 each) before it goes on
+       looking for work. A refused idle worker thread would otherwise go
+       through its idle rounds faster than one that polls, and steal tasks
+       that much more often, which moves them away from the caches they
+       have warmed. ``0`` turns this off. By default this is ``4``.
    * * ``hpx.max_idle_loop_count``
      * This setting defines the number of consecutive scheduling loop
        iterations without work after which a worker thread goes to sleep (idle
@@ -375,7 +435,7 @@ The |hpx| configuration section
        ``hpx.fast_idle_cap_time``), so that it keeps looking for work for
        some milliseconds before it sleeps, depending on the machine and the
        size of the pool; a scale makes it sleep sooner. Values are limited
-       to ``0`` to ``8``. With ``hpx.scheduler_tuner.tune_rounds_scale=1``
+       to ``0`` to ``8``. With ``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale=1``
        the ``adaptive-spin`` tuner starts at ``1`` where the value is ``0``
        and chooses among ``0.125`` to ``8`` for each worker thread; without
        it the tuner leaves the value as configured (its performance counter,
@@ -385,18 +445,22 @@ The |hpx| configuration section
        ``HPX_WITH_THREAD_MANAGER_IDLE_BACKOFF`` is set during configuration in
        |cmake|_. The default is ``1``.
    * * ``hpx.scheduler_tuner``
-     * This setting selects by name the tuner of the ``local-priority-tuned-fifo``
-       scheduler, which decides the values of the settings in
-       :ref:`ini_hpx_scheduler_policy` while the scheduler runs. The default,
-       ``static``, keeps the configured values; ``recording`` keeps them as
-       well and writes what the scheduler counted to a file; ``null``
-       keeps them too and runs an update every
+     * This setting selects the parts of the tuner of the
+       ``local-priority-tuned-fifo`` scheduler, which decides the values of
+       the settings in :ref:`ini_hpx_scheduler_policy` while the scheduler
+       runs: a comma separated list of part names, in any order, each at most
+       once; two parts can't decide the same setting. The default,
+       ``static`` (no part), keeps the configured values; ``record`` keeps
+       them as well and writes what the scheduler counted, and the settings,
+       to a file; ``null`` runs an update every
        ``hpx.scheduler_tuner.period`` milliseconds that does nothing, which
        shows what the updates alone cost; ``adaptive-spin`` sets the idle
        spin time of each worker thread (``hpx.min_idle_backoff_time``) from
-       how long its idle periods were, see :ref:`ini_hpx_scheduler_tuner`.
-       Other tuners can be registered with
-       ``hpx::threads::policies::register_scheduler_tuner``.
+       how long its idle periods were; ``polling-rule`` sets how many worker
+       threads may hold the polling role at once (``hpx.polling_workers``)
+       from how often the holders are pulled away, see
+       :ref:`ini_hpx_scheduler_tuner`. Other parts can be registered with
+       ``hpx::threads::policies::register_scheduler_tuner_part``.
    * * ``hpx.default_scheduler_mode``
      * This setting defines the scheduler mode of the default thread pool as a
        number (the bitwise or of the values of
@@ -464,24 +528,55 @@ The |hpx| configuration section
      * Controls how recycled mmap'd coroutine stacks are advised when an HPX
        thread terminates (Linux/FreeBSD with ``HPX_WITH_THREAD_STACK_MMAP=ON``;
        not used on Apple Silicon, which allocates stacks via ``calloc``).
-       ``0`` never advises (pages stay resident). ``1`` (default) uses
-       ``MADV_FREE`` when available, otherwise keeps pages resident; this
-       avoids the cross-CPU TLB shootdowns caused by ``MADV_DONTNEED`` on
-       recursive fork-join workloads (see :hpx-issue:`6793`). ``2`` restores
-       the legacy ``MADV_DONTNEED`` behaviour.
-       Modes ``0`` and ``1`` do **not** guarantee that recycled stack pages
-       are zero-filled before reuse: with ``MADV_FREE``, prior contents remain
-       visible until the kernel actually reclaims the page (and mode ``0``
-       never discards them). That can expose leftover stack data from one HPX
-       thread to a later HPX thread that reuses the same stack in the same
+       ``0`` never advises (pages stay resident). ``1`` uses ``MADV_FREE`` when
+       available, otherwise keeps pages resident; this avoids the cross-CPU TLB
+       shootdowns caused by ``MADV_DONTNEED`` on recursive fork-join workloads
+       (see :hpx-issue:`6793`). ``2`` restores the legacy ``MADV_DONTNEED``
+       behaviour. ``3`` (default) takes the advice off the thread's path: when
+       a thread that went below the resident part ends, its stack is only
+       marked, and a worker thread that has been idle long enough to clean up
+       terminated threads advises the marked stacks of its queues with
+       ``MADV_FREE`` (a few at a time, stopping as soon as it has work again).
+       Recycling a thread then costs what it costs in mode ``0``, and the
+       memory is given back when the program is idle; a program that is never
+       idle keeps its stacks resident, as in mode ``0``. "Idle long enough"
+       means ``hpx.max_idle_loop_count`` rounds without work in a row, or in
+       fast idle mode the fewer rounds after which a worker thread takes the
+       next step of its idle backoff (see ``hpx.max_idle_loop_count``). Each
+       worker thread advises only the stacks of its own queues: a worker thread
+       that always gets work again before that many rounds have passed, for
+       instance from frequent timers or a thread that polls, never advises its
+       stacks. Without ``MADV_FREE``, mode ``3`` never advises. Before |hpx|
+       2.1.0 the default was ``1``; set it to keep advising each stack when its
+       thread ends, for instance where workers are rarely idle and the stacks
+       should still be given back.
+       Modes ``0``, ``1`` and ``3`` do **not** guarantee that recycled stack
+       pages are zero-filled before reuse: with ``MADV_FREE``, prior contents
+       remain visible until the kernel actually reclaims the page (and mode
+       ``0`` never discards them). That can expose leftover stack data from one
+       HPX thread to a later HPX thread that reuses the same stack in the same
        process. On Linux, ``MADV_DONTNEED`` (mode ``2``) faults in fresh zero
        pages on next touch. FreeBSD's ``MADV_DONTNEED`` only lowers page
        priority and does **not** scrub residual stack data; ``MADV_FREE`` is
        not a substitute for that guarantee either. Even on Linux, mode ``2``
-       does not sanitize the entire stack: the top page is excluded, a clean
+       does not sanitize the entire stack: the resident part (see
+       ``hpx.stacks.keep_resident``) is excluded, a clean
        watermark skips advice, and failed advice leaves old contents in place
        for reuse. Do not rely on any stack recycling mode to scrub secrets;
        clear sensitive data explicitly before its lifetime ends.
+   * * ``hpx.stacks.keep_resident``
+     * The number of bytes at the top of a recycled stack that are never
+       advised by ``hpx.stacks.unbind_on_reset``, rounded up to whole pages.
+       The default, ``0``, keeps one page. The check that decides whether a
+       stack is advised at all looks at the bottom of this part: a thread
+       that stays within it costs nothing when it is recycled, and for a
+       deeper thread only the pages below it are advised. Each stack in the
+       thread pools keeps at least this part resident (this value rounded up
+       to whole pages, at least one page); other pages can stay resident as
+       well, for instance with ``MADV_FREE`` until the kernel reclaims them.
+       Negative values are treated as ``0``.
+       Larger values help where ``madvise`` and the page faults after it are
+       expensive (some RISC-V systems, for instance).
 
 The ``hpx.tracing`` configuration section
 .........................................
@@ -490,6 +585,8 @@ The ``hpx.tracing`` configuration section
 
    [hpx.tracing]
    sample_rate = ${HPX_TRACING_SAMPLE_RATE:1}
+   enabled = ${HPX_TRACING_ENABLED:1}
+   background_work = ${HPX_TRACING_BACKGROUND_WORK:1}
 
 .. _ini_hpx_tracing:
 
@@ -506,6 +603,23 @@ The ``hpx.tracing`` configuration section
        ``hpx::threads::set_tracing_sample_rate(int)``, in which case each
        worker abandons its current countdown and starts a fresh one on
        the next task creation. Only present on Tracy builds
+       (``HPX_WITH_TRACY=ON``).
+   * * ``hpx.tracing.enabled``
+     * Set this to ``0`` so that |hpx| records nothing, even while a profiler is
+       connected. Zones then only cost the test of a flag. The program can
+       change it while it runs with ``hpx::tracing::enable_tracing(bool)``, for
+       instance to record only what comes after its startup. The profiler can
+       connect at any time. After disabling, tasks and locks that are being
+       recorded are recorded until they end. The default is ``1``. Only present on Tracy builds
+       (``HPX_WITH_TRACY=ON``).
+   * * ``hpx.tracing.background_work``
+     * Set this to ``0`` to leave the rounds in which a worker polls out of a
+       Tracy recording: the zones named ``hpx::background_work`` and the
+       messages that the task ``background_work`` executes and yields. A worker
+       without other work does millions of rounds. The parcels it receives or
+       sends then still have their zones. The default is ``1``.
+       ``hpx::tracing::trace_background_work(bool)`` changes it
+       while the program runs. Only present on Tracy builds
        (``HPX_WITH_TRACY=ON``).
 
 The ``hpx.cuda`` configuration section
@@ -659,6 +773,7 @@ performance counters
    wake_if_nobody_spins = ${HPX_SCHEDULER_POLICY_WAKE_IF_NOBODY_SPINS:1}
    wake_one_unless_placed_by_caller = ${HPX_SCHEDULER_POLICY_WAKE_ONE_UNLESS_PLACED_BY_CALLER:1}
    free_pass_after_wake = ${HPX_SCHEDULER_POLICY_FREE_PASS_AFTER_WAKE:1}
+   idle_sentinel = ${HPX_SCHEDULER_POLICY_IDLE_SENTINEL:1}
 
 .. _ini_hpx_scheduler_policy:
 
@@ -705,29 +820,53 @@ performance counters
    * * ``hpx.scheduler_policy.free_pass_after_wake``
      * If ``1``, a worker thread woken up by new work may steal once without
        the early minima (see :ref:`thread_scheduler_pending_steal`).
+   * * ``hpx.scheduler_policy.idle_sentinel``
+     * If ``1`` (the default), an idle worker thread that would sleep spins
+       through its backoff period instead, as the sentinel, if no other
+       worker thread of the pool does (see
+       :ref:`thread_scheduler_idle_backoff`). New work is then found within a
+       round of the spin instead of after a wake up, but the sentinel keeps
+       one processing unit busy while the pool is idle. If ``0``, idle worker
+       threads sleep. With
+       ``hpx.scheduler_tuner.adaptive-spin.tune_sentinel=1`` the
+       ``adaptive-spin`` tuner changes it while the scheduler runs. The other
+       schedulers always have a sentinel.
 
 The ``hpx.scheduler_tuner`` configuration section
 .................................................
 
-These settings are read by the ``recording`` and ``adaptive-spin`` tuners of
-the ``local-priority-tuned-fifo`` scheduler (``hpx.scheduler_tuner=recording``
-or ``hpx.scheduler_tuner=adaptive-spin``) when the scheduler of a thread pool
-is created. A tuner registered by an
-application reads its own entries from this section as well; as they have no
-defaults here, they are set with a ``!`` after the key, for instance
-``--hpx:ini=hpx.scheduler_tuner.my_setting!=1``.
+These settings are read by the ``record``, ``adaptive-spin`` and
+``polling-rule`` tuner parts of the ``local-priority-tuned-fifo`` scheduler
+(for instance ``hpx.scheduler_tuner=adaptive-spin,polling-rule``) when the scheduler of a thread
+pool is created. A part with entries of its own reads them from a section
+named after it (``hpx.scheduler_tuner.adaptive-spin`` and
+``hpx.scheduler_tuner.polling-rule``, see below). A tuner
+part registered by an application does the same; as its entries have no
+defaults, they are set with a ``!`` after the key, for instance
+``--hpx:ini=hpx.scheduler_tuner.my-part.my_setting!=1``.
 
 .. code-block:: ini
 
    [hpx.scheduler_tuner]
    period = ${HPX_SCHEDULER_TUNER_PERIOD:100}
-   file = ${HPX_SCHEDULER_TUNER_FILE}
    columns = ${HPX_SCHEDULER_TUNER_COLUMNS:deltas}
    record = ${HPX_SCHEDULER_TUNER_RECORD}
-   wake_cost = ${HPX_SCHEDULER_TUNER_WAKE_COST}
-   spin_weight = ${HPX_SCHEDULER_TUNER_SPIN_WEIGHT:0.25}
-   max_age = ${HPX_SCHEDULER_TUNER_MAX_AGE:0}
-   tune_rounds_scale = ${HPX_SCHEDULER_TUNER_TUNE_ROUNDS_SCALE:0}
+
+   [hpx.scheduler_tuner.adaptive-spin]
+   wake_cost = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_WAKE_COST}
+   spin_weight = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_SPIN_WEIGHT:0.25}
+   max_age = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_MAX_AGE:0}
+   tune_rounds_scale = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_TUNE_ROUNDS_SCALE:0}
+   tune_sentinel = ${HPX_SCHEDULER_TUNER_ADAPTIVE_SPIN_TUNE_SENTINEL:0}
+
+   [hpx.scheduler_tuner.polling-rule]
+   period = ${HPX_SCHEDULER_TUNER_POLLING_RULE_PERIOD:10}
+   window = ${HPX_SCHEDULER_TUNER_POLLING_RULE_WINDOW:4}
+   busy = ${HPX_SCHEDULER_TUNER_POLLING_RULE_BUSY:0.75}
+   free = ${HPX_SCHEDULER_TUNER_POLLING_RULE_FREE:0.9}
+   target = ${HPX_SCHEDULER_TUNER_POLLING_RULE_TARGET:2}
+   max = ${HPX_SCHEDULER_TUNER_POLLING_RULE_MAX:0}
+   lower_after = ${HPX_SCHEDULER_TUNER_POLLING_RULE_LOWER_AFTER:4}
 
 .. _ini_hpx_scheduler_tuner:
 
@@ -736,32 +875,31 @@ defaults here, they are set with a ``!`` after the key, for instance
    * * Property
      * Description
    * * ``hpx.scheduler_tuner.period``
-     * The time between two rows of the file (``recording``), or between two
-       updates of the spin times (``adaptive-spin``), in milliseconds (greater
-       than ``0``). The default is ``100``.
-   * * ``hpx.scheduler_tuner.file``
-     * The CSV file the tuner writes, created anew when the scheduler is
-       created. If empty (the default), ``scheduler-tuning-<pool>.csv`` in the
-       current directory, named after the thread pool.
+     * The time between two updates of the spin times (``adaptive-spin``),
+       or between two rows of the file (``record``, if no other part updates
+       more often), in milliseconds (greater than ``0``). The default is
+       ``100``.
    * * ``hpx.scheduler_tuner.columns``
      * ``deltas`` (the default) writes the counts since the previous row,
        ``totals`` the counts since the start.
    * * ``hpx.scheduler_tuner.record``
-     * If set, the rows the ``recording`` tuner writes are written for the
-       tuner selected with ``hpx.scheduler_tuner`` to ``<record>-<pool>.csv``:
-       after each of its updates (every ``hpx.scheduler_tuner.period``
-       milliseconds for a tuner without an update period), with the values
-       of the settings as the tuner decided them. Every tuner of |hpx|
-       supports it; a tuner registered by an application does if its factory
-       creates it with ``hpx::threads::policies::make_scheduler_tuner``,
-       otherwise creating it fails. Empty by default.
-   * * ``hpx.scheduler_tuner.wake_cost``
+     * The prefix of the CSV file the ``record`` part writes,
+       ``<record>-<pool>.csv`` in the current directory, named after the
+       thread pool, created anew when the scheduler is created. If set, the
+       ``record`` part is added to the tuner selected with
+       ``hpx.scheduler_tuner``: it writes its rows after each update of the
+       tuner (every ``hpx.scheduler_tuner.period`` milliseconds for a tuner
+       without other parts with a period), with the values of the settings as
+       the other parts decided them. If empty (the default), the ``record``
+       part writes ``scheduler-tuning-<pool>.csv`` when it is selected with
+       ``hpx.scheduler_tuner``.
+   * * ``hpx.scheduler_tuner.adaptive-spin.wake_cost``
      * ``adaptive-spin``: what it costs to wake up a sleeping worker thread,
        in microseconds (at least ``0``). If empty (the default) or ``0``, the
        spin time each worker thread was configured with
        (``hpx.min_idle_backoff_time``), which is meant to be about as long as
        a sleep lasts at least.
-   * * ``hpx.scheduler_tuner.spin_weight``
+   * * ``hpx.scheduler_tuner.adaptive-spin.spin_weight``
      * ``adaptive-spin``: what a microsecond of spinning costs against one of
        waking up (at least ``0``). The default is ``0.25``: a busy core loses
        little to its neighbours spinning, so a microsecond spun costs less
@@ -769,7 +907,7 @@ defaults here, they are set with a ``!`` after the key, for instance
        smaller ones more; at ``1`` a spin longer than the wake cost never
        pays, which can leave worker threads sleeping at once where each idle
        period is on the path of the program.
-   * * ``hpx.scheduler_tuner.max_age``
+   * * ``hpx.scheduler_tuner.adaptive-spin.max_age``
      * ``adaptive-spin``: if greater than ``0``, the tuner halves the counts
        of a worker thread only when it has seen 16 new idle periods of it,
        and decides its spin time then, instead of at every update; the
@@ -780,7 +918,7 @@ defaults here, they are set with a ``!`` after the key, for instance
        later, for a worker thread that has 16 new idle periods within that
        time; a longer time lets more worker threads get there, but doesn't
        guarantee it. The default is ``0``: halved at every update.
-   * * ``hpx.scheduler_tuner.tune_rounds_scale``
+   * * ``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale``
      * ``adaptive-spin``: if ``1``, the tuner also chooses
        ``hpx.idle_backoff_rounds_scale`` for each worker thread in fast idle
        mode, starting at ``1`` where it is ``0``. On a mostly idle pool that
@@ -791,12 +929,88 @@ defaults here, they are set with a ``!`` after the key, for instance
        11% slower at 64 worker threads per locality. The default is ``0``:
        the tuner leaves the scale as configured and chooses the spin time
        only.
+   * * ``hpx.scheduler_tuner.adaptive-spin.tune_sentinel``
+     * ``adaptive-spin``: if ``1``, the tuner also decides whether the pool
+       has a sentinel (``hpx.scheduler_policy.idle_sentinel``). At every
+       update it weighs the time the sentinel spun
+       (``sentinel_spun_<step>``, at ``spin_weight`` per microsecond) against
+       the wake ups its finds saved (``sentinel_found_work_<step>``, at
+       ``wake_cost`` each), summed over the worker threads of the pool. It
+       turns the sentinel off once the saving was less than 95% of the cost
+       in 4 updates in a row, and then turns it on for one update every 16
+       updates: if it paid in that update, it stays on, otherwise it is
+       turned off again. Like fast idle mode, it weighs processor time, not
+       latency: where the sentinel spins long for each task it finds, for
+       instance tasks a few milliseconds apart, it is turned off, and such a
+       task waits for a worker thread to wake up. The default is ``0``: the
+       tuner leaves the sentinel as configured.
+   * * ``hpx.scheduler_tuner.polling-rule.period``
+     * ``polling-rule``: the time between two of its updates, in
+       milliseconds (greater than ``0``). The default is ``10``; the margins
+       below are counts per update, so they go with this period.
+   * * ``hpx.scheduler_tuner.polling-rule.window``
+     * ``polling-rule``: the number of updates it sums up before it decides
+       (at least ``1``). The default is ``4``.
+   * * ``hpx.scheduler_tuner.polling-rule.busy``
+     * ``polling-rule``: the polls of the network per holder and update, in
+       the polls of a free holder, below which the holders' tasks keep them
+       from polling (at least ``0``). The default is ``0.75``.
+   * * ``hpx.scheduler_tuner.polling-rule.free``
+     * ``polling-rule``: the polls per holder and update, in the polls of a
+       free holder, from which the holders wait for the network, so that
+       fewer of them suffice (more than
+       ``hpx.scheduler_tuner.polling-rule.busy``). The default is ``0.9``.
+   * * ``hpx.scheduler_tuner.polling-rule.target``
+     * ``polling-rule``: how often the holders together poll at least per
+       update, in the polls of a free holder (at least ``0``). The default
+       is ``2``.
+   * * ``hpx.scheduler_tuner.polling-rule.max``
+     * ``polling-rule``: the most worker threads it lets hold the role at
+       once. If ``0`` (the default), the number of worker threads of the
+       pool that do background work (see ``hpx.max_background_threads``).
+   * * ``hpx.scheduler_tuner.polling-rule.lower_after``
+     * ``polling-rule``: the windows in a row that have to ask for fewer
+       holders of the polling role before it lowers their number (at least
+       ``1``). The default is ``4``.
+
+The ``polling-rule`` part decides ``k`` of ``load=k`` (``hpx.polling_workers``)
+for the ``local-priority-tuned-fifo`` scheduler. It starts at ``k`` of a
+``load=k`` configuration, otherwise at ``1``, and raises ``k`` up to its
+largest ``k`` (the worker threads that do background work, or
+``polling-rule.max``); with the part, the rule
+decides ``k`` whatever ``hpx.polling_workers`` chose. Every update it reads
+how often the holders polled the network since the last one (a holder keeps
+the role while it runs tasks and polls between them, and hands it on at its
+next busy step or before it sleeps) and how many workers hold the role;
+nothing on the paths where the scheduler decides, and no clock. The polls per
+update of a free holder, one that runs no tasks, are the most polls per
+holder and update it has seen in a window in which a worker held the role at
+every update. Once per window, if at least
+``k`` workers held the role in three quarters of the updates, and each holder polled less than
+``polling-rule.busy`` times as often as a free holder and all of them together
+less than ``polling-rule.target`` times as often (their tasks keep them from
+polling), it raises ``k`` in one step to the holders that poll
+``polling-rule.target`` times as often as a free holder at the polls of each
+now. It lowers ``k`` by one if each holder polled at least
+``polling-rule.free`` times as often as a free holder (they wait for the
+network), or if one holder fewer would still poll ``polling-rule.target``
+times as often: fewer pollers cost less contention in the parcelports. It
+lowers only after ``polling-rule.lower_after`` windows in a row asked for it,
+so that short phases with free holders, as between the steps of a program,
+keep the holders. Otherwise ``k`` stays; with fewer idle workers than ``k``,
+``k`` limits nothing. The margins come from counts of communication-bound and
+latency-bound programs on 16 worker threads per locality: where one holder is
+best it polled about 9,000 times per 10 ms update; where four holders were
+best (a latency-bound stencil) one holder polled 3,500 to 4,100 times and
+four 18,000 to 20,000 times together.
 
 The ``adaptive-spin`` tuner chooses, for each worker thread, how many of its
 backoff steps (of 1, 2, 4, ... microseconds) it spins through before it
-sleeps and, in fast idle mode with ``hpx.scheduler_tuner.tune_rounds_scale``,
+sleeps and, in fast idle mode with ``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale``,
 how many empty scheduling loop iterations it runs before each step
-(``hpx.idle_backoff_rounds_scale``). Every period it adds
+(``hpx.idle_backoff_rounds_scale``), and, with
+``hpx.scheduler_tuner.adaptive-spin.tune_sentinel``, whether the pool has a
+sentinel (``hpx.scheduler_policy.idle_sentinel``). Every period it adds
 the new counts of ``spin_found_work_<step>``, ``woken_up_<step>``,
 ``sentinel_found_work_<step>`` and ``rounds_found_work_<step>`` (see below),
 the idle periods that ended in each step or in the iterations before it, to
@@ -806,7 +1020,7 @@ the time it is awake in the steps it spins through costs ``spin_weight`` per
 microsecond, and every step it sleeps in costs ``wake_cost``, whether a
 notification or the end of the step ends the sleep. The iterations before a
 step are part of that time only with
-``hpx.scheduler_tuner.tune_rounds_scale=1`` in fast idle mode; then, of
+``hpx.scheduler_tuner.adaptive-spin.tune_rounds_scale=1`` in fast idle mode; then, of
 settings that cost the same, it picks the one with the fewest iterations, as
 these read the queues of every other worker thread. Otherwise they are left
 out, as in normal mode. It changes
@@ -879,23 +1093,25 @@ performance counters too, see :ref:`scheduler_tuning_performance_counters`):
        :ref:`thread_scheduler_idle_backoff`).
    * * ``spin_found_work_<step>``, ``going_to_sleep_<step>``,
        ``woken_up_<step>``, ``sentinel_found_work_<step>``,
-       ``rounds_found_work_<step>``
+       ``rounds_found_work_<step>``, ``sentinel_spun_<step>``
      * By the step of the idle backoff (``0`` to ``10``; the steps last 1, 2,
        4, ... microseconds, and ``10`` also counts the later steps): a spin
        through the step found work, a worker thread went to sleep for the
        step, a notification woke up a worker thread that slept for it, the
        sentinel, spinning through the step instead of sleeping, found work,
-       and, in fast idle mode, a worker thread found work in the empty
-       scheduling loop iterations before the step. An
+       in fast idle mode a worker thread found work in the empty scheduling
+       loop iterations before the step, and a worker thread spun through the
+       step as the sentinel, whether or not it found work. An
        idle period that ended in step ``i`` below ``10`` lasted, nominally,
        about ``2^i - 1`` to ``2^(i+1) - 1`` microseconds, one that ended in
        step ``10`` at least about ``2^10 - 1``. The steps are counted, not
        timed, with one exception: a worker thread of
        ``local-priority-tuned-fifo`` without a spin sleeps for the longest
        step at once, so ``going_to_sleep_<step>`` counts the step it went to
-       sleep in, while ``woken_up_<step>`` and ``sentinel_found_work_<step>``
-       count the step its idle period would have ended in by the time it
-       lasted; the two can name different steps for the same sleep.
+       sleep in, while ``woken_up_<step>``, ``sentinel_found_work_<step>``
+       and ``sentinel_spun_<step>`` count the step its idle period would have
+       ended in by the time it lasted; the two can name different steps for
+       the same sleep.
    * * ``stolen_<size>``
      * Threads stolen from the pending queues of other worker threads, by
        task size.
@@ -915,8 +1131,10 @@ A pool takes the entries of
 setting; for the ``local-priority-tuned-fifo`` scheduler also its starting
 ``hpx.idle_backoff_rounds_scale`` and its tuner's entries
 (``hpx.scheduler_tuner.<key>``). The scheduler is named as
-:option:`--hpx:queuing` names it; the tuner is ``hpx.scheduler_tuner`` for the
-``local-priority-tuned-fifo`` scheduler and ``none`` for all others. The
+:option:`--hpx:queuing` names it; the tuner is ``adaptive-spin`` for the
+``local-priority-tuned-fifo`` scheduler if that is one of the parts of
+``hpx.scheduler_tuner``, whatever the others, ``static`` otherwise, and
+``none`` for all other schedulers. The
 section is empty by default, so that every pool uses the plain settings. Values
 that are not a number or are negative are ignored. The entries are usually
 given in a configuration file (:option:`--hpx:config`); on the command line
@@ -953,8 +1171,9 @@ they are new entries and need the ``!`` that forces one, for instance
        that isn't a number is an error.
    * * ``hpx.idle_tuning.local-priority-tuned-fifo.<tuner>[.<number of workers>].<key>``
      * The value of this property replaces ``hpx.scheduler_tuner.<key>`` for
-       the tuner of the pools it applies to, for instance ``wake_cost`` and
-       ``spin_weight`` of the ``adaptive-spin`` tuner (see
+       the tuner of the pools it applies to, for instance
+       ``adaptive-spin.wake_cost`` and ``adaptive-spin.spin_weight`` of the
+       ``adaptive-spin`` tuner (see
        :ref:`ini_hpx_scheduler_tuner`). Unlike the other entries it is taken
        as it is written, so a value the tuner can't read is an error.
 
@@ -994,7 +1213,8 @@ of its format in ``hpx.tuning.file_version``.
      * The version of the format of a file of tuned settings, written by
        ``hpx_tune``. If it is newer than this version of |hpx| knows, the
        runtime prints a warning at startup (on locality 0) and ignores what it
-       doesn't know of the file. A file of tuned settings sets it; it has no
+       doesn't know of the file; if it is older, it prints a warning that
+       settings that moved since aren't read. A file of tuned settings sets it; it has no
        default.
    * * ``hpx.tuning.fingerprint.<entry>``
      * What the tuned settings were measured on, written by ``hpx_tune``, one
@@ -1294,7 +1514,12 @@ should set that locale only after |hpx| has started.
        starting them costs less than starting the tasks of
        ``parallel_executor``. With one of these entries
        (as ``hpx_tune`` writes them), the general properties and their
-       defaults apply to the values it doesn't set.
+       defaults apply to the values it doesn't set. Executors of modules
+       outside the core library may register defaults of their own (with
+       ``register_executor_kind_defaults``), which apply in the same way.
+       Those of an executor that runs its chunks on a device (an
+       accelerator) apply instead of the general properties, which describe
+       the host, each where no entry of the executor sets the value.
    * * ``hpx.task_size_chunk_size.<executor>.<pool size>.core_cost_ns``,
        ``hpx.task_size_chunk_size.<executor>.<pool size>.start_cost_ns``,
        ``hpx.task_size_chunk_size.<executor>.<pool size>.continuation_cost_ns``
@@ -1341,6 +1566,57 @@ should set that locale only after |hpx| has started.
        up (a table that gives longer loops fewer cores can give them more
        cores). A value that is not such a table is ignored. Not set by
        default.
+
+The ``hpx.sensors`` configuration section
+............................................
+
+These settings are for the performance counters ``/sensors/power`` (see
+:ref:`its description <power_sensor_counter>`) and ``/sensors/energy`` (see
+:ref:`its description <energy_sensor_counter>`), which are available on Linux
+only. Normally none of them has to be set.
+
+.. code-block:: ini
+
+    [hpx.sensors]
+    path = /sys
+
+    [hpx.sensors.max_power]
+    <device> = <watts>
+
+.. _ini_hpx_sensors:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.sensors.path``
+     * The directory where Linux shows its devices. The sensors for the power
+       are looked for in ``class/hwmon`` there, the events for the energy of the
+       processors in ``bus/event_source/devices/power``. The default is
+       ``/sys``. Another one is mainly useful for tests.
+   * * ``hpx.sensors.max_power.<device>``
+     * A device that has failed can show an impossibly high value, and reading
+       from it may be harmful. If a number of watts is set for a device, a value
+       above it is invalid, and the process doesn't read the sensor again after
+       the first time that it doesn't get a valid value in time. Other
+       processes, for instance other localities on the same machine, can still
+       read it, and so can a new start of the application, or a counter created
+       after the device got another directory. ``<device>`` is the name of the
+       device or of its directory in ``/sys/class/hwmon``. The limit holds
+       whichever of the two names the counter uses; if both have one, the lower
+       one counts. The setting is used when a counter is created, so it has no
+       effect on counters that exist already. It is taken from the configuration
+       of the :term:`locality` that has the device. ``/statistics`` counters go
+       on with the values they have. ``0`` means no limit, which is the default
+       for all devices but ``blackhole``, for which it is ``600``. Only a
+       setting for the name ``blackhole`` can raise or remove that one. A name
+       with a dot in it needs the full key, it can't be used in a section.
+
+|hpx| doesn't know these settings before it has loaded the component that uses
+them. So on the command line they need ``!=`` instead of ``=``, as in
+``--hpx:ini=hpx.sensors.max_power.amdgpu!=300``. A misspelt name is not noticed
+then. The log of |hpx| tells the limit when a counter is created (level
+``info``), and why a sensor isn't read any more (level ``warning``).
 
 The ``hpx.components`` configuration section
 ............................................
@@ -1416,7 +1692,7 @@ The ``hpx.parcel`` configuration section
     zero_copy_optimization = ${HPX_PARCEL_ZERO_COPY_OPTIMIZATION:$[hpx.parcel.array_optimization]}
     zero_copy_receive_optimization = ${HPX_PARCEL_ZERO_COPY_RECEIVE_OPTIMIZATION:$[hpx.parcel.array_optimization]}
     async_serialization = ${HPX_PARCEL_ASYNC_SERIALIZATION:1}
-    fast_path = ${HPX_PARCEL_FAST_PATH:0}
+    fast_path = ${HPX_PARCEL_FAST_PATH:-1}
     message_handlers = ${HPX_PARCEL_MESSAGE_HANDLERS:0}
     device_conduit = ${HPX_PARCEL_DEVICE_CONDUIT:auto}
     conduit_host_chunks = ${HPX_PARCEL_CONDUIT_HOST_CHUNKS:1}
@@ -1435,7 +1711,10 @@ The ``hpx.parcel`` configuration section
        line option). The expected format is any valid IP address or domain name
        format that can be resolved into an IP address. The default depends on
        the compile time preprocessor constant ``HPX_INITIAL_IP_ADDRESS``
-       (``"127.0.0.1"``).
+       (``"127.0.0.1"``). A :term:`locality` that is reachable on several
+       networks can be given a comma separated list of addresses (for instance,
+       ``accel-host,lan-host``) for the TCP parcelport, see
+       :ref:`tcp_multiple_addresses`.
    * * ``hpx.parcel.port``
      * This property defines the default IP port to be used for the :term:`parcel` layer
        to listen to. This IP port will be used as long as no other values are
@@ -1469,7 +1748,10 @@ The ``hpx.parcel`` configuration section
    * * ``hpx.parcel.array_optimization``
      * This property defines whether this :term:`locality` is allowed to utilize
        array optimizations during serialization of :term:`parcel` data. The default is
-       ``1``.
+       ``1``. If |hpx| was configured with
+       ``HPX_SERIALIZATION_WITH_ALL_TYPES_ARE_BITWISE_SERIALIZABLE=ON``, array
+       optimizations can't be disabled; a value of ``0`` disables the zero copy
+       optimizations only.
    * * ``hpx.parcel.zero_copy_optimization``
      * This property defines whether this :term:`locality` is allowed to utilize
        zero copy optimizations during serialization of :term:`parcel` data. The default
@@ -1541,11 +1823,13 @@ The ``hpx.parcel`` configuration section
        other nodes. The default is ``1048576``. ``hpx_tune`` measures it for
        a machine (see :ref:`hpx_tune_parcel`).
    * * ``hpx.parcel.fast_path``
-     * This property defines whether a parcelport that sends parcels
-       immediately (MPI, LCI or LCW with ``sendimm=1`` in its section)
-       encodes a :term:`parcel` in one pass, without the preprocessing pass,
-       if the destination can take the parcel now and the parcel has no
-       serialization filter.
+     * This property defines which parcels a parcelport that sends parcels
+       immediately (MPI with ``sendimm=1`` in its section, LCI, LCW, GASNet,
+       OpenSHMEM) encodes in one pass, without the preprocessing pass, if the
+       destination can take the :term:`parcel` now and the parcel has no
+       serialization filter: ``-1`` those whose arguments need no
+       preprocessing pass (``hpx::traits::needs_preprocessing``), ``1``
+       every parcel, ``0`` none (every parcel takes both passes).
        A parcel with a value that needs the preprocessing pass (a managed
        ``id_type``, a future or ``task_group`` that is not ready, data the
        device conduit (``hpx.parcel.device_conduit``) moves to the
@@ -1555,7 +1839,7 @@ The ``hpx.parcel`` configuration section
        save function of a user type that relies on the preprocessing pass
        must call ``ar.defer_to_preprocessing()`` before any side effect and,
        if it returns ``true``, return without saving anything.
-       The default is ``0``.
+       The default is ``-1``.
    * * ``hpx.parcel.message_handlers``
      * This property defines whether message handlers are loaded. The default is
        ``0``.
@@ -1580,6 +1864,8 @@ The following settings relate to the TCP/IP parcelport.
    max_message_size =  ${HPX_PARCEL_TCP_MAX_MESSAGE_SIZE:$[hpx.parcel.max_message_size]}
    max_outbound_message_size =  ${HPX_PARCEL_TCP_MAX_OUTBOUND_MESSAGE_SIZE:$[hpx.parcel.max_outbound_message_size]}
    max_background_threads =  ${HPX_PARCEL_TCP_MAX_BACKGROUND_THREADS:$[hpx.parcel.max_background_threads]}
+   connect_timeout = ${HPX_PARCEL_TCP_CONNECT_TIMEOUT:10000}
+   flush_timeout = ${HPX_PARCEL_TCP_FLUSH_TIMEOUT:30000}
 
 .. _ini_hpx_parcel_tcp:
 
@@ -1640,6 +1926,20 @@ The following settings relate to the TCP/IP parcelport.
    * * ``hpx.parcel.tcp.max_background_threads``
      * This property defines how many cores should be used to perform background
        operations. The default is taken from ``hpx.parcel.max_background_threads``.
+   * * ``hpx.parcel.tcp.connect_timeout``
+     * This property defines the time limit (in milliseconds) of one attempt to
+       connect to a :term:`locality` that has several addresses (see
+       :ref:`tcp_multiple_addresses`): the addresses that have not answered
+       when it expires count as unreachable. ``0`` leaves the time limit to the
+       operating system. It does not apply to localities with a single address,
+       which are connected to as before. The default is ``10000``.
+   * * ``hpx.parcel.tcp.flush_timeout``
+     * Maximum time, in milliseconds, to wait for TCP parcels to finish during
+       parcelport shutdown. At the deadline, the parcelport cancels outstanding
+       writes and acknowledgement waits and fails queued parcels. A write
+       handler that already completed retains its result. The default is
+       30000 milliseconds. Values above 600000 milliseconds are limited to
+       600000. Set the value to 0 to wait without a deadline.
 
 The following settings relate to the MPI parcelport. These settings take effect
 only if the compile time constant ``HPX_HAVE_PARCELPORT_MPI`` is set (the
@@ -1666,7 +1966,9 @@ equivalent CMake variable is ``HPX_WITH_PARCELPORT_MPI`` and has to be set to
    max_message_size =  ${HPX_HAVE_PARCEL_MPI_MAX_MESSAGE_SIZE:$[hpx.parcel.max_message_size]}
    max_outbound_message_size =  ${HPX_HAVE_PARCEL_MPI_MAX_OUTBOUND_MESSAGE_SIZE:$[hpx.parcel.max_outbound_message_size]}
    max_background_threads =  ${HPX_PARCEL_MPI_MAX_BACKGROUND_THREADS:$[hpx.parcel.max_background_threads]}
+   sendimm = ${HPX_HAVE_PARCELPORT_MPI_SENDIMM:0}
    ack_handshake = 0
+   flush_timeout = ${HPX_HAVE_PARCELPORT_MPI_FLUSH_TIMEOUT:30000}
    max_header_receives = ${HPX_HAVE_PARCELPORT_MPI_MAX_HEADER_RECEIVES:0}
    device_memory = ${HPX_HAVE_PARCELPORT_MPI_DEVICE_MEMORY:1}
    send_device_memory = ${HPX_HAVE_PARCELPORT_MPI_SEND_DEVICE_MEMORY:1}
@@ -1750,10 +2052,29 @@ equivalent CMake variable is ``HPX_WITH_PARCELPORT_MPI`` and has to be set to
    * * ``hpx.parcel.mpi.max_background_threads``
      * This property defines how many cores should be used to perform background
        operations. The default is taken from ``hpx.parcel.max_background_threads``.
+   * * ``hpx.parcel.mpi.sendimm``
+     * This property makes the MPI parcelport send each parcel as soon as it
+       is put, encoded in one pass where possible, instead of queuing the
+       parcels and sending them over the connections of its cache. The
+       one-pass encode starts with a buffer as large as what fits into the
+       header message (``hpx.parcel.mpi.zero_copy_serialization_threshold``
+       less the header's fixed part), so that a parcel sent in one message
+       doesn't have to grow it. The default is taken from
+       ``HPX_HAVE_PARCELPORT_MPI_SENDIMM`` (``0`` if not defined).
    * * ``hpx.parcel.mpi.ack_handshake``
      * This property enables acknowledgement handshakes for parcels
        transmitted via MPI to serialize delivery and avoid race conditions
        in multithreaded MPI environments. The default is 0 (disabled).
+   * * ``hpx.parcel.mpi.flush_timeout``
+     * Maximum time, in milliseconds, to wait for parcels during parcelport
+       shutdown while no send completes, e.g. because another :term:`locality`
+       has stopped responding. After that the parcelport fails the queued
+       parcels and doesn't wait for the messages being sent anymore. The
+       :term:`locality` still can't exit until all others have stopped as well:
+       most MPI launchers end the whole application if one of its processes
+       exits early. The default is 30000 milliseconds. Values above 600000
+       milliseconds are limited to 600000. Set the value to 0 to wait without a
+       deadline.
    * * ``hpx.parcel.mpi.max_header_receives``
      * This property defines the number of concurrent MPI wildcard receive
        buffers pre-posted for incoming parcel headers. The default is taken
@@ -1791,6 +2112,7 @@ set to ``ON``). See :ref:`openshmem_pp_settings` for their description.
    slots = ${HPX_HAVE_PARCELPORT_OPENSHMEM_SLOTS:<hpx_with_parcelport_openshmem_slots>}
    symmetric_memory_size = 268435456
    stop_timeout = 30
+   flush_timeout = 30000
    checksum = 1
    uniform_check = 1
    scan_window = 8
@@ -1799,6 +2121,58 @@ set to ``ON``). See :ref:`openshmem_pp_settings` for their description.
    remote_delivery = 0
    progress_interval = 16
    io_pool_size = 2
+
+.. _tcp_multiple_addresses:
+
+Localities on several networks
+..............................
+
+A host can be attached to more than one network, for instance to a LAN and to
+a separate network that connects it to accelerator nodes. If the
+:term:`locality` running there is to be reached from localities started on
+machines of either network, it has to be reachable under more than one
+address. For the TCP parcelport, ``hpx.parcel.address`` (and with it
+:option:`--hpx:hpx`), as well as ``hpx.agas.address`` (:option:`--hpx:agas`,
+``HPX_AGAS_SERVER_ADDRESS``), accept a comma separated list of addresses or
+host names. All addresses share one port, which may be given once at the end
+of the list:
+
+.. code-block:: shell-session
+
+   $ ./app --hpx:hpx=accel-host,lan-host:7910 --hpx:expect-connecting-localities
+
+A :term:`locality` that is given a single address behaves exactly as it always
+did: it listens on that address only, and that address is the one it
+advertises.
+
+A :term:`locality` that is given several addresses listens on all network
+interfaces (on the IPv4 wildcard address, or on the IPv6 one, which accepts
+IPv4 connections as well, if one of the addresses is an IPv6 address). It
+advertises the list it was given, so the list must contain only addresses
+under which the host can be reached. Make sure that the port isn't reachable
+from networks it shouldn't be reached from, for instance with a firewall.
+
+Another :term:`locality` that connects to it tries all of its addresses at the
+same time and uses whichever connection is established first. An address that
+can't be reached from there (because it belongs to a network the connecting
+host isn't attached to) doesn't delay the connection. The address that worked
+is tried first, and alone, the next time a connection to the same
+:term:`locality` is made; if that fails, all addresses are tried again. An
+attempt is limited by ``hpx.parcel.tcp.connect_timeout``. As for a single
+address, a refused connection is retried for a while (the destination may
+still be starting); addresses that did not answer within the time limit are
+not tried again in the same attempt. With ``hpx.enable_fault_tolerance``, a
+destination is reported as gone only if none of its addresses could be
+reached.
+
+A :term:`locality` started with
+``hpx::components::process::launch_connecting_locality`` gets the list of the
+launching :term:`locality` in ``HPX_AGAS_SERVER_ADDRESS``, so it can connect to
+it from either network.
+
+Localities that use lists of addresses can't exchange messages with localities
+built with an older version of |hpx|: the serialized form of a TCP
+:term:`locality` address has changed.
 
 The ``hpx.agas`` configuration section
 ......................................
@@ -1832,7 +2206,9 @@ The ``hpx.agas`` configuration section
        command line option). The expected format is any valid IP address or
        domain name format that can be resolved into an IP address. The default
        depends on the compile time preprocessor constant
-       ``HPX_INITIAL_IP_ADDRESS`` (``"127.0.0.1"``).
+       ``HPX_INITIAL_IP_ADDRESS`` (``"127.0.0.1"``). If the :term:`AGAS` root
+       server is reachable on several networks, this is a comma separated list
+       of its addresses, see :ref:`tcp_multiple_addresses`.
    * * ``hpx.agas.port``
      * This property defines the default IP port to be used for the :term:`AGAS`
        root server. This IP port will be used as long as no other values are
@@ -1875,6 +2251,89 @@ The ``hpx.agas`` configuration section
        at startup (e.g., ``--hpx:ini=hpx.agas.rpc_timeout=val``), set through
        the ``HPX_AGAS_RPC_TIMEOUT`` environment variable, or updated at
        runtime via the atomic setter ``hpx::agas::set_rpc_timeout()``.
+
+The ``hpx.supervision`` configuration section
+.............................................
+
+This section exists only if |hpx| was built with ``HPX_WITH_SUPERVISION=ON``.
+
+.. code-block:: ini
+
+   [hpx.supervision]
+   failure_detection_timeout = ${HPX_SUPERVISION_FAILURE_DETECTION_TIMEOUT:60000}
+
+.. _ini_hpx_supervision:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.supervision.failure_detection_timeout``
+     * This property specifies the poll timeout (in milliseconds) of the
+       supervision failure detector. A locality sends a heartbeat every fourth
+       of it, and a peer that stays silent is fenced after about twice the
+       timeout. It is also the default timeout of
+       ``hpx::supervision::await_terminal()``. All localities should use the
+       same value. Raise it if a locality can be busy for longer than the
+       default, for instance with long computations on |hpx| threads that
+       don't yield. Values that aren't positive integers are ignored, and the
+       default is used instead, and values above a day (``86400000`` ms) are
+       used as a day. Defaults to ``60000`` ms. This property can be
+       configured at startup (e.g.,
+       ``--hpx:ini=hpx.supervision.failure_detection_timeout=val``), set
+       through the ``HPX_SUPERVISION_FAILURE_DETECTION_TIMEOUT`` environment
+       variable, or changed at runtime on the calling locality with
+       ``hpx::supervision::set_failure_detection_timeout()``. See
+       :ref:`supervision_failure_detection_timeout` for details.
+
+The ``hpx.termination_detection`` configuration section
+.......................................................
+
+.. code-block:: ini
+
+   [hpx.termination_detection]
+   send_timeout = ${HPX_TERMINATION_DETECTION_SEND_TIMEOUT:}
+
+.. _ini_hpx_termination_detection:
+
+.. list-table::
+
+   * * Property
+     * Description
+   * * ``hpx.termination_detection.send_timeout``
+     * This property specifies the time limit (in milliseconds) the
+       distributed termination detection, which runs when the runtime shuts
+       down, starts with for handing its token to another locality. A send
+       that doesn't complete in time counts as failed, and the token is
+       handed to the next locality instead. Not all parcelports report a
+       failed send, so without a limit the termination detection could wait
+       for a locality that is gone. As the locality may only be slow, such a
+       probe is unsuccessful, and termination detection asks the locality
+       again in its next probe. The same holds for a send that fails for any
+       reason other than the locality being gone (disconnected, or no longer
+       known to :term:`AGAS`). After every probe in which a send timed out,
+       the limit doubles for the next probe, up to the value of
+       ``hpx.agas.rpc_timeout`` (a starting value above that is kept as it
+       is), so that termination detection completes also over links that
+       are consistently slower than the starting value. After two probes in
+       a row without a timed-out send, the limit goes back to its starting
+       value.
+       The time the locality that started termination detection waits for its
+       token to come back is derived from the current limit as well. If its
+       probes are unsuccessful for longer than the starting value, it also
+       looks for localities that connected late and are lost by now, and
+       removes those for which the parcelport reported this twice in a row
+       (only if |hpx| was configured with ``HPX_WITH_FORCE_DISCONNECT=ON``). A
+       locality that doesn't answer at all is not removed, and can still keep
+       the runtime from shutting down. Valid
+       values are ``1`` to ``86400000``, other values are rejected. By
+       default, the property is not set (empty), and the limit starts at the
+       value of ``hpx.agas.rpc_timeout`` divided by ``16`` (``3750`` ms with
+       the default of ``hpx.agas.rpc_timeout``). This property can be
+       configured at startup (e.g.,
+       ``--hpx:ini=hpx.termination_detection.send_timeout=val``) or set
+       through the ``HPX_TERMINATION_DETECTION_SEND_TIMEOUT`` environment
+       variable.
 
 The ``hpx.commandline`` configuration section
 .............................................
@@ -2537,12 +2996,17 @@ The predefined command line options for any application using
 .. option:: --hpx:hpx arg
 
    The IP address the |hpx| parcelport is listening on, expected format:
-   ``address:port`` (default: ``127.0.0.1:7910``).
+   ``address:port`` (default: ``127.0.0.1:7910``). A :term:`locality` that is
+   reachable on several networks is given a comma separated list of addresses
+   that share one port, ``address1,address2:port`` (see
+   :ref:`tcp_multiple_addresses`).
 
 .. option:: --hpx:agas arg
 
    The IP address the :term:`AGAS` root server is running on, expected format:
-   ``address:port`` (default: ``127.0.0.1:7910``).
+   ``address:port`` (default: ``127.0.0.1:7910``). If it is reachable on
+   several networks, a comma separated list of its addresses that share one
+   port, ``address1,address2:port``.
 
 .. option:: --hpx:run-agas-server-only
 

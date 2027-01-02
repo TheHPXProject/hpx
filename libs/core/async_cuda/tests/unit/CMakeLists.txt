@@ -7,6 +7,9 @@
 set(tests cuda_future cuda_multi_device_polling cuda_polling_auto
           transform_stream
 )
+if(HPX_WITH_DATAPAR)
+  set(tests ${tests} datapar_cuda)
+endif()
 if(HPX_WITH_GPUBLAS)
   set(benchmarks ${benchmarks} cublas_matmul)
 endif()
@@ -15,11 +18,13 @@ set(cublas_matmul_PARAMETERS THREADS_PER_LOCALITY 4)
 set(cuda_future_PARAMETERS THREADS_PER_LOCALITY 4)
 set(cuda_multi_device_polling_PARAMETERS THREADS_PER_LOCALITY 4)
 set(cuda_polling_auto_PARAMETERS THREADS_PER_LOCALITY 4)
+set(datapar_cuda_PARAMETERS THREADS_PER_LOCALITY 4)
 set(transform_stream_PARAMETERS THREADS_PER_LOCALITY 4)
 
 set(cuda_future_CUDA_SOURCE saxpy trivial_demo)
 set(cuda_multi_device_polling_CUDA_SOURCE trivial_demo)
 
+set(datapar_cuda_CUDA_SOURCE datapar_cuda_algorithms)
 set(transform_stream_CUDA_SOURCE transform_stream_kernels)
 
 foreach(test ${tests})

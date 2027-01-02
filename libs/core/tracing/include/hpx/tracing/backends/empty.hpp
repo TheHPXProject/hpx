@@ -17,6 +17,7 @@
 #include <string_view>
 #endif
 
+#include <hpx/tracing/backends/empty_device_timeline.hpp>
 #include <hpx/tracing/backends/empty_lock_context.hpp>
 
 namespace hpx::tracing {
@@ -35,11 +36,13 @@ namespace hpx::tracing {
     }
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Initialization data for a tracing region.
     HPX_CXX_CORE_EXPORT struct region_init_data
     {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op tracing context for a scheduling loop.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] loop_context
     {
         constexpr explicit loop_context() noexcept {}
@@ -51,8 +54,10 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op scope for a tracing region.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] region
     {
+        /// Constructs a no-op region scope.
         constexpr explicit region(
             loop_context&, region_init_data const&, std::size_t) noexcept
         {
@@ -60,33 +65,54 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op marker for a tracing event.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] mark_event
     {
+        /// Constructs a no-op event marker.
         constexpr explicit mark_event(char const*) noexcept {}
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Initialization data for a fiber tracing region.
     HPX_CXX_CORE_EXPORT struct fiber_region_init_data
     {
     };
 
+    /// No-op scope for a fiber tracing region.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] fiber_region
     {
+        /// Constructs a no-op fiber region scope.
         constexpr explicit fiber_region(
             fiber_region_init_data const&, std::size_t) noexcept
         {
         }
     };
 
+    /// Scoped region for the background thread of a worker. It runs in every
+    /// round of the scheduling loop, mostly without anything to do, so its
+    /// fiber is entered only once it opens a zone.
+    HPX_CXX_CORE_EXPORT struct [[maybe_unused]] background_fiber_region
+    {
+        /// Constructs a no-op background fiber region scope.
+        constexpr explicit background_fiber_region(
+            fiber_region_init_data const&, std::size_t) noexcept
+        {
+        }
+    };
+
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op scope marking a fiber suspension.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] fiber_suspend_region
     {
+        /// Constructs a no-op suspension scope.
         constexpr explicit fiber_suspend_region(char const*) noexcept {}
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op scope for background work.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] background_work_region
     {
+        /// Constructs a no-op background-work scope.
         constexpr explicit background_work_region(std::size_t = 0) noexcept {}
     };
 
@@ -116,8 +142,10 @@ namespace hpx::tracing {
     }
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op task timer data for the empty backend.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] task_timer_data
     {
+        /// Returns false because this backend has no task timer.
         constexpr static bool valid() noexcept
         {
             return false;
@@ -275,6 +303,22 @@ namespace hpx::tracing {
         std::uint64_t /*tag_msb*/, std::uint64_t /*tag_lsb*/,
         std::uint64_t /*source_locality_id*/,
         std::uint64_t /*source_thread_id*/) noexcept
+    {
+    }
+
+    /// \brief Parcel-created signal: parcel initialized for sending (no-op
+    ///        stub).
+    HPX_CXX_CORE_EXPORT constexpr void parcel_created(std::uint64_t /*tag_msb*/,
+        std::uint64_t /*tag_lsb*/, char const* /*action_name*/,
+        std::uint64_t /*target_locality_id*/,
+        std::uint64_t /*parent_thread_id*/) noexcept
+    {
+    }
+
+    /// \brief Parcel-action-done signal: direct action of a received parcel
+    ///        has run (no-op stub).
+    HPX_CXX_CORE_EXPORT constexpr void parcel_action_done(
+        std::uint64_t /*tag_msb*/, std::uint64_t /*tag_lsb*/) noexcept
     {
     }
 

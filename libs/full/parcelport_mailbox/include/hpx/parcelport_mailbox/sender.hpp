@@ -67,17 +67,20 @@ namespace hpx::parcelset::policies::mailbox {
 
         constexpr static void run() noexcept {}
 
+        // A connection to the destination as the parcels name it (see
+        // sender_connection).
+        connection_ptr create_connection(parcelset::locality const& there)
+        {
+            check_destination(there.get<locality_type>().rank());
+            return std::make_shared<connection_type>(this, there, mailboxes_);
+        }
+
+        // A connection to a rank, whichever run is there: only the tests
+        // use it, the parcelport names a run (see parcelport_base::
+        // run_locality).
         connection_ptr create_connection(int dest)
         {
-            if (dest < 0 ||
-                static_cast<std::size_t>(dest) >= mailboxes_->num_pes())
-            {
-                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
-                    "mailbox::sender::create_connection",
-                    "{}: destination rank {} is outside the job [0, {})",
-                    Policy::name, dest, mailboxes_->num_pes());
-            }
-            return std::make_shared<connection_type>(this, dest, mailboxes_);
+            return create_connection(parcelset::locality(locality_type(dest)));
         }
 
         // Enqueue a connection to be driven by any progress thread.
@@ -112,6 +115,25 @@ namespace hpx::parcelset::policies::mailbox {
             connections_.push_back(ptr);
         }
 
+        // Reserve a destination without sending anything to it, as a
+        // connection does for its transfer: nothing else is sent to it until
+        // release(). Returns false if it is reserved already. Used to reset
+        // the counters of a peer that is gone (reset_gone_peers() in
+        // peer_reset.hpp).
+        bool try_reserve(int const dst)
+        {
+            std::unique_lock l(connections_mtx_);
+            return busy_dsts_.insert(dst).second;
+        }
+
+        // Give back what try_reserve() took: to the next connection that
+        // waits for the destination, if one has come meanwhile.
+        void release(int const dst)
+        {
+            std::unique_lock l(connections_mtx_);
+            hand_over(dst);
+        }
+
         // True while a transfer to the destination is in flight or waiting.
         bool busy(int dst)
         {
@@ -125,8 +147,10 @@ namespace hpx::parcelset::policies::mailbox {
         bool has_pending() noexcept
         {
             // Lock-free, see receiver::has_pending().  Counts connections that
-            // were added and have not finished yet (queued or in flight).
-            return pending_.load(std::memory_order_acquire) > 0;
+            // were added and have not finished yet (queued or in flight), and
+            // the destinations that weren't told yet that nothing follows.
+            return pending_.load(std::memory_order_acquire) > 0 ||
+                num_closing_.load(std::memory_order_acquire) > 0;
         }
 
         // Drive one connection by a single non-blocking step.  Callable from
@@ -136,9 +160,15 @@ namespace hpx::parcelset::policies::mailbox {
         // serialized (their chunks must not interleave in the shared
         // per-(sender,destination) rx ring).  Only connections that hold
         // their destination's reservation are in the queue; the others wait
-        // per destination (see add()).  Does not block.
+        // per destination (see add()).  Does not block, except for what the
+        // handlers of a finished connection do.
         bool background_work() noexcept
         {
+            if (num_closing_.load(std::memory_order_acquire) > 0)
+            {
+                close_aborted();
+            }
+
             connection_ptr connection;
             {
                 std::unique_lock l(connections_mtx_);
@@ -157,31 +187,75 @@ namespace hpx::parcelset::policies::mailbox {
             // in flight is re-queued with the reservation held.
             bool const finished = connection->poll_send();
 
-            std::unique_lock l(connections_mtx_);
-            if (finished)
             {
-                int const dst = connection->dst();
+                std::unique_lock l(connections_mtx_);
+                if (!finished)
+                {
+                    connections_.push_back(HPX_MOVE(connection));
+                    return true;
+                }
                 connection->reserved_dst_ = false;
-                auto it = waiting_.find(dst);
-                if (it != waiting_.end())
-                {
-                    connection_ptr next = HPX_MOVE(it->second.front());
-                    it->second.pop_front();
-                    if (it->second.empty())
-                        waiting_.erase(it);
-                    next->reserved_dst_ = true;
-                    connections_.push_back(HPX_MOVE(next));
-                }
-                else
-                {
-                    busy_dsts_.erase(dst);
-                }
-                pending_.fetch_sub(1, std::memory_order_acq_rel);
-                return true;
+                hand_over(connection->dst());
             }
 
-            connections_.push_back(HPX_MOVE(connection));
+            // The handlers run only now that the destination is free again:
+            // they may take long, or suspend (e.g. waiting for AGAS after the
+            // message has failed). Meanwhile, other threads can send to the
+            // destination (if the transport allows several at a time), and if
+            // it is gone, it can be started over (see reset_gone_peers in
+            // peer_reset.hpp). The connection stays pending until its handlers
+            // have run, as do_stop() waits for them.
+            connection->finish();
+            pending_.fetch_sub(1, std::memory_order_acq_rel);
             return true;
+        }
+
+        // The number of connections that were added and not finished yet.
+        std::size_t pending() const noexcept
+        {
+            return static_cast<std::size_t>(
+                pending_.load(std::memory_order_acquire));
+        }
+
+        // The parcelport stops and doesn't wait for the messages that aren't
+        // sent yet any longer: all of them fail with ec. The pages that were
+        // sent are copies, so nothing refers to the parcels anymore. A
+        // destination stays reserved, as a page to it may still be in flight,
+        // and as it may have received a part of the message only: nothing may
+        // follow that. What is added for it later fails with the next call.
+        // The destination is told so by the background work, otherwise it
+        // would wait for the rest of the message (do_stop() waits until it was
+        // told).
+        //
+        // A connection that another thread is working on isn't seen here, it
+        // is back in the queue once that thread is done with it.
+        void abort(error_code const& ec)
+        {
+            connection_list connections;
+            {
+                std::unique_lock l(connections_mtx_);
+                std::swap(connections, connections_);
+                for (auto& waiting : waiting_)
+                {
+                    std::move(waiting.second.begin(), waiting.second.end(),
+                        std::back_inserter(connections));
+                }
+                waiting_.clear();
+            }
+
+            // the handlers may send more, or suspend
+            for (connection_ptr const& connection : connections)
+            {
+                if (connection->partly_sent())
+                {
+                    std::unique_lock l(connections_mtx_);
+                    closing_.push_back({connection->destination(), false});
+                    num_closing_.fetch_add(1, std::memory_order_acq_rel);
+                }
+                connection->fail(ec);
+                connection->finish();
+                pending_.fetch_sub(1, std::memory_order_acq_rel);
+            }
         }
 
         // Diagnostic: print the state of the queues.
@@ -226,8 +300,7 @@ namespace hpx::parcelset::policies::mailbox {
             parcel_buffer_type buffer, callback_fn_type&& callbackFn,
             bool const send_now = false)
         {
-            int dest_rank = dest.get<locality_type>().rank();
-            auto connection = create_connection(dest_rank);
+            auto connection = create_connection(dest);
             connection->buffer_ = HPX_MOVE(buffer);
             connection->async_write(HPX_MOVE(callbackFn), nullptr);
             add(connection, send_now);
@@ -235,6 +308,65 @@ namespace hpx::parcelset::policies::mailbox {
         }
 
     private:
+        // The reservation of dst goes to the next connection that waits for
+        // it, or is given up. With connections_mtx_ held.
+        void hand_over(int const dst)
+        {
+            auto it = waiting_.find(dst);
+            if (it != waiting_.end())
+            {
+                connection_ptr next = HPX_MOVE(it->second.front());
+                it->second.pop_front();
+                if (it->second.empty())
+                    waiting_.erase(it);
+                next->reserved_dst_ = true;
+                connections_.push_back(HPX_MOVE(next));
+            }
+            else
+            {
+                busy_dsts_.erase(dst);
+            }
+        }
+
+        // Tell the destinations that have got only a part of a message that
+        // nothing follows (see abort). They are still reserved, so nobody else
+        // sends to them. Never blocks.
+        void close_aborted() noexcept
+        {
+            std::unique_lock l(connections_mtx_);
+            auto const removed = std::erase_if(closing_, [&](auto& c) {
+                auto const& there = c.there.template get<locality_type>();
+                std::size_t const dst = static_cast<std::size_t>(there.rank());
+
+                // what was sent last has to arrive first
+                if (!mailboxes_->send_ready(dst))
+                {
+                    return false;
+                }
+                if (c.told || !reaches_run(mailboxes_->get_membership(), there))
+                {
+                    return true;
+                }
+                mailboxes_->close(dst);
+                c.told = true;
+                return mailboxes_->send_ready(dst);
+            });
+            num_closing_.fetch_sub(
+                static_cast<int>(removed), std::memory_order_acq_rel);
+        }
+
+        void check_destination(int const dest) const
+        {
+            if (dest < 0 ||
+                static_cast<std::size_t>(dest) >= mailboxes_->num_pes())
+            {
+                HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                    "mailbox::sender::create_connection",
+                    "{}: destination rank {} is outside the job [0, {})",
+                    Policy::name, dest, mailboxes_->num_pes());
+            }
+        }
+
         mailbox_type* mailboxes_;
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
         parcelset::parcelport* pp_;
@@ -252,6 +384,16 @@ namespace hpx::parcelset::policies::mailbox {
         // connections_mtx_.
         std::map<int, connection_list> waiting_;
         std::atomic<int> pending_{0};
+
+        // Destinations that have got only a part of a message that was given
+        // up, and whether they were told. Guarded by connections_mtx_.
+        struct closing_destination
+        {
+            parcelset::locality there;
+            bool told;
+        };
+        std::vector<closing_destination> closing_;
+        std::atomic<int> num_closing_{0};
     };
 }    // namespace hpx::parcelset::policies::mailbox
 

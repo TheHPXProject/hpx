@@ -9,6 +9,8 @@
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/format.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/serialization.hpp>
 
 #include <hpx/supervision/server/activity_agent.hpp>
@@ -21,9 +23,13 @@
 
 using hpx::supervision::server::supervision_manager;
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <exception>
 #include <optional>
+#include <string>
 
 HPX_DEFINE_COMPONENT_NAME(supervision_manager, hpx_supervision_manager)
 HPX_DEFINE_GET_COMPONENT_TYPE_STATIC(supervision_manager,
@@ -33,6 +39,10 @@ HPX_REGISTER_ACTION_ID(
     hpx::supervision::server::supervision_manager::publish_event_action,
     supervision_manager_publish_event_action,
     hpx::actions::supervision_manager_publish_event_action_id)
+HPX_REGISTER_ACTION_ID(hpx::supervision::server::supervision_manager::
+                           publish_event_in_background_action,
+    supervision_manager_publish_event_in_background_action,
+    hpx::actions::supervision_manager_publish_event_in_background_action_id)
 HPX_REGISTER_ACTION_ID(
     hpx::supervision::server::supervision_manager::register_observer_action,
     supervision_manager_register_observer_action,
@@ -88,8 +98,12 @@ namespace hpx::supervision {
                 to == event::losing_locality;
 
         case event::losing_locality:
-            // a locality that is going away can only end in failure
-            return to == event::failed;
+            // A locality suspected of going away (see the failure detection
+            // of the supervision dispatcher) is fenced (failed), clears the
+            // suspicion with its next sign of life (running), or leaves
+            // normally after all (completed).
+            return to == event::failed || to == event::running ||
+                to == event::completed;
 
         case event::completed:
         case event::failed:
@@ -127,6 +141,8 @@ namespace hpx::supervision {
     // Publish a lifecycle event from within an actor or action
     namespace {
 
+        // Publishes ev and waits for the observers, see the synchronous
+        // publish_event() overload.
         hpx::future<publish_result> publish_event_helper(
             hpx::id_type const& locality, hpx::id_type const& target,
             hpx::supervision::event const ev, std::uint64_t epoch)
@@ -139,6 +155,28 @@ namespace hpx::supervision {
                     return hpx::make_ready_future<publish_result>(
                         get_supervision_manager().publish_event(
                             target, ev, epoch));
+                },
+                target, ev, epoch);
+        }
+
+        // Publishes ev and returns once it is recorded, the observers are
+        // notified in the background (see
+        // server::supervision_manager::publish_event_in_background()). A
+        // local publication is recorded in the calling thread, the future
+        // returned is ready then.
+        hpx::future<publish_result> publish_event_in_background_helper(
+            hpx::id_type const& locality, hpx::id_type const& target,
+            hpx::supervision::event const ev, std::uint64_t epoch)
+        {
+            using action_type =
+                server::supervision_manager::publish_event_in_background_action;
+            return supervision_dispatch<publish_result, action_type>(
+                locality,
+                [&]() {
+                    return hpx::make_ready_future<publish_result>(
+                        get_supervision_manager()
+                            .publish_event_tracked(target, ev, epoch)
+                            .result);
                 },
                 target, ev, epoch);
         }
@@ -163,7 +201,7 @@ namespace hpx::supervision {
                 "a valid target");
         }
 
-        return publish_event_helper(locality, target, ev, epoch);
+        return publish_event_in_background_helper(locality, target, ev, epoch);
     }
 
     publish_result publish_event(hpx::launch::sync_policy,
@@ -691,6 +729,66 @@ namespace hpx::supervision {
             .await_terminal(target, epoch,
                 timeout.value_or((std::chrono::steady_clock::duration::max) ()))
             .get(ec);
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    namespace {
+
+        // The failure-detection timeout set on this locality with
+        // set_failure_detection_timeout() in milliseconds, or 0 if none was
+        // set. Only the value itself is shared, it orders nothing else:
+        // relaxed suffices.
+        std::atomic<std::int64_t> set_failure_detection_timeout_ms{0};
+
+        // The timeout the configuration of the current runtime sets, or the
+        // default if there is no runtime (yet) or the setting isn't a
+        // positive number. Not cached: a value read before the runtime
+        // started, or from an earlier runtime, must not stick.
+        std::int64_t configured_failure_detection_timeout() noexcept
+        {
+            std::int64_t const dflt = default_failure_detection_timeout.count();
+            try
+            {
+                std::int64_t const ms = hpx::util::from_string<std::int64_t>(
+                    hpx::get_config_entry(
+                        "hpx.supervision.failure_detection_timeout",
+                        std::to_string(dflt)),
+                    dflt);
+                return ms > 0 ? ms : dflt;
+            }
+            catch (...)
+            {
+                // no runtime configuration (yet), or none that can be read
+                return dflt;
+            }
+        }
+    }    // namespace
+
+    std::chrono::milliseconds get_failure_detection_timeout() noexcept
+    {
+        // a timeout set explicitly takes precedence over the configuration
+        std::int64_t ms =
+            set_failure_detection_timeout_ms.load(std::memory_order_relaxed);
+        if (ms <= 0)
+        {
+            ms = configured_failure_detection_timeout();
+        }
+
+        // Bounded, so that the deadlines computed from it (in the steady
+        // clock's units, which may be nanoseconds) can't overflow, wherever
+        // the timeout is used.
+        return (std::min) (std::chrono::milliseconds(ms),
+            max_failure_detection_timeout);
+    }
+
+    void set_failure_detection_timeout(
+        std::chrono::milliseconds const timeout) noexcept
+    {
+        if (timeout.count() > 0)
+        {
+            set_failure_detection_timeout_ms.store(
+                timeout.count(), std::memory_order_relaxed);
+        }
     }
 
     ///////////////////////////////////////////////////////////////////////////

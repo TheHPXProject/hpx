@@ -106,6 +106,20 @@ namespace hpx::performance_counters::detail {
                 threads::thread_pool_base& pool_instance =
                     hpx::resource::get_thread_pool(index);
 
+                // -1 stands for the whole pool; a worker the pool doesn't
+                // have would index past its queues
+                if (paths.subinstanceindex_ < -1 ||
+                    (paths.subinstanceindex_ >= 0 &&
+                        static_cast<std::size_t>(paths.subinstanceindex_) >=
+                            pool_instance.get_os_thread_count()))
+                {
+                    HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                        "locality_pool_thread_counter_creator",
+                        "invalid worker thread of pool {}: {}",
+                        pool_instance.get_pool_name(), info.fullname_);
+                    return naming::invalid_gid;
+                }
+
                 using detail::create_raw_counter;
                 hpx::function<std::int64_t(bool)> f =
                     hpx::bind_front(pool_func, &pool_instance,
@@ -757,6 +771,20 @@ namespace hpx::performance_counters::detail {
                 threads::thread_pool_base& pool_instance =
                     hpx::resource::get_thread_pool(index);
 
+                // -1 stands for the whole pool; a worker the pool doesn't
+                // have would index past its queues
+                if (paths.subinstanceindex_ < -1 ||
+                    (paths.subinstanceindex_ >= 0 &&
+                        static_cast<std::size_t>(paths.subinstanceindex_) >=
+                            pool_instance.get_os_thread_count()))
+                {
+                    HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                        "locality_pool_thread_no_total_counter_creator",
+                        "invalid worker thread of pool {}: {}",
+                        pool_instance.get_pool_name(), info.fullname_);
+                    return naming::invalid_gid;
+                }
+
                 using detail::create_raw_counter;
                 hpx::function<std::int64_t(bool)> f =
                     hpx::bind_front(pool_func, &pool_instance,
@@ -1143,6 +1171,28 @@ namespace hpx::performance_counters {
                 HPX_PERFORMANCE_COUNTER_V1, counts_creator,
                 &locality_counter_discoverer, ""},
 #endif
+#endif
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+            {"/threads/count/stack-allocations",
+                counter_type::monotonically_increasing,
+                "returns the number of HPX-thread objects with their own stack "
+                "that the referenced worker-thread's queues created because "
+                "no cached one could be reused",
+                HPX_PERFORMANCE_COUNTER_V1,
+                hpx::bind_front(&detail::locality_pool_thread_counter_creator,
+                    &tm, &threads::threadmanager::get_num_stack_allocations,
+                    &threads::thread_pool_base::get_num_stack_allocations),
+                &locality_pool_thread_counter_discoverer, ""},
+            {"/threads/count/stack-cache-overflows",
+                counter_type::monotonically_increasing,
+                "returns the number of terminated HPX-thread objects with "
+                "their own stack that the referenced worker-thread's queues "
+                "freed because their cache for that stack size was full",
+                HPX_PERFORMANCE_COUNTER_V1,
+                hpx::bind_front(&detail::locality_pool_thread_counter_creator,
+                    &tm, &threads::threadmanager::get_num_stack_cache_overflows,
+                    &threads::thread_pool_base::get_num_stack_cache_overflows),
+                &locality_pool_thread_counter_discoverer, ""},
 #endif
 #ifdef HPX_HAVE_THREAD_STEALING_COUNTS
             {"/threads/count/pending-misses",

@@ -20,6 +20,7 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/preprocessor.hpp>
 
+#include <cstddef>
 #include <cstdlib>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <string>
@@ -54,9 +55,20 @@ namespace hpx::actions {
         ///////////////////////////////////////////////////////////////////////
         template <typename Component, typename R, typename F, typename... Ts>
         R component_invoke(naming::address_type lva,
-            naming::component_type /*comptype*/, F Component::* f, Ts&&... vs)
+            [[maybe_unused]] naming::component_type comptype, F Component::* f,
+            Ts&&... vs)
         {
-            Component* component = get_lva<Component>::call(lva);
+            Component* component = nullptr;
+            if constexpr (requires { get_lva<Component>::call(lva, comptype); })
+            {
+                // the address may refer to different kinds of components
+                component = get_lva<Component>::call(lva, comptype);
+            }
+            else
+            {
+                component = get_lva<Component>::call(lva);
+            }
+
             if constexpr (traits::is_future_v<R> || traits::is_client_v<R>)
             {
                 // additional pinning is required such that the object becomes
@@ -194,6 +206,13 @@ namespace hpx::actions {
                 get_lva<Component>::call(lva));
         }
 
+        // The address of the function the action wraps, which names it to
+        // tools that are only given an address.
+        static std::size_t get_function_address() noexcept
+        {
+            return hpx::traits::get_function_address<decltype(F)>::call(F);
+        }
+
         template <typename... Ts>
         static R invoke(naming::address_type lva,
             naming::component_type comptype, Ts&&... vs)
@@ -232,6 +251,13 @@ namespace hpx::actions {
             return detail::make_component_action_name(
                 detail::get_action_name<derived_type>(),
                 get_lva<Component>::call(lva));
+        }
+
+        // The address of the function the action wraps, which names it to
+        // tools that are only given an address.
+        static std::size_t get_function_address() noexcept
+        {
+            return hpx::traits::get_function_address<decltype(F)>::call(F);
         }
 
         template <typename... Ts>
@@ -274,6 +300,13 @@ namespace hpx::actions {
                 get_lva<Component>::call(lva));
         }
 
+        // The address of the function the action wraps, which names it to
+        // tools that are only given an address.
+        static std::size_t get_function_address() noexcept
+        {
+            return hpx::traits::get_function_address<decltype(F)>::call(F);
+        }
+
         template <typename... Ts>
         static R invoke(naming::address_type lva,
             naming::component_type comptype, Ts&&... vs)
@@ -312,6 +345,13 @@ namespace hpx::actions {
             return detail::make_component_action_name(
                 detail::get_action_name<derived_type>(),
                 get_lva<Component>::call(lva));
+        }
+
+        // The address of the function the action wraps, which names it to
+        // tools that are only given an address.
+        static std::size_t get_function_address() noexcept
+        {
+            return hpx::traits::get_function_address<decltype(F)>::call(F);
         }
 
         template <typename... Ts>

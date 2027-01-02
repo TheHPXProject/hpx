@@ -26,6 +26,7 @@ namespace hpx::execution::experimental {
     {
     };
 
+    /// Indicates whether a type is an execution-policy mapping.
     HPX_CXX_CORE_EXPORT template <typename Tag>
     inline constexpr bool is_execution_policy_mapping_v =
         is_execution_policy_mapping<Tag>::value;
@@ -34,7 +35,7 @@ namespace hpx::execution::experimental {
     // Return the matching non-parallel (sequenced) execution policy
     HPX_CXX_CORE_EXPORT inline constexpr struct to_non_par_t
     {
-        // Forward to member function if available
+        /// Returns the target's non-parallel mapping.
         template <typename Target>
             requires(requires(Target const& t) { t.to_non_par(); })
         constexpr decltype(auto) operator()(Target const& target) const
@@ -42,7 +43,7 @@ namespace hpx::execution::experimental {
             return target.to_non_par();
         }
 
-        // any non-parallel policy just returns itself
+        /// Returns a policy that is already non-parallel.
         template <execution_policy ExPolicy>
             requires(!requires(ExPolicy const& t) { t.to_non_par(); })
         constexpr decltype(auto) operator()(ExPolicy&& policy) const noexcept
@@ -61,7 +62,7 @@ namespace hpx::execution::experimental {
     // Return the matching parallel execution policy
     HPX_CXX_CORE_EXPORT inline constexpr struct to_par_t
     {
-        // Forward to member function if available
+        /// Returns the target's parallel mapping.
         template <typename Target>
             requires(requires(Target const& t) { t.to_par(); })
         constexpr decltype(auto) operator()(Target const& target) const
@@ -69,7 +70,7 @@ namespace hpx::execution::experimental {
             return target.to_par();
         }
 
-        // any parallel policy just returns itself
+        /// Returns a policy that is already parallel.
         template <execution_policy ExPolicy>
             requires(!requires(ExPolicy const& t) { t.to_par(); })
         constexpr decltype(auto) operator()(ExPolicy&& policy) const noexcept
@@ -89,7 +90,7 @@ namespace hpx::execution::experimental {
     // Return the matching non-task (synchronous) execution policy
     HPX_CXX_CORE_EXPORT inline constexpr struct to_non_task_t
     {
-        // Forward to member function if available
+        /// Returns the target's non-task mapping.
         template <typename Target>
             requires(requires(Target const& t) { t.to_non_task(); })
         constexpr decltype(auto) operator()(Target const& target) const
@@ -97,7 +98,7 @@ namespace hpx::execution::experimental {
             return target.to_non_task();
         }
 
-        // any non-task policy just returns itself
+        /// Returns a policy that is already non-task.
         template <execution_policy ExPolicy>
             requires(!requires(ExPolicy const& t) { t.to_non_task(); })
         constexpr decltype(auto) operator()(ExPolicy&& policy) const noexcept
@@ -116,7 +117,7 @@ namespace hpx::execution::experimental {
     // Return the matching task (asynchronous) execution policy
     HPX_CXX_CORE_EXPORT inline constexpr struct to_task_t
     {
-        // Forward to member function if available
+        /// Returns the target's task mapping.
         template <typename Target>
             requires(requires(Target const& t) { t.to_task(); })
         constexpr decltype(auto) operator()(Target const& target) const
@@ -124,7 +125,7 @@ namespace hpx::execution::experimental {
             return target.to_task();
         }
 
-        // any task policy just returns itself
+        /// Returns a policy that is already a task policy.
         template <execution_policy ExPolicy>
             requires(!requires(ExPolicy const& t) { t.to_task(); })
         constexpr decltype(auto) operator()(ExPolicy&& policy) const noexcept
@@ -144,7 +145,7 @@ namespace hpx::execution::experimental {
     // Return the matching non-unsequenced execution policy
     HPX_CXX_CORE_EXPORT inline constexpr struct to_non_unseq_t
     {
-        // Forward to member function if available
+        /// Returns the target's non-unsequenced mapping.
         template <typename Target>
             requires(requires(Target const& t) { t.to_non_unseq(); })
         constexpr decltype(auto) operator()(Target const& target) const
@@ -152,7 +153,7 @@ namespace hpx::execution::experimental {
             return target.to_non_unseq();
         }
 
-        // any non-unsequenced policy just returns itself
+        /// Returns a policy that is already non-unsequenced.
         template <execution_policy ExPolicy>
             requires(!requires(ExPolicy const& t) { t.to_non_unseq(); })
         constexpr decltype(auto) operator()(ExPolicy&& policy) const noexcept
@@ -171,7 +172,7 @@ namespace hpx::execution::experimental {
     // Return the matching unsequenced execution policy
     HPX_CXX_CORE_EXPORT inline constexpr struct to_unseq_t
     {
-        // Forward to member function if available
+        /// Returns the target's unsequenced mapping.
         template <typename Target>
             requires(requires(Target const& t) { t.to_unseq(); })
         constexpr decltype(auto) operator()(Target const& target) const
@@ -179,7 +180,7 @@ namespace hpx::execution::experimental {
             return target.to_unseq();
         }
 
-        // any unsequenced policy just returns itself
+        /// Returns a policy that is already unsequenced.
         template <execution_policy ExPolicy>
             requires(!requires(ExPolicy const& t) { t.to_unseq(); })
         constexpr decltype(auto) operator()(ExPolicy&& policy) const noexcept

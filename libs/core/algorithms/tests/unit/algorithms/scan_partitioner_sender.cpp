@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstddef>
 #include <exception>
+#include <forward_list>
 #include <iterator>
 #include <memory>
 #include <numeric>
@@ -191,6 +192,17 @@ void test_task_scheduler_results()
         HPX_TEST(hpx::get<0>(*unique_result) ==
             output.begin() + static_cast<std::ptrdiff_t>(expected.size()));
         HPX_TEST(std::equal(expected.begin(), expected.end(), output.begin()));
+
+        // (a forward output carries its iterator through the scan)
+        std::forward_list<int> forward_output(input.size(), -1);
+        auto forward_sender = hpx::unique_copy(
+            policy, input.begin(), input.end(), forward_output.begin());
+        auto forward_result = sender_test::wait(HPX_MOVE(forward_sender));
+        HPX_TEST(hpx::get<0>(*forward_result) ==
+            std::next(forward_output.begin(),
+                static_cast<std::ptrdiff_t>(expected.size())));
+        HPX_TEST(std::equal(
+            expected.begin(), expected.end(), forward_output.begin()));
     }
 }
 

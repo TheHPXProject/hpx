@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     // clang-format off
@@ -310,6 +312,8 @@ namespace hpx {
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
+#include <hpx/parallel/algorithms/detail/scan.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/inclusive_scan.hpp>
@@ -320,13 +324,15 @@ namespace hpx {
 #include <hpx/parallel/util/scan_partitioner.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <optional>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::parallel {
 
@@ -334,53 +340,6 @@ namespace hpx::parallel {
     // transform_inclusive_scan
     namespace detail {
         /// \cond NOINTERNAL
-
-        ///////////////////////////////////////////////////////////////////////
-        // Our own version of the sequential transform_inclusive_scan.
-        HPX_CXX_CORE_EXPORT template <typename InIter, typename Sent,
-            typename OutIter, typename Conv, typename T, typename Op>
-        constexpr util::in_out_result<InIter, OutIter>
-        sequential_transform_inclusive_scan(
-            InIter first, Sent last, OutIter dest, Conv&& conv, T init, Op&& op)
-        {
-            for (/**/; first != last; (void) ++first, ++dest)
-            {
-                init = HPX_INVOKE(op, init, HPX_INVOKE(conv, *first));
-                *dest = init;
-            }
-            return util::in_out_result<InIter, OutIter>{first, dest};
-        }
-
-        HPX_CXX_CORE_EXPORT template <typename InIter, typename Sent,
-            typename OutIter, typename Conv, typename Op>
-        constexpr util::in_out_result<InIter, OutIter>
-        sequential_transform_inclusive_scan_noinit(
-            InIter first, Sent last, OutIter dest, Conv&& conv, Op&& op)
-        {
-            if (first != last)
-            {
-                auto init = HPX_INVOKE(conv, *first);
-
-                *dest++ = init;
-                return sequential_transform_inclusive_scan(++first, last, dest,
-                    HPX_FORWARD(Conv, conv), HPX_MOVE(init),
-                    HPX_FORWARD(Op, op));
-            }
-            return util::in_out_result<InIter, OutIter>{first, dest};
-        }
-
-        HPX_CXX_CORE_EXPORT template <typename InIter, typename OutIter,
-            typename Conv, typename T, typename Op>
-        constexpr T sequential_transform_inclusive_scan_n(InIter first,
-            std::size_t count, OutIter dest, Conv&& conv, T init, Op&& op)
-        {
-            for (/**/; count-- != 0; (void) ++first, ++dest)
-            {
-                init = HPX_INVOKE(op, init, HPX_INVOKE(conv, *first));
-                *dest = init;
-            }
-            return init;
-        }
 
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT template <typename IterPair>
@@ -399,9 +358,9 @@ namespace hpx::parallel {
                 ExPolicy, InIter first, Sent last, OutIter dest, Conv&& conv,
                 T&& init, Op&& op)
             {
-                return sequential_transform_inclusive_scan(first, last, dest,
-                    HPX_FORWARD(Conv, conv), HPX_FORWARD(T, init),
-                    HPX_FORWARD(Op, op));
+                return sequential_transform_inclusive_scan<ExPolicy>(first,
+                    last, dest, HPX_FORWARD(Conv, conv),
+                    std::decay_t<T>(HPX_FORWARD(T, init)), HPX_FORWARD(Op, op));
             }
 
             template <typename ExPolicy, typename InIter, typename Sent,
@@ -410,8 +369,8 @@ namespace hpx::parallel {
                 ExPolicy&&, InIter first, Sent last, OutIter dest, Conv&& conv,
                 Op&& op)
             {
-                return sequential_transform_inclusive_scan_noinit(first, last,
-                    dest, HPX_FORWARD(Conv, conv), HPX_FORWARD(Op, op));
+                return sequential_transform_inclusive_scan<ExPolicy>(first,
+                    last, dest, HPX_FORWARD(Conv, conv), HPX_FORWARD(Op, op));
             }
 
             template <typename ExPolicy, typename FwdIter1, typename Sent,
@@ -455,11 +414,20 @@ namespace hpx::parallel {
                 // of an element read and written, one of step 3 that of op
                 // called with the result so far and an element of dest, which
                 // it updates
-                auto const size1 = task_size_of_iteration_into<FwdIter2,
+                auto const size1 = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter1>>(
-                    conv, dest, first, count != 0);
-                auto const size3 = task_size_of_iteration_updating<T const&,
-                    task_size_argument_t<FwdIter2>>(op, dest);
+                    parts_iteration_cost_v<
+                        sequential_transform_inclusive_scan_n_t<
+                            policy_kind_no_unseq_t<ExPolicy>>,
+                        FwdIter1, FwdIter2, Op, Conv>,
+                    conv, detail::reads(first, count != 0),
+                    detail::writes(dest));
+                auto const size3 = task_size_of_iteration<ExPolicy, T const&,
+                    task_size_argument_t<FwdIter2>>(
+                    parts_iteration_cost_v<
+                        sequential_scan_update_n_t<policy_kind_t<ExPolicy>>,
+                        FwdIter2, Op>,
+                    op, detail::updates(dest));
 
                 // step 1 performs first part of scan algorithm
                 auto f1 = [op, conv](zip_iterator part_begin,
@@ -471,7 +439,7 @@ namespace hpx::parallel {
                     if constexpr (sizeof...(start) != 0)
                     {
                         auto iters = part_begin.get_iterator_tuple();
-                        return sequential_transform_inclusive_scan_n(
+                        return sequential_transform_inclusive_scan_n<ExPolicy>(
                             get<0>(iters), part_size, get<1>(iters), conv,
                             T(start...), op);
                     }
@@ -481,7 +449,7 @@ namespace hpx::parallel {
                         get<1>(*part_begin++) = part_init;
 
                         auto iters = part_begin.get_iterator_tuple();
-                        return sequential_transform_inclusive_scan_n(
+                        return sequential_transform_inclusive_scan_n<ExPolicy>(
                             get<0>(iters), part_size - 1, get<1>(iters), conv,
                             part_init, op);
                     }
@@ -491,10 +459,7 @@ namespace hpx::parallel {
                               T val) mutable -> void {
                     FwdIter2 dst = get<1>(part_begin.get_iterator_tuple());
 
-                    util::const_loop_n<std::decay_t<ExPolicy>>(
-                        dst, part_size, [&op, &val](FwdIter2 it) -> void {
-                            *it = HPX_INVOKE(op, val, *it);
-                        });
+                    sequential_scan_update_n<ExPolicy>(dst, part_size, val, op);
                 };
 
                 return util::scan_partitioner<ExPolicy, result_type, T>::call(
@@ -551,12 +516,20 @@ namespace hpx::parallel {
                 // of an element read and written, one of step 3 that of op
                 // called with the result so far and an element of dest, which
                 // it updates
-                auto const size1 = task_size_of_iteration_into<FwdIter2,
+                auto const size1 = task_size_of_iteration<ExPolicy,
                     task_size_argument_t<FwdIter1>>(
-                    conv, initial_dest, initial_first, count != 0);
-                auto const size3 =
-                    task_size_of_iteration_updating<value_type const&,
-                        task_size_argument_t<FwdIter2>>(op, initial_dest);
+                    parts_iteration_cost_v<
+                        sequential_transform_inclusive_scan_n_t<
+                            policy_kind_no_unseq_t<ExPolicy>>,
+                        FwdIter1, FwdIter2, Op, Conv>,
+                    conv, detail::reads(initial_first, count != 0),
+                    detail::writes(initial_dest));
+                auto const size3 = task_size_of_iteration<ExPolicy,
+                    value_type const&, task_size_argument_t<FwdIter2>>(
+                    parts_iteration_cost_v<
+                        sequential_scan_update_n_t<policy_kind_t<ExPolicy>>,
+                        FwdIter2, Op>,
+                    op, detail::updates(initial_dest));
 
                 auto f1 = [op, conv](zip_iterator part_begin,
                               std::size_t part_size,
@@ -567,7 +540,7 @@ namespace hpx::parallel {
                     if constexpr (sizeof...(start) != 0)
                     {
                         auto iters = part_begin.get_iterator_tuple();
-                        return sequential_transform_inclusive_scan_n(
+                        return sequential_transform_inclusive_scan_n<ExPolicy>(
                             get<0>(iters), part_size, get<1>(iters), conv,
                             value_type(start...), op);
                     }
@@ -578,7 +551,7 @@ namespace hpx::parallel {
                         get<1>(*part_begin++) = part_init;
 
                         auto iters = part_begin.get_iterator_tuple();
-                        return sequential_transform_inclusive_scan_n(
+                        return sequential_transform_inclusive_scan_n<ExPolicy>(
                             get<0>(iters), part_size - 1, get<1>(iters), conv,
                             part_init, op);
                     }
@@ -587,10 +560,7 @@ namespace hpx::parallel {
                 auto f3 = [op](zip_iterator part_begin, std::size_t part_size,
                               value_type val) mutable -> void {
                     FwdIter2 dst = get<1>(part_begin.get_iterator_tuple());
-                    util::const_loop_n<std::decay_t<ExPolicy>>(
-                        dst, part_size, [&op, &val](FwdIter2 it) -> void {
-                            *it = HPX_INVOKE(op, val, *it);
-                        });
+                    sequential_scan_update_n<ExPolicy>(dst, part_size, val, op);
                 };
 
                 return util::scan_partitioner<ExPolicy, result_type,

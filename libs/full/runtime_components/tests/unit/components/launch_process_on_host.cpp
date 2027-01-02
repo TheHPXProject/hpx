@@ -55,6 +55,11 @@ void test_launch(process::remote_launcher const& launcher,
 
     // it has connected, and disconnects once it has set the message
     HPX_TEST_EQ(hpx::find_all_localities().size(), std::size_t(2));
+
+    // its id is known, although the launcher only runs it
+    hpx::id_type const launched = c.locality(hpx::launch::sync);
+    HPX_TEST(launched);
+    HPX_TEST_NEQ(launched, hpx::find_here());
     HPX_TEST_EQ(c.wait_for_exit(hpx::launch::sync), 42);
     HPX_TEST_EQ(hpx::async(launch_process_get_message_action(), t).get(),
         std::string("it's here"));

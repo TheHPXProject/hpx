@@ -60,11 +60,10 @@ namespace hpx::threads {
             return;
         }
 
-        if (hpx::threads::thread_id_type const id = hpx::threads::get_self_id())
+        if (thread_data const* thrd = hpx::threads::get_self_id_data())
         {
             // get the current task description
-            thread_description const desc =
-                hpx::threads::get_thread_description(id);
+            thread_description const desc = thrd->get_description();
             data_.type_ = desc.kind();
 
             // if the current task has a description, use it.

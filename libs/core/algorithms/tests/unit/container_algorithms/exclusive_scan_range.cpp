@@ -14,9 +14,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <random>
+#include <sstream>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -48,7 +50,7 @@ void test_exclusive_scan_sent(IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(end_len);
-    hpx::parallel::detail::sequential_exclusive_scan(
+    hpx::parallel::detail::scalar_exclusive_scan(
         std::begin(c), std::begin(c) + end_len, std::begin(e), val, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -77,7 +79,7 @@ void test_exclusive_scan_sent(ExPolicy policy, IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(end_len);
-    hpx::parallel::detail::sequential_exclusive_scan(
+    hpx::parallel::detail::scalar_exclusive_scan(
         std::begin(c), std::begin(c) + end_len, std::begin(e), val, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -100,7 +102,7 @@ void test_exclusive_scan(IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_exclusive_scan(
+    hpx::parallel::detail::scalar_exclusive_scan(
         std::begin(c), std::end(c), std::begin(e), val, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -126,7 +128,7 @@ void test_exclusive_scan(ExPolicy policy, IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_exclusive_scan(
+    hpx::parallel::detail::scalar_exclusive_scan(
         std::begin(c), std::end(c), std::begin(e), val, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -151,7 +153,7 @@ void test_exclusive_scan_async(ExPolicy policy, IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_exclusive_scan(
+    hpx::parallel::detail::scalar_exclusive_scan(
         std::begin(c), std::end(c), std::begin(e), val, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -176,8 +178,45 @@ void test_exclusive_scan()
     test_exclusive_scan_sent(par_unseq, IteratorTag());
 }
 
+// a single-pass input and an output-only iterator: the scans return the
+// positions they reached, the input is read once
+void test_exclusive_scan_single_pass()
+{
+    auto const twice = [](int x) { return 2 * x; };
+
+    std::istringstream stream("1 2 3 4 5 6 7 8 9");
+    std::vector<int> out;
+    auto const result = hpx::ranges::exclusive_scan(
+        std::counted_iterator(std::istream_iterator<int>(stream), 3),
+        std::default_sentinel, std::back_inserter(out), 0);
+    HPX_TEST(out == std::vector<int>({0, 1, 3}));
+    HPX_TEST_EQ(result.in.count(), 0);
+    int next = 0;
+    stream >> next;
+    HPX_TEST_EQ(next, 5);    // (the iterator has read 4 ahead)
+
+    std::istringstream transform_stream("1 2 3 4 5 6 7 8 9");
+    std::vector<int> transform_out;
+    auto const transform_result = hpx::ranges::transform_exclusive_scan(
+        std::counted_iterator(std::istream_iterator<int>(transform_stream), 3),
+        std::default_sentinel, std::back_inserter(transform_out), 0,
+        std::plus<>{}, twice);
+    HPX_TEST(transform_out == std::vector<int>({0, 2, 6}));
+    HPX_TEST_EQ(transform_result.in.count(), 0);
+    transform_stream >> next;
+    HPX_TEST_EQ(next, 5);
+
+    // the forms without a policy, sized input, output-only iterator
+    int const values[] = {1, 2, 3};
+    std::vector<int> d;
+    hpx::exclusive_scan(
+        std::begin(values), std::end(values), std::back_inserter(d), 0);
+    HPX_TEST(d == std::vector<int>({0, 1, 3}));
+}
+
 void exclusive_scan_test()
 {
+    test_exclusive_scan_single_pass();
     test_exclusive_scan<std::random_access_iterator_tag>();
     test_exclusive_scan<std::forward_iterator_tag>();
 }

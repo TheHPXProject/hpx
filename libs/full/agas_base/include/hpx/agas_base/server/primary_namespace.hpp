@@ -19,6 +19,7 @@
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset_base.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/synchronization.hpp>
 
 #include <hpx/agas_base/agas_fwd.hpp>
@@ -32,12 +33,29 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #endif
 
 #include <hpx/config/warnings_prefix.hpp>
+
+namespace hpx::traits {
+
+    // the requests of decrement_credit answer as their tuple does (a number
+    // and two ids without credits); the tuple is complete here, unlike the
+    // elements the vector's own answer has to allow for
+    template <typename Allocator>
+    struct needs_preprocessing<std::vector<
+        hpx::tuple<std::int64_t, hpx::naming::gid_type, hpx::naming::gid_type>,
+        Allocator>>
+      : std::bool_constant<needs_preprocessing_v<hpx::tuple<std::int64_t,
+            hpx::naming::gid_type, hpx::naming::gid_type>>>
+    {
+    };
+}    // namespace hpx::traits
 
 namespace hpx::agas {
 
@@ -142,9 +160,12 @@ namespace hpx::agas::server {
         gva_table_type gvas_;
         refcnt_table_type refcnts_;
 
+        // For each id being migrated: whether the migration is in progress,
+        // the number of requests waiting for its end, the condition they wait
+        // on, and the locality that has started the migration.
         using migration_table_type = std::map<naming::gid_type,
             hpx::tuple<bool, std::size_t,
-                lcos::local::detail::condition_variable>>;
+                lcos::local::detail::condition_variable, std::uint32_t>>;
 
         std::string instance_name_;
         naming::gid_type next_id_;     // next available gid
@@ -248,6 +269,15 @@ namespace hpx::agas::server {
         void wait_for_migration_locked(std::unique_lock<mutex_type>& l,
             naming::gid_type const& id, error_code& ec);
 
+    private:
+        bool is_migrating_locked(
+            std::unique_lock<mutex_type>& l, naming::gid_type const& id) const;
+
+        // Returns nothing if the object is being migrated and
+        // wait_for_migration is false.
+        std::optional<resolved_type> resolve_gid_impl(
+            naming::gid_type const& id, bool wait_for_migration);
+
     public:
         primary_namespace()
           : base_type(agas::primary_ns_msb, agas::primary_ns_lsb)
@@ -278,11 +308,29 @@ namespace hpx::agas::server {
             naming::gid_type const& locality);
 
         // API
+        // Start the migration of the given object, the given locality
+        // performs it (the locality the object lives on).
         std::pair<hpx::id_type, naming::address> begin_migration(
-            naming::gid_type id);
+            naming::gid_type id, std::uint32_t locality_id);
         bool end_migration(naming::gid_type const& id);
 
+        // End the migrations started by the given locality, as it was lost
+        // (see parcelset::detail::locality_lost).
+        void end_migrations_of_locality(std::uint32_t locality_id);
+
+        // Rebind the given id to the new location of the migrated object and
+        // end its migration, atomically (no resolution of the id can see the
+        // old binding after the migration has ended). Returns false and
+        // changes nothing if the id is not being migrated (anymore).
+        bool commit_migration(naming::gid_type const& id, gva const& g,
+            naming::gid_type const& locality);
+
         resolved_type resolve_gid(naming::gid_type const& id);
+
+        // As resolve_gid, but returns nothing instead of waiting if the
+        // object is being migrated.
+        std::optional<resolved_type> try_resolve_gid(
+            naming::gid_type const& id);
 
         hpx::id_type colocate(naming::gid_type const& id);
 
@@ -348,6 +396,7 @@ namespace hpx::agas::server {
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, allocate)
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, bind_gid)
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, colocate)
+        HPX_DEFINE_COMPONENT_ACTION(primary_namespace, commit_migration)
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, begin_migration)
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, end_migration)
         HPX_DEFINE_COMPONENT_ACTION(primary_namespace, decrement_credit)
@@ -380,6 +429,13 @@ HPX_ACTION_USES_MEDIUM_STACK(
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::agas::server::primary_namespace::begin_migration_action,
     primary_namespace_begin_migration_action)
+
+HPX_ACTION_USES_MEDIUM_STACK(
+    hpx::agas::server::primary_namespace::commit_migration_action)
+
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::agas::server::primary_namespace::commit_migration_action,
+    primary_namespace_commit_migration_action)
 
 HPX_ACTION_USES_MEDIUM_STACK(
     hpx::agas::server::primary_namespace::end_migration_action)

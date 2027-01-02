@@ -13,6 +13,34 @@ include(HPX_PrintSummary)
 include(HPX_CXXModules)
 include(HPX_ConfigureIfChanged)
 
+# Keep the archive and its flags together so that CMake cannot separate them.
+function(hpx_add_whole_archive_link_option target archive)
+  if(APPLE)
+    # Unlike -all_load, -force_load only affects the requested archive.
+    set(whole_archive_option
+        "$<HOST_LINK:LINKER:SHELL:-force_load \"$<TARGET_FILE:$<TARGET_NAME:${archive}>>\">"
+    )
+  elseif(MSVC)
+    set(whole_archive_option
+        "$<HOST_LINK:LINKER:SHELL:\"/WHOLEARCHIVE:$<TARGET_FILE:$<TARGET_NAME:${archive}>>\">"
+    )
+  elseif(WIN32 AND NOT MINGW)
+    # CMake 3.18 does not provide a LINKER: wrapper for GNU-like Clang on
+    # Windows. Pass the option through the compiler driver explicitly.
+    set(whole_archive_option
+        "$<HOST_LINK:SHELL:\"--for-linker=/WHOLEARCHIVE:$<TARGET_FILE:$<TARGET_NAME:${archive}>>\">"
+    )
+  else()
+    string(
+      CONCAT whole_archive_option
+             "$<HOST_LINK:SHELL:-Wl$<COMMA>--whole-archive "
+             "\"$<TARGET_FILE:$<TARGET_NAME:${archive}>>\" "
+             "-Wl$<COMMA>--no-whole-archive>"
+    )
+  endif()
+  target_link_options(${target} INTERFACE "${whole_archive_option}")
+endfunction()
+
 function(add_hpx_module libname modulename)
   # Retrieve arguments
   set(options CUDA CONFIG_FILES NO_CONFIG_IN_GENERATED_HEADERS)
@@ -28,6 +56,7 @@ function(add_hpx_module libname modulename)
       PRIVATE_DEPENDENCIES
       INCLUDE_DIRECTORIES
       MODULE_DEPENDENCIES
+      THIRD_PARTY_HEADERS
       CMAKE_SUBDIRS
       EXCLUDE_FROM_GLOBAL_HEADER
       ADD_TO_GLOBAL_HEADER
@@ -98,6 +127,16 @@ function(add_hpx_module libname modulename)
           "List of HPX modules that are exposed as a C++ module in the ${libname} library"
           FORCE
     )
+
+    # Headers of other libraries that the headers of the module include, they
+    # have to come before the module's interface (see
+    # third_party_headers.hpp.in)
+    foreach(header ${${modulename}_THIRD_PARTY_HEADERS})
+      set_property(
+        GLOBAL APPEND PROPERTY HPX_${libname_upper}_THIRD_PARTY_HEADERS
+                               "${header}"
+      )
+    endforeach()
   endif()
 
   # Main directories of the module
@@ -255,29 +294,6 @@ function(add_hpx_module libname modulename)
       CONFIGURE_ARGS @ONLY
     )
     set(generated_headers ${global_header})
-
-    if(HPX_WITH_CXX_MODULES AND ${modulename}_GLOBAL_HEADER_MODULE_GEN)
-      # collect all standard header files used by this module
-      set(found_includes)
-      hpx_collect_std_headers(
-        ${modulename}
-        SOURCES ${global_header}
-        SOURCE_ROOT ${HPX_SOURCE_DIR}/libs/${libname}/${modulename}
-        GENERATED_ROOT ${CMAKE_BINARY_DIR}/libs/${libname}/${modulename}
-        FOUND_HEADERS found_includes
-      )
-
-      set(standard_headers ${HPX_STANDARD_HEADERS})
-      list(APPEND standard_headers ${found_includes})
-      list(SORT standard_headers)
-      list(REMOVE_DUPLICATES standard_headers)
-
-      set(HPX_STANDARD_HEADERS
-          ${standard_headers}
-          CACHE STRING "List of standard headers #included by HPX modules"
-                FORCE
-      )
-    endif()
   endif()
 
   # some headers files have to be generated, remove the `.in` file extension
@@ -285,10 +301,13 @@ function(add_hpx_module libname modulename)
     set(generated_file_base "${CMAKE_CURRENT_BINARY_DIR}/include")
     if(NOT HPX_WITH_DISTRIBUTED_RUNTIME)
       foreach(file_to_generate ${${modulename}_GENERATED_HEADERS})
-        configure_file(
-          ${HEADER_ROOT}/${file_to_generate}.in
-          ${generated_file_base}/${file_to_generate} COPYONLY
-        )
+        # (a module may have written the file itself)
+        if(EXISTS ${HEADER_ROOT}/${file_to_generate}.in)
+          configure_file(
+            ${HEADER_ROOT}/${file_to_generate}.in
+            ${generated_file_base}/${file_to_generate} COPYONLY
+          )
+        endif()
         set(generated_headers ${generated_headers}
                               ${generated_file_base}/${file_to_generate}
         )
@@ -300,6 +319,32 @@ function(add_hpx_module libname modulename)
         )
       endforeach()
     endif()
+  endif()
+
+  if(${modulename}_GLOBAL_HEADER_GEN
+     AND HPX_WITH_CXX_MODULES
+     AND ${modulename}_GLOBAL_HEADER_MODULE_GEN
+  )
+    # collect all standard header files used by this module, after its generated
+    # headers were written
+    set(found_includes)
+    hpx_collect_std_headers(
+      ${modulename}
+      SOURCES ${global_header}
+      SOURCE_ROOT ${CMAKE_CURRENT_SOURCE_DIR}
+      GENERATED_ROOT ${CMAKE_CURRENT_BINARY_DIR}
+      FOUND_HEADERS found_includes
+    )
+
+    set(standard_headers ${HPX_STANDARD_HEADERS})
+    list(APPEND standard_headers ${found_includes})
+    list(SORT standard_headers)
+    list(REMOVE_DUPLICATES standard_headers)
+
+    set(HPX_STANDARD_HEADERS
+        ${standard_headers}
+        CACHE STRING "List of standard headers #included by HPX modules" FORCE
+    )
   endif()
 
   set(has_config_info)
@@ -642,6 +687,17 @@ function(add_hpx_module libname modulename)
     if(UNIX OR MINGW)
       if(APPLE)
         set(_module_target "-Wl,-all_load" "hpx_${modulename}")
+      elseif(
+        HPX_WITH_STATIC_LINKING
+        AND (CMAKE_SYSTEM_NAME STREQUAL "Linux"
+             OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD"
+             OR MINGW)
+      )
+        # CMake can move a module linked transitively out of a separate pair of
+        # --whole-archive flags. Keep the archive and flags together and load it
+        # before the ordinary library list at the final link step.
+        set(_module_target hpx_${modulename})
+        hpx_add_whole_archive_link_option(hpx_${libname} hpx_${modulename})
       else()
         # not apple, regular linux
         set(_module_target "-Wl,--whole-archive" "hpx_${modulename}"
@@ -655,17 +711,19 @@ function(add_hpx_module libname modulename)
         PRIVATE -WHOLEARCHIVE:$<TARGET_FILE:$<TARGET_NAME:hpx_${modulename}>>
       )
     elseif(WIN32)
-      # clang with a GNU-like command line on Windows links with lld-link (the
-      # MSVC linker interface), the compiler driver passes the option on; as a
-      # link item (like for MSVC) it also reaches the consumers of a static
-      # library. CMake passes it on verbatim: the quotes keep a path with spaces
-      # together.
+      # A GNU-like Clang driver on Windows forwards to the MSVC linker.
       set(_module_target hpx_${modulename})
-      target_link_libraries(
-        hpx_${libname}
-        PRIVATE
-          "-Wl,/WHOLEARCHIVE:\"$<TARGET_FILE:$<TARGET_NAME:hpx_${modulename}>>\""
-      )
+      if(HPX_WITH_STATIC_LINKING)
+        # Keep the option out of LINK_ONLY, where a literal comma in -Wl, would
+        # be interpreted as a second generator-expression argument.
+        hpx_add_whole_archive_link_option(hpx_${libname} hpx_${modulename})
+      else()
+        target_link_libraries(
+          hpx_${libname}
+          PRIVATE
+            "-Wl,/WHOLEARCHIVE:\"$<TARGET_FILE:$<TARGET_NAME:hpx_${modulename}>>\""
+        )
+      endif()
     endif()
     target_link_libraries(hpx_${libname} PRIVATE ${_module_target})
 
@@ -679,6 +737,27 @@ function(add_hpx_module libname modulename)
   else()
     target_link_libraries(hpx_${libname} PUBLIC hpx_${modulename})
     target_link_libraries(hpx_${libname} PRIVATE ${${modulename}_OBJECTS})
+
+    if(HPX_WITH_STATIC_LINKING
+       AND (CMAKE_SYSTEM_NAME STREQUAL "Linux"
+            OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD"
+            OR MINGW
+            OR APPLE
+            OR WIN32
+           )
+    )
+      # Object modules are members of the aggregate static library. Retain the
+      # entire aggregate at the final link step, once for each library.
+      get_property(
+        whole_archive
+        TARGET hpx_${libname}
+        PROPERTY HPX_WHOLE_ARCHIVE
+      )
+      if(NOT whole_archive)
+        hpx_add_whole_archive_link_option(hpx_${libname} hpx_${libname})
+        set_property(TARGET hpx_${libname} PROPERTY HPX_WHOLE_ARCHIVE ON)
+      endif()
+    endif()
   endif()
 
   set(_hpx_prev_scan "${CMAKE_CXX_SCAN_FOR_MODULES}")

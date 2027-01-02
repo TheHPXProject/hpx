@@ -10,6 +10,9 @@
 #include <hpx/modules/preprocessor.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <memory>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 // from coalescing_message_handler_registration.hpp
@@ -64,7 +67,7 @@
         template <>                                                            \
         struct action_message_handler<action_type>                             \
         {                                                                      \
-            static parcelset::policies::message_handler* call(                 \
+            static std::shared_ptr<parcelset::policies::message_handler> call( \
                 parcelset::locality const& loc)                                \
             {                                                                  \
                 return parcelset::get_message_handler(action_name,             \
@@ -118,7 +121,7 @@
         template <>                                                            \
         struct action_message_handler<action_type>                             \
         {                                                                      \
-            static parcelset::policies::message_handler* call(                 \
+            static std::shared_ptr<parcelset::policies::message_handler> call( \
                 parcelset::locality const& loc)                                \
             {                                                                  \
                 error_code ec(throwmode::lightweight);                         \

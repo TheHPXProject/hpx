@@ -130,7 +130,10 @@ namespace hpx::util {
         using reference = T&;
         using const_reference = T const&;
 
-        static_()
+        // Not inlined: std::call_once uses thread_local variables of the
+        // standard library, and a task that was suspended between two calls
+        // can continue on another worker (see #6540)
+        HPX_NOINLINE static_()
         {
             std::call_once(constructed_, &default_constructor::construct);
         }

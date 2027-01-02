@@ -72,7 +72,6 @@ int hpx_main(variables_map& vm)
                 hpx::threads::policies::scheduler_mode::steal_after_local |
                 hpx::threads::policies::scheduler_mode::do_background_work |
                 hpx::threads::policies::scheduler_mode::reduce_thread_priority |
-                hpx::threads::policies::scheduler_mode::delay_exit |
                 hpx::threads::policies::scheduler_mode::fast_idle_mode |
                 hpx::threads::policies::scheduler_mode::enable_elasticity,
             full_mask);

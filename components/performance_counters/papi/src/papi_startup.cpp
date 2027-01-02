@@ -108,10 +108,8 @@ namespace hpx { namespace performance_counters { namespace papi {
         hpx::performance_counters::discover_counters_mode mode)
     {
         hpx::util::thread_mapper& tm = get_runtime().get_thread_mapper();
-        std::string label;
-        std::uint32_t tix = 0;
-        while (!((label = tm.get_thread_label(tix++)).empty()))
-        {
+        tm.enumerate_os_threads([&](hpx::os_thread_data const& data) {
+            std::string const& label = data.label_;
             if (mode == discover_counters_mode::minimal)
             {
                 size_t pos = label.find_last_of('#');
@@ -122,7 +120,8 @@ namespace hpx { namespace performance_counters { namespace papi {
             }
             else
                 tdesc.insert(label);
-        }
+            return true;
+        });
     }
 
     template <class T>

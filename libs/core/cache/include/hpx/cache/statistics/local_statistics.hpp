@@ -31,35 +31,43 @@ namespace hpx::util::cache::statistics {
     public:
         local_statistics() = default;
 
+        /// Returns the number of cache hits.
         [[nodiscard]] constexpr std::size_t hits() const noexcept
         {
             return hits_;
         }
+        /// Returns the number of cache misses.
         [[nodiscard]] constexpr std::size_t misses() const noexcept
         {
             return misses_;
         }
+        /// Returns the number of cache insertions.
         [[nodiscard]] constexpr std::size_t insertions() const noexcept
         {
             return insertions_;
         }
+        /// Returns the number of cache evictions.
         [[nodiscard]] constexpr std::size_t evictions() const noexcept
         {
             return evictions_;
         }
 
+        /// Returns the hit count, resetting it if requested.
         [[nodiscard]] std::size_t hits(bool const reset) noexcept
         {
             return get_and_reset(hits_, reset);
         }
+        /// Returns the miss count, resetting it if requested.
         [[nodiscard]] std::size_t misses(bool const reset) noexcept
         {
             return get_and_reset(misses_, reset);
         }
+        /// Returns the insertion count, resetting it if requested.
         [[nodiscard]] std::size_t insertions(bool const reset) noexcept
         {
             return get_and_reset(insertions_, reset);
         }
+        /// Returns the eviction count, resetting it if requested.
         [[nodiscard]] std::size_t evictions(bool const reset) noexcept
         {
             return get_and_reset(evictions_, reset);

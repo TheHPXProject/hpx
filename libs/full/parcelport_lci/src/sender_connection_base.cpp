@@ -19,6 +19,7 @@
 #include <hpx/parcelport_lci/locality.hpp>
 #include <hpx/parcelport_lci/parcelport_lci.hpp>
 #include <hpx/parcelport_lci/receiver_base.hpp>
+#include <hpx/parcelport_lci/sender_base.hpp>
 #include <hpx/parcelport_lci/sender_connection_base.hpp>
 
 #include <memory>
@@ -34,8 +35,17 @@ namespace hpx::parcelset::policies::lci {
         LCT_time_t async_write_start_time =
             util::lci_environment::pcounter_now();
         device_p = &pp_->get_tls_device();
-        load(HPX_FORWARD(handler_type, handler),
+        returns_to_parcelport_ = static_cast<bool>(parcel_postprocess);
+        bool const loaded = load(HPX_FORWARD(handler_type, handler),
             HPX_FORWARD(postprocess_handler_type, parcel_postprocess));
+        if (returns_to_parcelport_)
+        {
+            pp_->get_sender().add_pending(shared_from_this());
+        }
+        if (!loaded)
+        {
+            return;    // see sender_base::abandon
+        }
         return_t ret = send(false);
         if (ret.status == return_status_t::done)
         {
@@ -62,6 +72,12 @@ namespace hpx::parcelset::policies::lci {
             ret = send_nb();
             if (ret.status == return_status_t::retry)
             {
+                // stop retrying if nobody waits for this message anymore,
+                // it is abandoned then
+                if (pp_->flush_has_timed_out())
+                {
+                    break;
+                }
                 if (config_t::bg_work_when_send)
                 {
                     pp_->do_background_work(0,

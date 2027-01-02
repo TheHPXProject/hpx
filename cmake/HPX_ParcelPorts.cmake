@@ -12,3 +12,28 @@ if(HPX_WITH_DISTRIBUTED_RUNTIME)
   # handle parcelports module to create proper dependencies
   add_subdirectory(libs/full/parcelports)
 endif()
+
+set(_hpx_used_parcelport_plugins ${HPX_STATIC_PARCELPORT_PLUGINS})
+set(_hpx_used_device_conduit_plugins ${HPX_STATIC_DEVICE_CONDUIT_PLUGINS})
+
+# Checks that no parcelport and no device conduit was registered after the list
+# of them was compiled into HPX
+function(hpx_check_static_parcelports)
+  if(NOT "${HPX_STATIC_PARCELPORT_PLUGINS}" STREQUAL
+     "${_hpx_used_parcelport_plugins}"
+  )
+
+    hpx_error(
+      "HPX_STATIC_PARCELPORT_PLUGINS was changed too late, HPX uses: ${_hpx_used_parcelport_plugins}, the list is now: ${HPX_STATIC_PARCELPORT_PLUGINS}"
+    )
+  endif()
+
+  if(NOT "${HPX_STATIC_DEVICE_CONDUIT_PLUGINS}" STREQUAL
+     "${_hpx_used_device_conduit_plugins}"
+  )
+
+    hpx_error(
+      "HPX_STATIC_DEVICE_CONDUIT_PLUGINS was changed too late, HPX uses: ${_hpx_used_device_conduit_plugins}, the list is now: ${HPX_STATIC_DEVICE_CONDUIT_PLUGINS}"
+    )
+  endif()
+endfunction()

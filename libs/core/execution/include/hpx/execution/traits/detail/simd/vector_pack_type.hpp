@@ -25,41 +25,70 @@ namespace hpx::parallel::traits {
     namespace detail {
 
         template <typename T, std::size_t N, typename Abi>
-        struct vector_pack_type
+        struct ts_vector_pack_type
         {
 #if !defined(HPX_HAVE_DATAPAR_SVE)
-            static_assert(N <= datapar::experimental::max_fixed_size<T>);
+            static_assert(N <= detail::ts_simd::max_fixed_size<T>);
 #endif
 
-            using type = datapar::experimental::fixed_size_simd<T, N>;
+            using type = detail::ts_simd::fixed_size_simd<T, N>;
         };
 
         template <typename T, typename Abi>
-        struct vector_pack_type<T, 0, Abi>
+        struct ts_vector_pack_type<T, 0, Abi>
         {
             using abi_type = std::conditional_t<std::is_void_v<Abi>,
-                datapar::experimental::native<T>, Abi>;
+                detail::ts_simd::native<T>, Abi>;
 
-            using type = datapar::experimental::simd<T, abi_type>;
+            using type = detail::ts_simd::simd<T, abi_type>;
         };
 
         template <typename T, typename Abi>
-        struct vector_pack_type<T, 1, Abi>
+        struct ts_vector_pack_type<T, 1, Abi>
         {
             using type = T;
         };
     }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename T, std::size_t N, typename Abi>
-    struct vector_pack_type : detail::vector_pack_type<T, N, Abi>
+    // the packs of each provider of std::experimental::simd's interface
+#if defined(HPX_HAVE_DATAPAR_EMULATION)
+    template <typename T, std::size_t N, typename Abi>
+    struct backend_vector_pack_type<hpx::execution::datapar_backend::emulate_t,
+        T, N, Abi> : detail::ts_vector_pack_type<T, N, Abi>
     {
     };
+#endif
+
+#if defined(HPX_HAVE_DATAPAR_SVE)
+    template <typename T, std::size_t N, typename Abi>
+    struct backend_vector_pack_type<hpx::execution::datapar_backend::sve_t, T,
+        N, Abi> : detail::ts_vector_pack_type<T, N, Abi>
+    {
+    };
+#endif
+
+#if defined(HPX_HAVE_DATAPAR_RVV)
+    template <typename T, std::size_t N, typename Abi>
+    struct backend_vector_pack_type<hpx::execution::datapar_backend::rvv_t, T,
+        N, Abi> : detail::ts_vector_pack_type<T, N, Abi>
+    {
+    };
+#endif
+
+#if defined(HPX_HAVE_DATAPAR_STD_EXPERIMENTAL_SIMD)
+    template <typename T, std::size_t N, typename Abi>
+    struct backend_vector_pack_type<
+        hpx::execution::datapar_backend::std_experimental_simd_t, T, N, Abi>
+      : detail::ts_vector_pack_type<T, N, Abi>
+    {
+    };
+#endif
 
     ////////////////////////////////////////////////////////////////////
     template <typename T>
     struct vector_pack_mask_type<T,
-        std::enable_if_t<datapar::experimental::is_simd_v<T>>>
+        std::enable_if_t<detail::ts_simd::is_simd_v<T>>>
     {
         using type = typename T::mask_type;
     };

@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -203,6 +204,84 @@ void test_busy_worker()
     HPX_TEST_EQ(calls.load(), num_elements);
 }
 
+void test_bulk_shape_limits()
+{
+    constexpr std::uint64_t max_size =
+        (std::numeric_limits<std::uint32_t>::max)();
+
+    // Chunked bulk can exercise the maximum shape without visiting each item.
+    for (std::uint64_t size :
+        {std::uint64_t{0}, std::uint64_t{1}, std::uint64_t{1024}, max_size})
+    {
+        std::atomic<std::uint64_t> processed{0};
+        tt::sync_wait(ex::schedule(ex::thread_pool_scheduler{}) |
+            ex::bulk_chunked(
+                ex::par, size, [&](std::uint64_t begin, std::uint64_t end) {
+                    HPX_TEST_LT(begin, end);
+                    HPX_TEST_LTE(end, size);
+                    processed += end - begin;
+                }));
+        HPX_TEST_EQ(processed.load(), size);
+    }
+
+    auto const valid_size =
+        ex::detail::checked_bulk_scheduler_shape_size(max_size);
+    HPX_TEST_EQ(valid_size, static_cast<std::uint32_t>(max_size));
+
+    auto const chunked_size =
+        ex::detail::get_bulk_scheduler_chunk_size_chunked(1, valid_size);
+    HPX_TEST_EQ(chunked_size, valid_size);
+    HPX_TEST_EQ(
+        ex::detail::get_bulk_scheduler_num_chunks(valid_size, chunked_size),
+        std::uint32_t{1});
+
+    auto const unchunked_size =
+        ex::detail::get_bulk_scheduler_chunk_size(1, valid_size);
+    HPX_TEST_EQ(
+        ex::detail::get_bulk_scheduler_num_chunks(valid_size, unchunked_size),
+        std::uint32_t{8});
+
+    // The completion counter reserves one count for task dispatch.
+    // UINT32_MAX chunks would overflow that extra count.
+    bool chunk_overflow_caught = false;
+    try
+    {
+        (void) ex::detail::get_bulk_scheduler_num_chunks(
+            valid_size, std::uint32_t{1});
+    }
+    catch (hpx::exception const& e)
+    {
+        chunk_overflow_caught = e.get_error() == hpx::error::length_error;
+    }
+    HPX_TEST(chunk_overflow_caught);
+
+    HPX_TEST_EQ(
+        ex::detail::get_bulk_scheduler_num_chunks(valid_size, std::uint32_t{2}),
+        std::uint32_t{2147483648u});
+
+    HPX_TEST_EQ(
+        ex::detail::get_bulk_scheduler_num_chunks(valid_size, valid_size),
+        std::uint32_t{1});
+
+    for (std::uint64_t size : {max_size + 1, max_size + 2})
+    {
+        std::atomic<bool> invoked{false};
+        bool caught = false;
+        try
+        {
+            tt::sync_wait(ex::schedule(ex::thread_pool_scheduler{}) |
+                ex::bulk_chunked(ex::par, size,
+                    [&](std::uint64_t, std::uint64_t) { invoked = true; }));
+        }
+        catch (hpx::exception const& e)
+        {
+            caught = e.get_error() == hpx::error::length_error;
+        }
+        HPX_TEST(caught);
+        HPX_TEST(!invoked.load());
+    }
+}
+
 int hpx_main()
 {
     test_all_elements_run();
@@ -225,6 +304,8 @@ int hpx_main()
     {
         test_busy_worker();
     }
+
+    test_bulk_shape_limits();
 
     // the runtime still works after the late tasks
     test_all_elements_run();

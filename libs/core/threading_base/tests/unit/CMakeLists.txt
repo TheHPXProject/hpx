@@ -8,15 +8,19 @@
 set(tests
     execution_agent
     polling_functions
+    polling_role
+    scoped_annotation_description
     scheduling_policy_idle_step
     set_thread_affinity
     set_thread_state_timed_self
     sized_function
+    stack_size_launch
     stack_sized_function
     suspension_timeout
     task_size_annotations
     task_size_hint
     thread_description_address
+    thread_description_concurrent
     thread_exit_callbacks
     thread_data_is_background
     timed_function
@@ -28,6 +32,16 @@ set(tests
 if(HPX_WITH_TRACY)
   set(tests ${tests} task_sampling)
 endif()
+
+if(HPX_WITH_THREAD_BACKTRACE_ON_SUSPENSION)
+  set(tests ${tests} suspended_thread_backtrace)
+endif()
+
+if(HPX_WITH_THREAD_IDLE_RATES)
+  set(tests ${tests} idle_rate_tracker)
+endif()
+
+set(thread_description_concurrent_PARAMETERS THREADS_PER_LOCALITY 4)
 
 foreach(test ${tests})
   set(sources ${test}.cpp)

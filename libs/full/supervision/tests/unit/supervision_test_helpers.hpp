@@ -15,6 +15,7 @@
 #include <hpx/supervision.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <iostream>
 
@@ -54,6 +55,26 @@ inline void reach_running_at_epoch(hpx::id_type const& locality,
         hpx::supervision::event::started, epoch);
     hpx::supervision::publish_event(hpx::launch::sync, locality, target,
         hpx::supervision::event::running, epoch);
+}
+
+// register_observer() does not wait for the notification of the target's
+// current state to be delivered. Waits until pred() returns true, or until the
+// (generous, for loaded CI machines) deadline passed. Returns pred().
+template <typename Pred>
+bool wait_until(Pred&& pred,
+    std::chrono::steady_clock::duration const timeout = std::chrono::seconds(
+        30))
+{
+    auto const deadline = std::chrono::steady_clock::now() + timeout;
+    while (!pred())
+    {
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            return pred();
+        }
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
 }
 
 ///////////////////////////////////////////////////////////////////////////////

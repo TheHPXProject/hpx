@@ -15,6 +15,7 @@
 #include <hpx/modules/async_base.hpp>
 #include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/errors.hpp>
+#include <hpx/modules/execution_base.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/lock_registration.hpp>
 #include <hpx/modules/memory.hpp>
@@ -260,7 +261,9 @@ namespace hpx::lcos::detail {
             empty = 0,
             ready = 1,
             value = 2 | ready,
-            exception = 4 | ready
+            exception = 4 | ready,
+            // a setter is constructing the result, the state is not ready yet
+            constructing = 8
         };
 
         // Return whether the data is available for this \a future.
@@ -448,22 +451,59 @@ namespace hpx::lcos::detail {
             return base_type::get_result_void(&storage_, ec);
         }
 
+    private:
+        // Move the shared state from 'empty' to 'constructing'. While another
+        // setter is constructing, wait for it: its constructor may throw and
+        // leave the state 'empty' again, in which case this setter has to
+        // store its result. Throw only if the state is ready.
+        void claim_shared_state(char const* func)
+        {
+            state expected = empty;
+            while (!state_.compare_exchange_strong(expected, constructing,
+                std::memory_order_acq_rel, std::memory_order_acquire))
+            {
+                if (expected != constructing)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::promise_already_satisfied,
+                        func, "data has already been set for this future");
+                }
+
+                util::yield_while(
+                    [this] {
+                        return state_.load(std::memory_order_acquire) ==
+                            constructing;
+                    },
+                    func);
+                expected = empty;
+            }
+        }
+
+    public:
         // Set the result of the requested action.
         template <typename... Ts>
         void set_value(Ts&&... ts)
         {
             hpx::intrusive_ptr<future_data_base> this_(this);    // keep alive
 
-            // Note: it is safe to access the data store as no other thread
-            //       should access it concurrently. There shouldn't be any
-            //       threads attempting to read the value as the state is still
-            //       empty. Also, there can be only one thread (this thread)
-            //       attempting to set the value by definition.
+            // Claim the shared state before constructing the result, so a
+            // second setter can't construct into storage_ as well.
+            // 'constructing' does not have the 'ready' bit set, so readers
+            // still treat the shared state as not ready.
+            claim_shared_state("future_data_base::set_value");
 
-            // set the data
+            // set the data, mtx_ is not held as the constructor runs user code
             auto* value_ptr = reinterpret_cast<result_type*>(&storage_);
-            // NOLINTNEXTLINE(bugprone-multi-level-implicit-pointer-conversion)
-            construct(value_ptr, HPX_FORWARD(Ts, ts)...);
+            try
+            {
+                // NOLINTNEXTLINE(bugprone-multi-level-implicit-pointer-conversion)
+                construct(value_ptr, HPX_FORWARD(Ts, ts)...);
+            }
+            catch (...)
+            {
+                // leave the shared state unset, a later setter may succeed
+                state_.store(empty, std::memory_order_release);
+                throw;
+            }
 
             // At this point the lock needs to be acquired to safely access the
             // registered continuations
@@ -476,24 +516,15 @@ namespace hpx::lcos::detail {
 
             // The value has been set, changing the state to 'value' at this
             // point signals to all other threads that this future is ready.
-            state expected = empty;
-            if (!state_.compare_exchange_strong(
-                    expected, value, std::memory_order_release))
-            {
-                // this future should be 'empty' still (it can't be made ready
-                // more than once).
-                l.unlock();
-                HPX_THROW_EXCEPTION(hpx::error::promise_already_satisfied,
-                    "future_data_base::set_value",
-                    "data has already been set for this future");
-            }
+            HPX_ASSERT(state_.load(std::memory_order_relaxed) == constructing);
+            state_.store(value, std::memory_order_release);
 
             // reset runs_child_ thread id to avoid keeping the thread
             // alive as long as the future
             this->base_type::runs_child_.reset();
 
             // --- CAUSAL TRACING SIGNAL --------------------------------------
-            // Emitted after the CAS sets state to `value` (so any newly-woken
+            // Emitted after the store sets state to `value` (so any newly-woken
             // consumer observes a ready future) and before notify_one() (so
             // the producer message precedes the consumer wake in Tracy).
             // The `this` pointer is the stable future_data correlation key.
@@ -544,11 +575,8 @@ namespace hpx::lcos::detail {
         {
             hpx::intrusive_ptr<future_data_base> this_(this);    // keep alive
 
-            // Note: it is safe to access the data store as no other thread
-            //       should access it concurrently. There shouldn't be any
-            //       threads attempting to read the value as the state is still
-            //       empty. Also, there can be only one thread (this thread)
-            //       attempting to set the value by definition.
+            // See set_value(), claim the shared state before constructing.
+            claim_shared_state("future_data_base::set_exception");
 
             // set the data
             auto* exception_ptr =
@@ -566,17 +594,8 @@ namespace hpx::lcos::detail {
 
             // The value has been set, changing the state to 'exception' at this
             // point signals to all other threads that this future is ready.
-            state expected = empty;
-            if (!state_.compare_exchange_strong(
-                    expected, exception, std::memory_order_release))
-            {
-                // this future should be 'empty' still (it can't be made ready
-                // more than once).
-                l.unlock();
-                HPX_THROW_EXCEPTION(hpx::error::promise_already_satisfied,
-                    "future_data_base::set_exception",
-                    "data has already been set for this future");
-            }
+            HPX_ASSERT(state_.load(std::memory_order_relaxed) == constructing);
+            state_.store(exception, std::memory_order_release);
 
             // reset runs_child_ thread id to avoid keeping the thread
             // alive as long as the future
@@ -584,7 +603,7 @@ namespace hpx::lcos::detail {
 
             // --- CAUSAL TRACING SIGNAL --------------------------------------
             // Mirrors the set_value() placement: after state is set to
-            // `exception` (atomic CAS), before notify_one() wakes consumers.
+            // `exception` (atomic store), before notify_one() wakes consumers.
             // Emits a bright-red Tracy message so exception propagation paths
             // are visually distinct from value-fulfillment paths.
             hpx::tracing::future_exception_set(this);
@@ -693,6 +712,8 @@ namespace hpx::lcos::detail {
             case empty:
                 [[fallthrough]];
             case ready:
+                [[fallthrough]];
+            case constructing:
                 break;
             }
 

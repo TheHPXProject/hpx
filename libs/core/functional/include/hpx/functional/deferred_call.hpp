@@ -11,6 +11,7 @@
 #include <hpx/functional/traits/get_function_address.hpp>
 #include <hpx/functional/traits/get_function_annotation.hpp>
 #include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/serialization.hpp>
 #include <hpx/modules/tag_invoke.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/tracing.hpp>
@@ -139,7 +140,7 @@ namespace hpx::util {
             [[nodiscard]] constexpr hpx::chrono::picoseconds get_task_time()
                 const noexcept
             {
-                return traits::get_task_time<F>::call(_f);
+                return traits::get_task_timing<F>::call(_f).time;
             }
 
             template <threads::thread_stacksize Default =
@@ -236,13 +237,16 @@ namespace hpx::traits {
         }
     };
 
+    // the size and the run time, nothing about the bytes of the function
     template <typename F, typename... Ts>
-    struct get_task_time<util::detail::deferred<F, Ts...>>
+    struct get_task_timing<util::detail::deferred<F, Ts...>>
     {
-        [[nodiscard]] static constexpr hpx::chrono::picoseconds call(
+        [[nodiscard]] static constexpr threads::task_size_and_time call(
             util::detail::deferred<F, Ts...> const& f) noexcept
         {
-            return f.get_task_time();
+            return threads::task_size_and_time{
+                get_task_size<util::detail::deferred<F, Ts...>>::call(f),
+                f.get_task_time()};
         }
     };
 
@@ -271,4 +275,15 @@ namespace hpx::serialization {
         d.serialize(ar, version);
     }
 }    // namespace hpx::serialization
+
+namespace hpx::traits {
+
+    // the callable and the bound arguments
+    template <typename F, std::size_t... Is, typename... Ts>
+    struct needs_preprocessing<
+        hpx::util::detail::deferred<F, hpx::util::index_pack<Is...>, Ts...>>
+      : std::bool_constant<detail::any_needs_preprocessing_v<F, Ts...>>
+    {
+    };
+}    // namespace hpx::traits
 // namespace hpx::serialization

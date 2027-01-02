@@ -7,7 +7,22 @@
 
 # These tests depend on targets from the HPX build tree. An installed HPX
 # provides imported targets instead, so they cannot run in that configuration.
-if(NOT HPX_WITH_TESTS_EXTERNAL_BUILD OR HPX_WITH_INSTALLED_VERSION)
+if(HPX_WITH_INSTALLED_VERSION)
+  return()
+endif()
+
+# Compile with the same public flags as the modules, without linking hpx_core.
+if(HPX_WITH_COMPILE_ONLY_TESTS AND CMAKE_CXX_COMPILER_ID MATCHES
+                                   "^(GNU|Clang)$"
+)
+  add_hpx_unit_compile_test(
+    build tbb_backend NOLIBS OBJECT
+    SOURCES tbb_backend.cpp
+    DEPENDENCIES hpx_public_flags
+  )
+endif()
+
+if(NOT HPX_WITH_TESTS_EXTERNAL_BUILD)
   return()
 endif()
 
@@ -253,16 +268,36 @@ if(HPX_WITH_PKGCONFIG
   endif()
 endif()
 
-function(create_pkgconfig_generation_test name test_dir)
+function(create_standalone_build_test name test_dir)
   set(build_dir "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+  set(generator_options)
+  if(CMAKE_GENERATOR_PLATFORM)
+    list(APPEND generator_options --build-generator-platform
+         "${CMAKE_GENERATOR_PLATFORM}"
+    )
+  endif()
+  if(CMAKE_GENERATOR_TOOLSET)
+    list(APPEND generator_options --build-generator-toolset
+         "${CMAKE_GENERATOR_TOOLSET}"
+    )
+  endif()
+  set(cmake_options)
+  if(CMAKE_CONFIGURATION_TYPES)
+    string(REPLACE ";" "\;" configuration_types "${CMAKE_CONFIGURATION_TYPES}")
+    list(APPEND cmake_options
+         "-DCMAKE_CONFIGURATION_TYPES=${configuration_types}"
+    )
+  endif()
   add_custom_target(
     ${name}
     COMMAND
       "${CMAKE_CTEST_COMMAND}" --build-and-test
       "${PROJECT_SOURCE_DIR}/${test_dir}" "${build_dir}" --build-generator
-      "${CMAKE_GENERATOR}" --build-noclean --build-options
-      -DHPX_SOURCE_DIR=${PROJECT_SOURCE_DIR} -DCMAKE_BUILD_TYPE=$<CONFIGURATION>
-      --test-command "${CMAKE_CTEST_COMMAND}" --output-on-failure
+      "${CMAKE_GENERATOR}" ${generator_options} --build-config $<CONFIGURATION>
+      --build-noclean --build-options -DHPX_SOURCE_DIR=${PROJECT_SOURCE_DIR}
+      -DCMAKE_BUILD_TYPE=$<CONFIGURATION> ${cmake_options} ${ARGN}
+      --test-command "${CMAKE_CTEST_COMMAND}" -C $<CONFIGURATION>
+      --output-on-failure
     VERBATIM
   )
 
@@ -272,11 +307,89 @@ function(create_pkgconfig_generation_test name test_dir)
 endfunction()
 
 if(HPX_WITH_PKGCONFIG)
-  create_pkgconfig_generation_test(
+  create_standalone_build_test(
     tests.unit.build.pkgconfig_generation
     "tests/unit/build/pkgconfig_generation"
   )
   add_hpx_pseudo_dependencies(
     tests.unit.build tests.unit.build.pkgconfig_generation
   )
+endif()
+
+if((CMAKE_SYSTEM_NAME STREQUAL "Linux"
+    OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD"
+    OR MINGW
+    OR APPLE
+    OR WIN32
+   )
+   AND NOT CMAKE_CROSSCOMPILING
+)
+  create_standalone_build_test(
+    tests.unit.build.static_module_linking
+    "tests/unit/build/static_module_linking"
+    "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+    "-DCMAKE_CXX_COMPILER_ARG1=${CMAKE_CXX_COMPILER_ARG1}"
+  )
+  create_standalone_build_test(
+    tests.unit.build.static_object_module_linking
+    "tests/unit/build/static_module_linking"
+    "-DHPX_WITH_MODULES_AS_STATIC_LIBRARIES=OFF"
+    "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+    "-DCMAKE_CXX_COMPILER_ARG1=${CMAKE_CXX_COMPILER_ARG1}"
+  )
+  add_hpx_pseudo_dependencies(
+    tests.unit.build tests.unit.build.static_module_linking
+    tests.unit.build.static_object_module_linking
+  )
+endif()
+
+# the errors reported for HPX_WITH_EXTERNAL_MODULES
+add_custom_target(
+  tests.unit.build.external_modules_errors
+  COMMAND
+    "${CMAKE_CTEST_COMMAND}" --build-and-test
+    "${PROJECT_SOURCE_DIR}/tests/unit/build/external_modules/errors"
+    "${CMAKE_CURRENT_BINARY_DIR}/external_modules_errors" --build-generator
+    "${CMAKE_GENERATOR}" --build-config $<CONFIGURATION> --build-noclean
+    --build-options -DHPX_REPOSITORY=${PROJECT_SOURCE_DIR} --test-command
+    "${CMAKE_CTEST_COMMAND}" --build-config $<CONFIGURATION> --output-on-failure
+  VERBATIM
+)
+
+if(MSVC)
+  set_target_properties(
+    tests.unit.build.external_modules_errors PROPERTIES FOLDER
+                                                        "Tests/Unit/Build"
+  )
+endif()
+
+add_hpx_pseudo_dependencies(
+  tests.unit.build tests.unit.build.external_modules_errors
+)
+
+# an application that uses the external modules, if HPX was built with them
+if(TARGET hpx_external_test AND with_cmake_tests)
+  foreach(dir build_dir install_dir)
+    if(dir STREQUAL "build_dir")
+      set(hpx_dir "${PROJECT_BINARY_DIR}/lib/cmake/${HPX_PACKAGE_NAME}")
+      set(using_install_dir FALSE)
+    else()
+      set(hpx_dir "${CMAKE_INSTALL_FULL_LIBDIR}/cmake/${HPX_PACKAGE_NAME}")
+      set(using_install_dir TRUE)
+    endif()
+
+    create_cmake_test(
+      external_modules_${dir}_test ${using_install_dir} "${hpx_dir}" TARGETS
+      "${CMAKE_BUILD_TYPE}" "tests/unit/build/external_modules/application"
+    )
+
+    add_hpx_pseudo_target(tests.unit.build.external_modules.${dir})
+    add_hpx_pseudo_dependencies(
+      tests.unit.build.external_modules.${dir} external_modules_${dir}_test
+    )
+
+    add_hpx_pseudo_dependencies(
+      tests.unit.build tests.unit.build.external_modules.${dir}
+    )
+  endforeach()
 endif()

@@ -85,6 +85,15 @@ namespace hpx {
         exception(
             error e, std::string const& msg, throwmode mode = throwmode::plain);
 
+        /// Construct a hpx::exception from a std::error_code and an error
+        /// message.
+        ///
+        /// \param e      The parameter \p e holds the error code the new
+        ///               exception should encapsulate.
+        /// \param msg    The parameter \p msg holds the error message the new
+        ///               exception should encapsulate.
+        exception(std::error_code const& e, std::string const& msg);
+
         /// Destruct a hpx::exception
         ///
         /// \throws nothing
@@ -110,6 +119,7 @@ namespace hpx {
             throwmode mode = throwmode::plain) const noexcept;
     };
 
+    /// Exception indicating an allocation failure.
     HPX_CXX_CORE_EXPORT class HPX_ALWAYS_EXPORT bad_alloc_exception
       : public hpx::exception
       , public std::bad_alloc

@@ -1,4 +1,5 @@
 //  Copyright (c) 2023-2026 Christopher Taylor
+//  Copyright (c) 2026 TheHPXProject
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -13,6 +14,9 @@
 
 #if defined(HPX_HAVE_NETWORKING)
 #include <hpx/assert.hpp>
+#include <hpx/modules/errors.hpp>
+#include <hpx/modules/type_support.hpp>
+#include <hpx/parcelport_mailbox/membership.hpp>
 #include <hpx/parcelport_mailbox/message_page.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -32,14 +36,15 @@
 namespace hpx::parcelset::policies::mailbox {
 
     // Max number of source PEs probed per receive-scan pass. The scan window
-    // slides over the arena (one source per call), see
+    // moves on by its own size with each call, see
     // try_detect_pe_notification().
     inline constexpr std::size_t default_probe_window = 8;
 
     // Where things are in the memory of a PE, the same on every PE:
     //     scratch  : space for the transport, comes first as its position must
     //                not depend on the settings
-    //     tx       : npes * slots * mtu   (my outbound staging pages)
+    //     tx       : npes * slots * mtu   (my outbound staging pages), only
+    //                if the transport needs them here, see shared_tx
     //     rx       : npes * slots * mtu   (my inbound landing pages)
     //     produced : npes * npes * 4      (uint32)
     //     consumed : npes * npes * 4      (uint32)
@@ -50,6 +55,12 @@ namespace hpx::parcelset::policies::mailbox {
         std::size_t slots = 1;
         std::size_t mtu = 0;
         std::size_t scratch_bytes = 0;
+
+        // Whether the pages a message is staged in before it is sent are in
+        // this memory. Only the sender reads them, so they need to be here
+        // only if the transport can't send from other memory. Without them
+        // the memory is half as large, which matters where it is scarce.
+        bool shared_tx = true;
 
         // the pages of one of the two rings
         constexpr std::size_t ring_bytes() const noexcept
@@ -62,7 +73,7 @@ namespace hpx::parcelset::policies::mailbox {
         }
         constexpr std::size_t rx_offset() const noexcept
         {
-            return tx_offset() + ring_bytes();
+            return tx_offset() + (shared_tx ? ring_bytes() : 0);
         }
         constexpr std::size_t produced_offset() const noexcept
         {
@@ -104,6 +115,88 @@ namespace hpx::parcelset::policies::mailbox {
     // progress: the scan of one thread may read the mirror of a source while
     // another one receives from it.
     //
+    // A transport may send from memory the other PEs can't reach, it then says
+    // so with 'static constexpr bool private_tx = true;'. The staging pages
+    // are then allocated here instead of in the memory of the transport. A
+    // transport without it keeps them in its memory.
+    //
+    // A transport that writes a page from several pieces of any memory, and
+    // has read them when it returns, says so with
+    // 'static constexpr bool direct_tx = true;'. Its batch then has
+    // put_words(k, to, words, n) instead of put_page: it writes n aligned
+    // words to the address to in page k, and has read them when it returns.
+    // The pages aren't staged at all, there are no staging pages: the page
+    // batch writes a page from its pieces with put_page_words.
+    //
+    // A transport whose PEs may join a running application, leave it or die
+    // says so with 'static constexpr bool dynamic_membership = true;'. The
+    // mailbox then keeps the state of each peer (see membership.hpp), and
+    // only members are reached through it. Its allocate() gets the
+    // membership as well, allocate(layout, membership), and changes the
+    // states as it learns about its peers. It also tells, for a peer that
+    // leaves or has gone:
+    //  - finished(pe): the peer has sent all it will send (it leaves, and
+    //    what it has published is read before it is gone);
+    //  - stopped(pe): the run of the peer can't write into this PE's memory
+    //    anymore (its process has ended, a new run of it has started, or it
+    //    has finished and writes nothing but what the transport ignores).
+    //    The counters of a gone peer are reset only then: a write of the
+    //    old run that arrives later would change what its next run starts
+    //    from. That HPX has disconnected a locality doesn't tell this.
+    // A transport without it has all PEs from start to end, and nothing is
+    // kept or checked.
+    namespace detail {
+
+        template <typename Transport>
+        using private_tx_t = decltype(Transport::private_tx);
+
+        template <typename Transport>
+        constexpr bool private_tx() noexcept
+        {
+            if constexpr (hpx::util::is_detected_v<private_tx_t, Transport>)
+            {
+                return Transport::private_tx;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        template <typename Transport>
+        using direct_tx_t = decltype(Transport::direct_tx);
+
+        template <typename Transport>
+        constexpr bool direct_tx() noexcept
+        {
+            if constexpr (hpx::util::is_detected_v<direct_tx_t, Transport>)
+            {
+                return Transport::direct_tx;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        template <typename Transport>
+        using dynamic_membership_t = decltype(Transport::dynamic_membership);
+
+        template <typename Transport>
+        constexpr bool dynamic_membership() noexcept
+        {
+            if constexpr (hpx::util::is_detected_v<dynamic_membership_t,
+                              Transport>)
+            {
+                return Transport::dynamic_membership;
+            }
+            else
+            {
+                return false;
+            }
+        }
+    }    // namespace detail
+
     // The transport does everything that depends on the communication library.
     // See the documentation of this module for what it has to provide. The
     // addresses it gets are those in the memory of this PE, the same place in
@@ -113,6 +206,14 @@ namespace hpx::parcelset::policies::mailbox {
     {
     public:
         using transport_type = Transport;
+
+        // the pages are written from their pieces, see detail::direct_tx
+        static constexpr bool direct_tx = detail::direct_tx<Transport>();
+
+        // peers come and go, see detail::dynamic_membership
+        static constexpr bool dynamic_membership =
+            detail::dynamic_membership<Transport>();
+        using membership_type = membership<dynamic_membership>;
 
         // Period (in polls that found the window full or an operation still in
         // flight) between the diagnostic lines about a stalled peer.  A healthy
@@ -131,13 +232,35 @@ namespace hpx::parcelset::policies::mailbox {
             std::size_t slots, bool checksum, std::size_t probe_window,
             Args&&... args)
           : layout_{num_pes, my_pe, slots, mtu,
-                Transport::scratch_bytes(num_pes)}
+                Transport::scratch_bytes(num_pes),
+                !detail::private_tx<Transport>() &&
+                    !detail::direct_tx<Transport>()}
           , checksum_(checksum)
           , probe_window_(probe_window)
+          , membership_(num_pes, my_pe)
           , transport_(HPX_FORWARD(Args, args)...)
         {
             HPX_ASSERT(my_pe < num_pes);
             HPX_ASSERT(std::has_single_bit(slots));
+
+            // A page written from its pieces is written up to the end of its
+            // last word (put_page_words), so it has to end at a word: the mtu
+            // comes from the settings, so this is checked in every build. It
+            // comes before the assertion below, which a multiple of 8 meets,
+            // so that a wrong setting gives this exception in every build.
+            if constexpr (direct_tx)
+            {
+                if (mtu % sizeof(std::uint64_t) != 0)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
+                        "mailbox_array::mailbox_array",
+                        "the page size (mtu) of a transport that writes "
+                        "pages from their pieces has to be a multiple of 8 "
+                        "bytes, it is {}",
+                        mtu);
+                }
+            }
+
             // a page has to hold more than its header, and the counters after
             // the pages have to be aligned
             HPX_ASSERT(mtu > header_size && mtu % 4 == 0);
@@ -156,14 +279,64 @@ namespace hpx::parcelset::policies::mailbox {
             }
 
             // zeroed memory is the correct start state (nothing was produced
-            // or consumed)
-            base_ = transport_.allocate(layout_);
-            tx_beg_ = base_ + layout_.tx_offset();
+            // or consumed). A transport whose peers come and go learns about
+            // them while it allocates (e.g. by greeting the peers that are
+            // running), and later: it gets the membership to keep. It is
+            // destroyed before the membership, see the order of the members.
+            if constexpr (dynamic_membership)
+            {
+                base_ = transport_.allocate(layout_, membership_);
+            }
+            else
+            {
+                base_ = transport_.allocate(layout_);
+            }
+            if (layout_.shared_tx)
+            {
+                tx_beg_ = base_ + layout_.tx_offset();
+            }
+            else if constexpr (!direct_tx)
+            {
+                // the pages are written before they are read, they need not
+                // be zeroed
+                private_tx_.reset(new unsigned char[layout_.ring_bytes()]);
+                tx_beg_ = private_tx_.get();
+            }
+            if constexpr (direct_tx)
+            {
+                tx_words_.resize(num_pes);
+            }
             rx_beg_ = base_ + layout_.rx_offset();
-            produced_beg_ = reinterpret_cast<std::uint32_t*>(
-                base_ + layout_.produced_offset());
-            consumed_beg_ = reinterpret_cast<std::uint32_t*>(
-                base_ + layout_.consumed_offset());
+
+            // put_words writes aligned words. The landing pages follow each
+            // other at multiples of the mtu, a multiple of 8 (see above), so
+            // they are all aligned if the first one is. Where that one is
+            // depends on the memory of the transport and on its scratch
+            // space, which no setting can fix, so it is checked here, before
+            // anything is written to it.
+            if constexpr (direct_tx)
+            {
+                if (reinterpret_cast<std::uintptr_t>(rx_beg_) %
+                        sizeof(std::uint64_t) !=
+                    0)
+                {
+                    HPX_THROW_EXCEPTION(hpx::error::internal_server_error,
+                        "mailbox_array::mailbox_array",
+                        "the landing pages of transport {} have to be "
+                        "aligned at 8 bytes for it to write pages from their "
+                        "pieces, its memory and its {} bytes of scratch "
+                        "space leave them at an offset of {}",
+                        Transport::name, layout_.scratch_bytes,
+                        reinterpret_cast<std::uintptr_t>(rx_beg_) %
+                            sizeof(std::uint64_t));
+                }
+            }
+
+            // the counters are aligned, see mailbox_layout
+            void* const produced = base_ + layout_.produced_offset();
+            void* const consumed = base_ + layout_.consumed_offset();
+            produced_beg_ = static_cast<std::uint32_t*>(produced);
+            consumed_beg_ = static_cast<std::uint32_t*>(consumed);
         }
 
         ~mailbox_array() = default;
@@ -234,10 +407,14 @@ namespace hpx::parcelset::policies::mailbox {
             // this arena.  A fixed low-to-high scan serves the busiest
             // low-index peer (typically the AGAS console, PE 0) exclusively,
             // the windows of the others fill, and with 3+ localities bootstrap
-            // deadlocks.
+            // deadlocks.  The start moves on by a whole window: consecutive
+            // passes look at the next sources, so every source is looked at
+            // within ceil(width / window) passes (moving on by one source
+            // took up to width - window + 1 passes).
             std::size_t const slot = (std::min) (arena_idx, num_pes() - 1);
             std::size_t const start =
-                scan_rotate_[slot].fetch_add(1, std::memory_order_relaxed) %
+                scan_rotate_[slot].fetch_add(static_cast<std::uint32_t>(window),
+                    std::memory_order_relaxed) %
                 width;
 
             transport_.progress();
@@ -248,7 +425,11 @@ namespace hpx::parcelset::policies::mailbox {
                 // goes through its own rx ring like any other.
                 std::size_t const src = lo + (start + k) % width;
                 transport_.progress_probe(src);
-                if (page_published(src))
+
+                // The counters of a peer that is gone may still say that
+                // pages are waiting: nothing is received from it anymore
+                // (always reachable without dynamic membership).
+                if (membership_.reachable(src) && page_published(src))
                 {
                     return static_cast<int>(src);
                 }
@@ -305,6 +486,7 @@ namespace hpx::parcelset::policies::mailbox {
         unsigned char* tx_page_at(
             std::size_t const dst, std::size_t const k) const noexcept
         {
+            static_assert(!direct_tx, "there are no staging pages");
             return page_at(tx_beg_, dst,
                 produced_locals_[dst].load(std::memory_order_relaxed) +
                     static_cast<std::uint32_t>(k));
@@ -326,6 +508,7 @@ namespace hpx::parcelset::policies::mailbox {
             // page k (see tx_page_at()) was staged, count bytes of it are used
             void put_page(std::size_t const k, std::size_t const count) noexcept
             {
+                static_assert(!direct_tx, "the pages aren't staged");
                 HPX_ASSERT(count <= mailboxes_.mtu());
                 std::uint32_t const page =
                     produced_ + static_cast<std::uint32_t>(k);
@@ -333,6 +516,30 @@ namespace hpx::parcelset::policies::mailbox {
                     mailboxes_.page_at(
                         mailboxes_.rx_beg_, mailboxes_.my_pe(), page),
                     mailboxes_.page_at(mailboxes_.tx_beg_, dst_, page), count);
+            }
+
+            // page k is written from the header and the pieces of the
+            // payload, in one pass, with the checksum if it is enabled (see
+            // put_page_words); the pieces have been read when this returns
+            void put_pieces(std::size_t const k, message_header const& header,
+                page_piece const* pieces, std::size_t const num_pieces) noexcept
+            {
+                static_assert(direct_tx, "the pages are staged");
+                std::uint32_t const page =
+                    produced_ + static_cast<std::uint32_t>(k);
+                unsigned char* const to = mailboxes_.page_at(
+                    mailboxes_.rx_beg_, mailboxes_.my_pe(), page);
+                [[maybe_unused]] std::size_t const count = put_page_words(
+                    header, pieces, num_pieces, mailboxes_.checksum_enabled(),
+                    mailboxes_.tx_words_[dst_],
+                    [&](std::size_t const offset, std::uint64_t const* words,
+                        std::size_t const n) {
+                        HPX_ASSERT((offset + n) * sizeof(std::uint64_t) <=
+                            mailboxes_.mtu());
+                        batch_.put_words(
+                            k, to + offset * sizeof(std::uint64_t), words, n);
+                    });
+                HPX_ASSERT(count <= mailboxes_.mtu());
             }
 
             // make the n pages visible to the receiver
@@ -356,7 +563,28 @@ namespace hpx::parcelset::policies::mailbox {
             typename Transport::batch batch_;
         };
 
+        // Tell dst that nothing follows the pages published so far, although
+        // a message isn't complete. This needs no credit: dst may have stopped
+        // reading, its ring is full then. Only for a caller holding the
+        // reservation of the destination, once send_ready() is true (an earlier
+        // batch must not overwrite this), and nothing may be sent to dst
+        // afterwards.
+        void close(std::size_t const dst) noexcept
+        {
+            typename Transport::batch batch(transport_, dst);
+            batch.publish(0, &produced_beg_[my_pe() * num_pes() + dst],
+                produced_locals_[dst].load(std::memory_order_relaxed) +
+                    closed_offset);
+        }
+
         // ---- receiving ----------------------------------------------------
+        // True if src has closed its stream (see close()) and all of its pages
+        // were read: the rest of a message never comes.
+        bool closed(std::size_t const src) const noexcept
+        {
+            return pages_ahead(src) == closed_offset;
+        }
+
         // True if the last credit returned to src is not in flight anymore.
         // Never blocks. Only for a caller holding the reservation of the source.
         bool credit_ready(std::size_t const src) noexcept
@@ -406,12 +634,15 @@ namespace hpx::parcelset::policies::mailbox {
             }
         }
 
-        // Tell src about all pages released so far (no-op if it knows already).
+        // Tell src about all pages released so far (no-op if it knows already,
+        // or if it is gone: its memory may not be there anymore, see
+        // membership::reachable).
         void flush_credits(std::size_t const src) noexcept
         {
             std::uint32_t const consumed =
                 consumed_locals_[src].load(std::memory_order_relaxed);
-            if (consumed != published_locals_[src])
+            if (consumed != published_locals_[src] &&
+                membership_.reachable(src))
             {
                 published_locals_[src] = consumed;
                 transport_.put_credit(
@@ -440,6 +671,78 @@ namespace hpx::parcelset::policies::mailbox {
             return layout_.my_pe;
         }
 
+        // Which peers messages are exchanged with. The transport changes the
+        // states while it learns about its peers (e.g. in allocate(), where
+        // the Blackhole parcelport greets the peers that are running).
+        membership_type& get_membership() noexcept
+        {
+            return membership_;
+        }
+        membership_type const& get_membership() const noexcept
+        {
+            return membership_;
+        }
+
+        // Whether a peer that leaves has sent all it will send: the
+        // transport tells (e.g. as the peer has entered its final barrier,
+        // which it does once its last pages are published). Only for a
+        // transport whose peers come and go.
+        bool peer_finished(std::size_t const pe) noexcept
+        {
+            return transport_.finished(pe);
+        }
+
+        // Whether the run of a peer that is gone can't write into this
+        // memory anymore: the transport tells (see stopped(pe) above). Only
+        // for a transport whose peers come and go.
+        bool peer_stopped(std::size_t const pe) noexcept
+        {
+            return transport_.stopped(pe);
+        }
+
+        // Whether every page that a peer has published has been read. Only
+        // for a caller holding the receive reservation of it, so that no
+        // message from it is being read meanwhile.
+        bool received_all(std::size_t const src) noexcept
+        {
+            transport_.progress_to(src);    // deliver src's produced
+            return !page_published(src);
+        }
+
+        // A new run of a peer starts with nothing produced or consumed, as
+        // this one did: forget what was exchanged with the earlier run. The
+        // local mirrors, and the two counters the earlier run wrote into
+        // this memory (what it produced here, and what it consumed of what
+        // was sent to it). The pages it left in the ring are found by their
+        // counters only, so they are never read again. Only for a peer that
+        // isn't reachable, and for a caller that holds both the send and the
+        // receive reservation of it (see reset_gone_peers() in
+        // peer_reset.hpp): nobody else uses these counters then. Its new
+        // run hasn't been answered yet, so it hasn't written anything here.
+        void reset_pair(std::size_t const pe) noexcept
+        {
+            HPX_ASSERT(pe != my_pe() && !membership_.reachable(pe));
+
+            produced_locals_[pe].store(0, std::memory_order_relaxed);
+            consumed_locals_[pe].store(0, std::memory_order_relaxed);
+            published_locals_[pe] = 0;
+            if constexpr (Transport::report_stalls)
+            {
+                send_stall_[pe] = 0;
+                recv_stall_[pe] = 0;
+            }
+            std::atomic_ref<std::uint32_t>(
+                produced_beg_[pe * num_pes() + my_pe()])
+                .store(0, std::memory_order_relaxed);
+            std::atomic_ref<std::uint32_t>(
+                consumed_beg_[my_pe() * num_pes() + pe])
+                .store(0, std::memory_order_relaxed);
+
+            // before the peer is told that it may start (the change of its
+            // state that follows is a release as well)
+            std::atomic_thread_fence(std::memory_order_release);
+        }
+
         // Every message gets a fresh id, which the receiver uses to check that
         // the pages it collects all belong to one message.
         std::uint64_t next_message_id() noexcept
@@ -456,13 +759,18 @@ namespace hpx::parcelset::policies::mailbox {
             {
                 char state[128] = "";
                 transport_.describe(pe, state, sizeof(state));
+                std::uint32_t const ahead = pages_ahead(pe);
+                bool const is_closed = ahead >= closed_offset &&
+                    ahead <= closed_offset + layout_.slots;
                 std::fprintf(stderr,
-                    "%s: PE %zu peer %zu: sent=%u peer_consumed=%u | "
-                    "peer_produced=%u consumed=%u%s\n",
-                    Transport::name, my_pe(), pe,
+                    "%s: PE %zu peer %zu (%s): sent=%u peer_consumed=%u | "
+                    "peer_produced=%u%s consumed=%u%s\n",
+                    Transport::name, my_pe(), pe, name(membership_.state(pe)),
                     produced_locals_[pe].load(std::memory_order_relaxed),
                     load(consumed_beg_[my_pe() * num_pes() + pe]),
-                    load(produced_beg_[pe * num_pes() + my_pe()]),
+                    load(produced_beg_[pe * num_pes() + my_pe()]) -
+                        (is_closed ? closed_offset : 0),
+                    is_closed ? " (closed)" : "",
                     consumed_locals_[pe].load(std::memory_order_relaxed),
                     state);
             }
@@ -485,15 +793,26 @@ namespace hpx::parcelset::policies::mailbox {
                 (pe * layout_.slots + page % layout_.slots) * layout_.mtu;
         }
 
-        // The counters wrap: "produced is ahead of consumed" is the signed
-        // difference, not '>'.
-        bool page_published(std::size_t const src) const noexcept
+        // Added to 'produced' by close(). A sender is never ahead by more than
+        // the slots otherwise, so this can't be mistaken for pages.
+        static constexpr std::uint32_t closed_offset = std::uint32_t(1) << 30;
+
+        // How far src is ahead of what was read here. The counters wrap, their
+        // difference doesn't.
+        std::uint32_t pages_ahead(std::size_t const src) const noexcept
         {
             std::uint32_t const produced =
                 load(produced_beg_[src * num_pes() + my_pe()]);
-            std::uint32_t const consumed =
+            return produced -
                 consumed_locals_[src].load(std::memory_order_relaxed);
-            return static_cast<std::int32_t>(produced - consumed) > 0;
+        }
+
+        // "produced is ahead of consumed" is the signed difference, not '>'.
+        bool page_published(std::size_t const src) const noexcept
+        {
+            std::uint32_t const ahead = pages_ahead(src);
+            return static_cast<std::int32_t>(ahead) > 0 &&
+                ahead != closed_offset;
         }
 
         std::uint32_t pages_in_flight(std::size_t const dst) const noexcept
@@ -531,10 +850,20 @@ namespace hpx::parcelset::policies::mailbox {
         std::size_t probe_window_ = default_probe_window;
 
         unsigned char* base_ = nullptr;
-        unsigned char* tx_beg_ = nullptr;
+        unsigned char* tx_beg_ = nullptr;    // in base_ or private_tx_
         unsigned char* rx_beg_ = nullptr;
         std::uint32_t* produced_beg_ = nullptr;
         std::uint32_t* consumed_beg_ = nullptr;
+
+        // the staging pages if the transport sends from private memory
+        std::unique_ptr<unsigned char[]> private_tx_;
+
+        // The buffers put_page_words gathers words in for the pages to each
+        // destination. One per destination, allocated once: a connection
+        // lives for one message only, and a buffer on the stack of the
+        // sending thread costs time (see word_buffer). Only used by the
+        // thread that holds the reservation of the destination.
+        std::vector<word_buffer> tx_words_;
 
         // Local mirrors (never remote): how many pages I have published to dst
         // and consumed from src
@@ -550,6 +879,10 @@ namespace hpx::parcelset::policies::mailbox {
         std::vector<std::uint64_t> recv_stall_;
 
         std::atomic<std::uint64_t> message_sequence_{0};
+
+        // before the transport: its constructor and allocate() may change it;
+        // takes no space if every PE is a member from start to end
+        HPX_NO_UNIQUE_ADDRESS membership_type membership_;
 
         Transport transport_;
     };

@@ -1,4 +1,4 @@
-//  Copyright (c) 2016 Hartmut Kaiser
+//  Copyright (c) 2016-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -165,6 +165,11 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
         // the launched executable should have connected back as a new locality
         HPX_TEST_EQ(hpx::find_all_localities().size(), std::size_t(2));
+
+        // whose id wait_on_latch has received
+        hpx::id_type const launched = c.locality(hpx::launch::sync);
+        HPX_TEST(launched);
+        HPX_TEST_NEQ(launched, hpx::find_here());
 
         // wait for it to exit, we know it returns 42 (see --exit_code=<> above)
         int exit_code = c.wait_for_exit(hpx::launch::sync);

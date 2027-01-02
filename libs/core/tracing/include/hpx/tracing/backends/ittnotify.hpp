@@ -13,11 +13,13 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #endif
 
 #include <hpx/modules/itt_notify.hpp>
+#include <hpx/tracing/backends/empty_device_timeline.hpp>
 
 #if !defined(HPX_HAVE_TRACING_LOCK_EVENTS)
 #include <hpx/tracing/backends/empty_lock_context.hpp>
@@ -37,18 +39,27 @@ namespace hpx::tracing {
     }
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Initialization data for a tracing region.
     HPX_CXX_CORE_EXPORT struct region_init_data
     {
+        /// Name associated with the region.
         char const* name = nullptr;
+        /// Phase of the HPX thread.
         std::size_t thread_phase = 0;
+        /// Pointer identifying the HPX thread.
         void const* thread_ptr = nullptr;
+        /// Whether the HPX thread is stackless.
         bool is_stackless = false;
+        /// Address associated with the region, when applicable.
         std::size_t address = 0;
+        /// Whether the region is identified by an address.
         bool is_address_type = false;
+        /// Annotation handle associated with the region.
         annotation_handle handle;
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Holds ITT state for tracing a scheduling loop.
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT loop_context
     {
         explicit loop_context() noexcept;
@@ -57,15 +68,21 @@ namespace hpx::tracing {
         loop_context(loop_context const&) = delete;
         loop_context& operator=(loop_context const&) = delete;
 
+        /// ITT stack context for this loop.
         util::itt::stack_context stack_ctx;
+        /// ITT domain used by the loop.
         util::itt::domain const& domain;
+        /// ITT string handle for the task identifier.
         util::itt::string_handle task_id;
+        /// ITT string handle for the task phase.
         util::itt::string_handle task_phase;
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Scoped ITT tracing region.
     HPX_CXX_CORE_EXPORT struct HPX_CORE_EXPORT region
     {
+        /// Starts a region using the supplied context and initialization data.
         explicit region(
             loop_context& ctx, region_init_data const& data, std::size_t);
         ~region();
@@ -82,62 +99,108 @@ namespace hpx::tracing {
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Marks a named ITT event.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] mark_event
     {
+        /// Marks the event with the given name.
         HPX_CORE_EXPORT explicit mark_event(char const* name) noexcept;
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Initialization data for a fiber tracing region.
     HPX_CXX_CORE_EXPORT struct fiber_region_init_data
     {
+        /// Name used for the fiber region.
         char const* name = nullptr;
     };
 
+    // The regions are entered on every suspension and every background work
+    // call: while ITT is inactive they cost a check of use_ittnotify_api, the
+    // task is started out of line only while it is active.
+
+    /// Scoped ITT tracing region for a fiber.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] fiber_region
     {
-        HPX_CORE_EXPORT explicit fiber_region(
-            fiber_region_init_data const& data,
-            std::size_t num_thread) noexcept;
-        HPX_CORE_EXPORT ~fiber_region();
+        /// Starts a fiber region on the specified worker.
+        explicit fiber_region(
+            fiber_region_init_data const& data, std::size_t num_thread) noexcept
+        {
+            if (use_ittnotify_api)
+            {
+                start(data, num_thread);
+            }
+        }
 
         fiber_region(fiber_region const&) = delete;
         fiber_region& operator=(fiber_region const&) = delete;
 
     private:
-        util::itt::task task_;
+        HPX_CORE_EXPORT void start(fiber_region_init_data const& data,
+            std::size_t num_thread) noexcept;
+
+        std::optional<util::itt::task> task_;
+    };
+
+    /// Scoped region for the background thread of a worker. It runs in every
+    /// round of the scheduling loop, mostly without anything to do, so its
+    /// fiber is entered only once it opens a zone.
+    /// ITT has no fibers, and the background work is a task of its own.
+    HPX_CXX_CORE_EXPORT struct [[maybe_unused]] background_fiber_region
+    {
+        /// Constructs a no-op background fiber region scope.
+        constexpr explicit background_fiber_region(
+            fiber_region_init_data const&, std::size_t) noexcept
+        {
+        }
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Scoped ITT marker for a suspended fiber.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] fiber_suspend_region
     {
-        HPX_CORE_EXPORT explicit fiber_suspend_region(
-            char const* desc) noexcept;
-        HPX_CORE_EXPORT ~fiber_suspend_region();
+        /// Starts a suspension region with the given description.
+        explicit fiber_suspend_region(char const* desc) noexcept
+        {
+            if (use_ittnotify_api)
+            {
+                start(desc);
+            }
+        }
 
         fiber_suspend_region(fiber_suspend_region const&) = delete;
         fiber_suspend_region& operator=(fiber_suspend_region const&) = delete;
 
     private:
+        HPX_CORE_EXPORT void start(char const* desc) noexcept;
+
         // overlapped_task, not task: the region can span a self.yield()
         // and be destroyed on a different worker than it was constructed
         // on. __itt_task_end without an id would close whatever is on the
         // resuming worker's stack.
-        util::itt::overlapped_task task_;
+        std::optional<util::itt::overlapped_task> task_;
     };
 
     ////////////////////////////////////////////////////////////////////////////
+    /// Scoped ITT tracing region for background work.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] background_work_region
     {
-        HPX_CORE_EXPORT explicit background_work_region(
-            std::size_t num_thread = 0) noexcept;
-        HPX_CORE_EXPORT ~background_work_region();
+        /// Starts a background-work region on the specified worker.
+        explicit background_work_region(std::size_t num_thread = 0) noexcept
+        {
+            if (use_ittnotify_api)
+            {
+                start(num_thread);
+            }
+        }
 
         background_work_region(background_work_region const&) = delete;
         background_work_region& operator=(
             background_work_region const&) = delete;
 
     private:
-        util::itt::task task_;
+        HPX_CORE_EXPORT void start(std::size_t num_thread) noexcept;
+
+        std::optional<util::itt::task> task_;
     };
 
     // Off by default, as for Tracy, so that a build without the option has no
@@ -257,8 +320,10 @@ namespace hpx::tracing {
     }
 
     ////////////////////////////////////////////////////////////////////////////
+    /// No-op task timer data for the ITT backend.
     HPX_CXX_CORE_EXPORT struct [[maybe_unused]] task_timer_data
     {
+        /// Returns false because this backend has no task timer.
         constexpr static bool valid() noexcept
         {
             return false;
@@ -298,32 +363,83 @@ namespace hpx::tracing {
 
 #if defined(HPX_HAVE_TRACING_LIFECYCLE_EVENTS)
     // The task-lifecycle signals drive ITT overlapped tasks so VTune can
-    // follow a fiber as it migrates between worker threads. Each is emitted
-    // out-of-line and gated on the live tool state inside the translation
-    // unit, mirroring the other real ITT entry points below.
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_staged(
-        char const* name, void const* task_id = nullptr) noexcept;
+    // follow a fiber as it migrates between worker threads. They run for
+    // every task: the live tool state is checked inline, the signal is
+    // emitted out of line only while ITT is active.
+    namespace detail {
 
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_created(char const* name,
-        void const* task_id, void const* parent_id = nullptr) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_staged(
+            char const* name, void const* task_id) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_created(char const* name,
+            void const* task_id, void const* parent_id) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_executing(
+            void const* task_id, char const* name, std::size_t worker) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_yielded(
+            void const* task_id, char const* name) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_suspended(
+            void const* task_id, char const* name, char const* desc) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_resumed(
+            void const* task_id, char const* name, char const* desc) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_completed(
+            void const* task_id, char const* name) noexcept;
+        HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_deleted(
+            void const* task_id) noexcept;
+    }    // namespace detail
 
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_executing(
-        void const* task_id, char const* name, std::size_t worker) noexcept;
+    HPX_CXX_CORE_EXPORT inline void task_staged(
+        char const* name, void const* task_id = nullptr) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_staged(name, task_id);
+    }
 
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_yielded(
-        void const* task_id, char const* name) noexcept;
+    HPX_CXX_CORE_EXPORT inline void task_created(char const* name,
+        void const* task_id, void const* parent_id = nullptr) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_created(name, task_id, parent_id);
+    }
 
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_suspended(void const* task_id,
-        char const* name, char const* desc = nullptr) noexcept;
+    HPX_CXX_CORE_EXPORT inline void task_executing(
+        void const* task_id, char const* name, std::size_t worker) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_executing(task_id, name, worker);
+    }
 
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_resumed(void const* task_id,
-        char const* name, char const* desc = nullptr) noexcept;
+    HPX_CXX_CORE_EXPORT inline void task_yielded(
+        void const* task_id, char const* name) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_yielded(task_id, name);
+    }
 
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_completed(
-        void const* task_id, char const* name) noexcept;
+    HPX_CXX_CORE_EXPORT inline void task_suspended(void const* task_id,
+        char const* name, char const* desc = nullptr) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_suspended(task_id, name, desc);
+    }
 
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void task_deleted(
-        void const* task_id) noexcept;
+    HPX_CXX_CORE_EXPORT inline void task_resumed(void const* task_id,
+        char const* name, char const* desc = nullptr) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_resumed(task_id, name, desc);
+    }
+
+    HPX_CXX_CORE_EXPORT inline void task_completed(
+        void const* task_id, char const* name) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_completed(task_id, name);
+    }
+
+    HPX_CXX_CORE_EXPORT inline void task_deleted(void const* task_id) noexcept
+    {
+        if (use_ittnotify_api)
+            detail::task_deleted(task_id);
+    }
 #else
     HPX_CXX_CORE_EXPORT constexpr void task_staged(
         char const*, void const* = nullptr) noexcept
@@ -451,6 +567,18 @@ namespace hpx::tracing {
         std::uint64_t tag_msb, std::uint64_t tag_lsb,
         std::uint64_t source_locality_id,
         std::uint64_t source_thread_id) noexcept;
+
+    /// \brief Parcel-created signal: parcel initialized for sending, emitted
+    ///        once by the locality that created it.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void parcel_created(
+        std::uint64_t tag_msb, std::uint64_t tag_lsb, char const* action_name,
+        std::uint64_t target_locality_id,
+        std::uint64_t parent_thread_id) noexcept;
+
+    /// \brief Parcel-action-done signal: the action of a received parcel has
+    ///        run inline, on the thread that handled the parcel.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void parcel_action_done(
+        std::uint64_t tag_msb, std::uint64_t tag_lsb) noexcept;
 #else
     /// \brief Parcel-send signal: parcel handed to parcelport
     ///        (no-op stub for ITTNotify).
@@ -473,6 +601,22 @@ namespace hpx::tracing {
         std::uint64_t /*tag_msb*/, std::uint64_t /*tag_lsb*/,
         std::uint64_t /*source_locality_id*/,
         std::uint64_t /*source_thread_id*/) noexcept
+    {
+    }
+
+    /// \brief Parcel-created signal: parcel initialized for sending
+    ///        (no-op stub for ITTNotify).
+    HPX_CXX_CORE_EXPORT constexpr void parcel_created(std::uint64_t /*tag_msb*/,
+        std::uint64_t /*tag_lsb*/, char const* /*action_name*/,
+        std::uint64_t /*target_locality_id*/,
+        std::uint64_t /*parent_thread_id*/) noexcept
+    {
+    }
+
+    /// \brief Parcel-action-done signal: direct action of a received parcel
+    ///        has run (no-op stub for ITTNotify).
+    HPX_CXX_CORE_EXPORT constexpr void parcel_action_done(
+        std::uint64_t /*tag_msb*/, std::uint64_t /*tag_lsb*/) noexcept
     {
     }
 #endif

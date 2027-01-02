@@ -47,7 +47,7 @@ function(add_hpx_compile_test category name)
 
   add_test(
     NAME "${category}.${name}"
-    COMMAND ${CMAKE_COMMAND} --build ${PROJECT_BINARY_DIR} --target ${test_name}
+    COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target ${test_name}
             --config $<CONFIGURATION>
     WORKING_DIRECTORY ${PROJECT_BINARY_DIR}
   )

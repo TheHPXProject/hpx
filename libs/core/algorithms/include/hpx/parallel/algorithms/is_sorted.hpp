@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx {
@@ -233,6 +235,7 @@ namespace hpx {
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/is_sorted.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/adapt_placement_mode.hpp>
@@ -244,12 +247,14 @@ namespace hpx {
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -258,6 +263,41 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::is_sorted: checks that a part is sorted
+        // and that its last element is not greater than the first element of
+        // the next part. A named type, so that executors can recognize the
+        // chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+            typename Sent, typename PredProjected>
+        struct is_sorted_iteration
+        {
+            using execution_policy_type = ExPolicy;
+            using intermediate_result_t = std::uint8_t;
+
+            util::cancellation_token<> tok_;
+            Sent last_;
+            PredProjected pred_projected_;
+
+            intermediate_result_t operator()(
+                FwdIter part_begin, std::size_t part_size)
+            {
+                FwdIter i = sequential_is_sorted<ExPolicy>(
+                    part_begin, part_size, tok_, pred_projected_);
+
+                if (part_size != 0 && !tok_.was_cancelled())
+                {
+                    FwdIter next = i;
+                    ++next;
+                    // Note: replacing the invoke() with HPX_INVOKE()
+                    // below makes gcc generate errors
+                    if (next != last_)
+                        return !hpx::invoke(pred_projected_, *next, *i);
+                }
+
+                return !tok_.was_cancelled();
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename FwdIter, typename Sent>
         struct is_sorted : public algorithm<is_sorted<FwdIter, Sent>, bool>
         {
@@ -271,7 +311,12 @@ namespace hpx::parallel {
             static constexpr bool sequential(
                 ExPolicy, FwdIter_ first, Sent_ last, Pred&& pred, Proj&& proj)
             {
-                if constexpr (hpx::is_vectorpack_execution_policy_v<ExPolicy>)
+                // the overload of the dispatch point where it applies, the
+                // loop of is_sorted_sequential otherwise (see
+                // is_sorted_takes_kernel)
+                if constexpr (is_sorted_takes_kernel<std::decay_t<ExPolicy>,
+                                  FwdIter_, Sent_,
+                                  util::invoke_projected<Pred, Proj>>::value)
                 {
                     return sequential_is_sorted<std::decay_t<ExPolicy>>(first,
                         last,
@@ -307,33 +352,21 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the predicate called with two
                 // adjacent elements
-                auto const size =
-                    task_size_of_iteration<task_size_argument_t<FwdIter_, Proj>,
-                        task_size_argument_t<FwdIter_, Proj>>(pred, first);
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<FwdIter_, Proj>,
+                    task_size_argument_t<FwdIter_, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_is_sorted_t<policy_kind_t<ExPolicy>>,
+                        FwdIter_, util::invoke_projected<Pred, Proj>>,
+                    pred, first);
                 util::invoke_projected<Pred, Proj> pred_projected{
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
                 hpx::parallel::util::cancellation_token<> tok;
                 using intermediate_result_t = std::uint8_t;
 
-                // Note: replacing the invoke() with HPX_INVOKE()
-                // below makes gcc generate errors
-                auto f1 =
-                    [tok, last, pred_projected = HPX_MOVE(pred_projected)](
-                        FwdIter_ part_begin, std::size_t part_size) mutable
-                    -> intermediate_result_t {
-                    FwdIter_ i = sequential_is_sorted<std::decay_t<ExPolicy>>(
-                        part_begin, part_size, tok, pred_projected);
-
-                    if (part_size != 0 && !tok.was_cancelled())
-                    {
-                        FwdIter_ next = i;
-                        ++next;
-                        if (next != last)
-                            return !hpx::invoke(pred_projected, *next, *i);
-                    }
-
-                    return !tok.was_cancelled();
-                };
+                auto f1 = is_sorted_iteration<std::decay_t<ExPolicy>, FwdIter_,
+                    Sent_, util::invoke_projected<Pred, Proj>>{
+                    tok, last, HPX_MOVE(pred_projected)};
 
                 auto f2 = [](auto&& results) {
                     return std::all_of(hpx::util::begin(results),
@@ -355,6 +388,43 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        // The chunk function of hpx::is_sorted_until: looks for the first
+        // unsorted element of a part, also comparing its last element with
+        // the first element of the next part, and records the position in the
+        // token.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename FwdIter,
+            typename Sent, typename PredProjected, typename DifferenceType>
+        struct is_sorted_until_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            util::cancellation_token<DifferenceType> tok_;
+            Sent last_;
+            PredProjected pred_projected_;
+
+            void operator()(
+                FwdIter part_begin, std::size_t part_size, std::size_t base_idx)
+            {
+                std::size_t const cross_idx = base_idx + part_size;
+
+                // i is the last element of the part
+                FwdIter i = sequential_is_sorted_until<ExPolicy>(
+                    base_idx, part_begin, part_size, tok_, pred_projected_);
+
+                // compare it with the first element of the next part
+                FwdIter next = i;
+                ++next;
+                if (part_size != 0 && !tok_.was_cancelled(cross_idx) &&
+                    next != last_)
+                {
+                    if (HPX_INVOKE(pred_projected_, *next, *i))
+                    {
+                        tok_.cancel(cross_idx);
+                    }
+                }
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename FwdIter, typename Sent>
         struct is_sorted_until
           : public algorithm<is_sorted_until<FwdIter, Sent>, FwdIter>
@@ -369,8 +439,11 @@ namespace hpx::parallel {
             static constexpr FwdIter_ sequential(
                 ExPolicy, FwdIter_ first, Sent_ last, Pred&& pred, Proj&& proj)
             {
-                return is_sorted_until_sequential(first, last,
-                    HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
+                // (an overload of the dispatch point may take this over)
+                return sequential_is_sorted_until<std::decay_t<ExPolicy>>(first,
+                    last,
+                    util::invoke_projected<Pred, Proj>(
+                        HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)));
             }
 
             template <typename ExPolicy, typename FwdIter_, typename Sent_,
@@ -378,8 +451,6 @@ namespace hpx::parallel {
             static decltype(auto) parallel(ExPolicy&& orgpolicy, FwdIter_ first,
                 Sent_ last, Pred&& pred, Proj&& proj)
             {
-                using reference =
-                    typename std::iterator_traits<FwdIter_>::reference;
                 using difference_type =
                     typename std::iterator_traits<FwdIter_>::difference_type;
                 using result =
@@ -396,14 +467,6 @@ namespace hpx::parallel {
                         return result::get(std::next(first, count));
                 }
 
-                // an iteration has the size of the predicate called with two
-                // adjacent elements
-                auto const size =
-                    task_size_of_iteration<task_size_argument_t<FwdIter_, Proj>,
-                        task_size_argument_t<FwdIter_, Proj>>(pred, first);
-                util::invoke_projected<Pred, Proj> pred_projected{
-                    HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
-
                 decltype(auto) policy =
                     hpx::execution::experimental::adapt_placement_mode(
                         HPX_FORWARD(ExPolicy, orgpolicy),
@@ -411,41 +474,24 @@ namespace hpx::parallel {
 
                 using policy_type = std::decay_t<decltype(policy)>;
 
+                // an iteration has the size of the predicate called with two
+                // adjacent elements
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<FwdIter_, Proj>,
+                    task_size_argument_t<FwdIter_, Proj>>(
+                    parts_iteration_cost_v<sequential_is_sorted_until_t<
+                                               policy_kind_t<policy_type>>,
+                        FwdIter_, util::invoke_projected<Pred, Proj>>,
+                    pred, first);
+                util::invoke_projected<Pred, Proj> pred_projected{
+                    HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
+
                 hpx::parallel::util::cancellation_token<difference_type> tok(
                     count);
 
-                // Note: replacing the invoke() with HPX_INVOKE() below makes
-                // gcc generate errors
-                auto f1 = [tok, last,
-                              pred_projected = HPX_MOVE(pred_projected)](
-                              FwdIter_ part_begin, std::size_t part_size,
-                              std::size_t base_idx) mutable -> void {
-                    std::size_t const cross_idx = base_idx + part_size;
-
-                    FwdIter_ trail = part_begin++;
-                    util::const_loop_idx_n<policy_type>(++base_idx, part_begin,
-                        part_size - 1, tok,
-                        [&trail, &tok, &pred_projected](
-                            reference& v, std::size_t ind) -> void {
-                            if (hpx::invoke(pred_projected, v, *trail++))
-                            {
-                                tok.cancel(ind);
-                            }
-                        });
-
-                    FwdIter_ i = trail++;
-
-                    // trail now points one past the current grouping unless
-                    // canceled
-
-                    if (!tok.was_cancelled(cross_idx) && trail != last)
-                    {
-                        if (HPX_INVOKE(pred_projected, *trail, *i))
-                        {
-                            tok.cancel(cross_idx);
-                        }
-                    }
-                };
+                auto f1 = is_sorted_until_iteration<policy_type, FwdIter_,
+                    Sent_, util::invoke_projected<Pred, Proj>, difference_type>{
+                    tok, last, HPX_MOVE(pred_projected)};
 
                 auto f2 = [first, tok](auto&&... data) mutable -> FwdIter_ {
                     static_assert(sizeof...(data) < 2);

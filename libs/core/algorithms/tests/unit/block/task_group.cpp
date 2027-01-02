@@ -11,6 +11,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -113,6 +114,58 @@ void task_group_test3()
     }
     HPX_TEST(!throws_exception);
     HPX_TEST(caught_exception);
+}
+
+///////////////////////////////////////////////////////////////////////////////
+void task_group_test_reuse_after_exception()
+{
+    hpx::experimental::task_group g;
+
+    g.run([] { throw std::runtime_error("test1"); });
+    bool caught_exception = false;
+    try
+    {
+        g.wait();
+        HPX_TEST(false);
+    }
+    catch (hpx::exception_list const& l)
+    {
+        caught_exception = true;
+        HPX_TEST_EQ(l.size(), std::size_t(1));
+    }
+    catch (...)
+    {
+        HPX_TEST(false);
+    }
+    HPX_TEST(caught_exception);
+
+    bool executed = false;
+    g.run([&executed] { executed = true; });
+    g.wait();
+    HPX_TEST(executed);
+
+    g.run([] { throw std::runtime_error("test2"); });
+    caught_exception = false;
+    try
+    {
+        g.wait();
+        HPX_TEST(false);
+    }
+    catch (hpx::exception_list const& l)
+    {
+        caught_exception = true;
+        HPX_TEST_EQ(l.size(), std::size_t(1));
+    }
+    catch (...)
+    {
+        HPX_TEST(false);
+    }
+    HPX_TEST(caught_exception);
+
+    executed = false;
+    g.run([&executed] { executed = true; });
+    g.wait();
+    HPX_TEST(executed);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -242,6 +295,7 @@ int hpx_main()
     task_group_test1_reuse();
     task_group_test2();
     task_group_test3();
+    task_group_test_reuse_after_exception();
     task_group_test_scheduler();
     task_group_test_scheduler_exception();
     task_group_test_scheduler_error_stopped();

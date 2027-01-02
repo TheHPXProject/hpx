@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2023 Isidoros Tsaousis-Seiras
 //
 //  SPDX-License-Identifier: BSL-1.0
@@ -21,8 +21,9 @@
 namespace hpx::traits {
 
     ///////////////////////////////////////////////////////////////////////////
-    // Iterators are contiguous if they are pointers (without concepts we have
-    // no generic way of determining whether an iterator is contiguous)
+    // Iterators are contiguous if they are pointers, if they model
+    // std::contiguous_iterator, or if they are the iterators of std::array,
+    // std::vector, or std::basic_string (with the default allocator)
 
     namespace detail {
 
@@ -157,7 +158,8 @@ namespace hpx::traits {
 
         template <typename Iter, typename Enable = void>
         struct is_known_contiguous_iterator
-          : std::bool_constant<is_std_array_iterator<Iter>::value ||
+          : std::bool_constant<std::contiguous_iterator<Iter> ||
+                is_std_array_iterator<Iter>::value ||
                 is_std_vector_iterator<Iter>::value ||
                 is_std_basic_string_iterator<Iter>::value>
         {

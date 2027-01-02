@@ -7,7 +7,14 @@
 
 name: Linux (Release, C++20 Modules)
 
-on: [pull_request]
+on:
+  pull_request:
+    # changes of the documentation alone: its build, inspect and the
+    # formatting checks run without this filter
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.rst'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -38,6 +45,7 @@ jobs:
             -DHPX_WITH_VERIFY_LOCKS_BACKTRACE=ON \
             -DHPX_WITH_CHECK_MODULE_DEPENDENCIES=ON \
             -DHPX_WITH_CXX_MODULES=ON \
+            -DHPX_WITH_EXTERNAL_MODULES="$GITHUB_WORKSPACE/tests/unit/build/external_modules/repository" \
             -DHPX_WITH_DATAPAR=ON \
             -DHPX_WITH_DATAPAR_BACKEND=EMULATE
       base-targets: hpx_core core components

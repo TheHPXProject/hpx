@@ -396,14 +396,20 @@ int main()
     // covers the path through condition_variable_data::notify_one ->
     // resume_waiter.
     {
-        // counts the attempts to lock it, so that the notifier sees the
-        // predicate trying to re-acquire it
+        // counts the attempts to lock it and the successful ones, so that
+        // the notifier can see the predicate being blocked on it
         struct counting_mutex
         {
             void lock()
             {
-                ++attempts;
+                // attempts is incremented before blocking on mtx and
+                // acquired only after getting it, so the two differ while
+                // somebody waits for mtx. relaxed is sufficient: whoever
+                // reads them holds mtx, and locking mtx makes the increments
+                // of all earlier holders visible.
+                attempts.fetch_add(1, std::memory_order_relaxed);
                 mtx.lock();
+                acquired.fetch_add(1, std::memory_order_relaxed);
             }
             bool try_lock()
             {
@@ -416,6 +422,7 @@ int main()
 
             std::mutex mtx;
             std::atomic<std::size_t> attempts{0};
+            std::atomic<std::size_t> acquired{0};
         };
 
         hpx::condition_variable cv;
@@ -442,16 +449,27 @@ int main()
         {
             std::lock_guard<counting_mutex> l(m);
 
-            // While this thread holds m, every new attempt to lock it is the
-            // predicate's, which the agent evaluates during its wait. Wait
-            // for one (bounded) so that the notification arrives while the
-            // predicate is blocked.
-            std::size_t const attempts = m.attempts.load();
-            for (int k = 0; k != 10000 && m.attempts.load() == attempts; ++k)
+            // While this thread holds m, an attempt to lock it that hasn't
+            // succeeded is the predicate's, which the agent evaluates during
+            // its wait. Wait for one (bounded) so that the notification
+            // arrives while the predicate is blocked. Comparing against a
+            // snapshot of attempts taken here instead would miss an attempt
+            // made between locking m and taking the snapshot: the predicate
+            // is blocked then already, and it never makes another one.
+            auto const predicate_blocked = [&] {
+                // relaxed: see counting_mutex::lock()
+                return m.attempts.load(std::memory_order_relaxed) !=
+                    m.acquired.load(std::memory_order_relaxed);
+            };
+
+            // bounded by time rather than by a number of sleeps, as
+            // sleep_for(1ms) may sleep much longer (about 15 ms on Windows)
+            auto const deadline = steady_clock::now() + seconds(10);
+            while (!predicate_blocked() && steady_clock::now() < deadline)
             {
                 std::this_thread::sleep_for(milliseconds(1));
             }
-            HPX_TEST_NEQ(m.attempts.load(), attempts);
+            HPX_TEST(predicate_blocked());
 
             ready = true;
             cv.notify_one();    // under the lock: must not deadlock

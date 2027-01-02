@@ -105,7 +105,7 @@ namespace {
     {
         using hpx::iostream::file_descriptor;
         process::pipe const out = process::create_pipe();
-        process::child const child = [&] {
+        process::process_handle const child = [&] {
             hpx::iostream::file_descriptor_sink const child_out(
                 out.sink, file_descriptor::flags::close_handle);
             return process::execute(initializers...,

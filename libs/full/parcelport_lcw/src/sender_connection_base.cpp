@@ -20,6 +20,7 @@
 #include <hpx/parcelport_lcw/locality.hpp>
 #include <hpx/parcelport_lcw/parcelport_lcw.hpp>
 #include <hpx/parcelport_lcw/receiver_base.hpp>
+#include <hpx/parcelport_lcw/sender_base.hpp>
 #include <hpx/parcelport_lcw/sender_connection_base.hpp>
 
 #include <memory>
@@ -35,8 +36,13 @@ namespace hpx::parcelset::policies::lcw {
         LCT_time_t async_write_start_time =
             util::lcw_environment::pcounter_now();
         device_p = &pp_->get_tls_device();
+        returns_to_parcelport_ = static_cast<bool>(parcel_postprocess);
         load(HPX_FORWARD(handler_type, handler),
             HPX_FORWARD(postprocess_handler_type, parcel_postprocess));
+        if (returns_to_parcelport_)
+        {
+            pp_->get_sender().add_pending(shared_from_this());
+        }
         return_t ret = send();
         if (ret.status == return_status_t::done)
         {
@@ -68,6 +74,12 @@ namespace hpx::parcelset::policies::lcw {
                 ret = send_nb();
                 if (ret.status == return_status_t::retry)
                 {
+                    // stop retrying if nobody waits for this message anymore,
+                    // it is abandoned then
+                    if (pp_->flush_has_timed_out())
+                    {
+                        break;
+                    }
                     if (config_t::progress_type ==
                             config_t::progress_type_t::worker ||
                         config_t::progress_type ==

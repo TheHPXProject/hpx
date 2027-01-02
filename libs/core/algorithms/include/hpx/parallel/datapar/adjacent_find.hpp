@@ -10,6 +10,7 @@
 
 #if defined(HPX_HAVE_DATAPAR)
 #include <hpx/modules/concepts.hpp>
+#include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/parallel/algorithms/detail/adjacent_find.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
@@ -22,12 +23,31 @@
 #include <hpx/parallel/util/cancellation_token.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
+    // Whether pred holds for the elements (or packs) of two zipped ranges (a
+    // type of its own to be inlined always, see datapar_zip_differs).
+    HPX_CXX_CORE_EXPORT template <typename Pred>
+    struct datapar_zip_matches
+    {
+        Pred& pred;
+
+        template <typename Tuple>
+        HPX_FORCEINLINE constexpr auto operator()(Tuple const& t) const
+        {
+            return pred(hpx::get<0>(t), hpx::get<1>(t));
+        }
+    };
+
+    template <typename Pred>
+    datapar_zip_matches(Pred&) -> datapar_zip_matches<Pred>;
+
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct datapar_adjacent_find
     {
@@ -62,10 +82,7 @@ namespace hpx::parallel::detail {
 
             // stops at the first pair of equal elements
             std::size_t const pos = util::const_loop_find_n<ExPolicy>(
-                part_begin, part_count, [&pred_projected](auto const& t) {
-                    using hpx::get;
-                    return pred_projected(get<0>(t), get<1>(t));
-                });
+                part_begin, part_count, datapar_zip_matches{pred_projected});
             if (pos != part_count)
                 tok.cancel(base_idx + pos);
         }
@@ -74,8 +91,10 @@ namespace hpx::parallel::detail {
     // The vectorpack policies take the kernel where the iterators and the
     // predicate allow it (datapar_zip_predicate_applies). The other policies
     // take it, with datapar_kernel_policy_t<ExPolicy>, where
-    // datapar_equality_applies accepts the call; the predicate is then
-    // replaced by hpx::parallel::detail::equal_to.
+    // datapar_equality_applies accepts the call; a known comparison is then
+    // replaced by the operation of hpx::parallel::detail that compares packs,
+    // a predicate marked with hpx::simd_safe is called with packs (see
+    // datapar/known_operations.hpp).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
         typename Sent_, typename PredProj>
         requires(hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
@@ -103,19 +122,20 @@ namespace hpx::parallel::detail {
         }
     }
 
-    // Where the parts take the kernel, an iteration has the kernel's factor
+    // Where the parts take the kernel, an iteration has the kernel's cost
     // (iteration_factors::adjacent_find_kernel) instead of that of the
     // element-wise loop (iteration_factors::adjacent_find; see
-    // parts_iteration_factor).
+    // parts_iteration_cost).
     template <typename ExPolicy, typename ZipIter, typename PredProj>
         requires(
             (hpx::is_vectorpack_execution_policy_v<ExPolicy> ||
                 datapar_equality_applies_zip_v<ExPolicy, ZipIter, PredProj>) &&
             datapar_zip_predicate_applies<ExPolicy, ZipIter, PredProj>())
-    struct parts_iteration_factor<sequential_adjacent_find_t<ExPolicy>, ZipIter,
+    struct parts_iteration_cost<sequential_adjacent_find_t<ExPolicy>, ZipIter,
         PredProj>
     {
-        using factor = iteration_factors::adjacent_find_kernel;
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::adjacent_find_kernel;
     };
 
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename ZipIter,

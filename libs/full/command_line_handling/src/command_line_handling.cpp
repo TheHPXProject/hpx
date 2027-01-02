@@ -39,6 +39,8 @@
 #include <hpx/command_line_handling/command_line_handling.hpp>
 #include <hpx/command_line_handling/parse_command_line.hpp>
 
+#include <asio/ip/address.hpp>
+
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -47,6 +49,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -55,6 +58,25 @@
 namespace hpx::util {
 
     namespace detail {
+
+#if defined(HPX_HAVE_NETWORKING)
+        ///////////////////////////////////////////////////////////////////////
+        // Whether all entries of an address list are loopback IP addresses or
+        // "localhost" (the entries aren't mapped to IP addresses yet).
+        bool is_loopback_address_list(std::string const& addresses)
+        {
+            std::vector<std::string> const entries =
+                util::split_address_list(addresses);
+            return !entries.empty() &&
+                std::ranges::all_of(entries, [](std::string const& entry) {
+                    std::error_code ec;
+                    ::asio::ip::address const address =
+                        ::asio::ip::make_address(entry, ec);
+                    return entry == "localhost" ||
+                        (!ec && address.is_loopback());
+                });
+        }
+#endif
 
         ///////////////////////////////////////////////////////////////////////
         std::string runtime_configuration_string(
@@ -221,9 +243,10 @@ namespace hpx::util {
                 detail::get_number_of_default_cores(env, use_process_mask);
             std::size_t const batch_threads = env.retrieve_number_of_threads();
 
-            auto threads_str = cfgmap.get_value<std::string>("hpx.os_threads",
-                rtcfg.get_entry(
-                    "hpx.os_threads", std::to_string(init_threads)));
+            auto threads_str =
+                hpx::local::detail::get_complete_entry(cfgmap, "hpx.os_threads",
+                    rtcfg.get_entry(
+                        "hpx.os_threads", std::to_string(init_threads)));
 
             std::size_t threads;
             if ("cores" == threads_str)
@@ -248,8 +271,8 @@ namespace hpx::util {
             }
             else
             {
-                threads = cfgmap.get_value<std::size_t>("hpx.os_threads",
-                    hpx::util::from_string<std::size_t>(threads_str));
+                threads = hpx::local::detail::parse_unsigned_option(
+                    "hpx.os_threads", threads_str);
             }
 
             if (vm.count("hpx:threads"))
@@ -273,7 +296,8 @@ namespace hpx::util {
                 }
                 else
                 {
-                    threads = hpx::util::from_string<std::size_t>(threads_str);
+                    threads = hpx::local::detail::parse_unsigned_option(
+                        "--hpx:threads", threads_str);
                 }
 
                 if (threads == 0)
@@ -296,8 +320,8 @@ namespace hpx::util {
             }
 
             // make sure minimal requested number of threads is observed
-            auto min_os_threads = cfgmap.get_value<std::size_t>(
-                "hpx.force_min_os_threads", threads);
+            auto min_os_threads = hpx::local::detail::get_unsigned_entry(
+                cfgmap, "hpx.force_min_os_threads", threads);
 
             if (min_os_threads == 0)
             {
@@ -706,9 +730,21 @@ namespace hpx::util {
                 }
             }
 
+            // A connecting locality needs an address that the other
+            // localities can reach. Keep 127.0.0.1 if AGAS is reached on a
+            // loopback address (this locality runs on its machine then, whose
+            // host name doesn't have to resolve), unless this locality uses
+            // the port of AGAS, as one started by hand with the default
+            // settings does (at 127.0.0.1 that port is taken by the locality
+            // running AGAS), or the addresses are mapped by --hpx:ifsuffix,
+            // --hpx:ifprefix or --hpx:iftransform.
+            bool const keep_loopback =
+                detail::is_loopback_address_list(agas_host) &&
+                hpx_port != agas_port && !vm.count("hpx:ifsuffix") &&
+                !vm.count("hpx:ifprefix") && !vm.count("hpx:iftransform");
             if ((vm.count("hpx:connect") ||
                     rtcfg_.mode_ == hpx::runtime_mode::connect) &&
-                hpx_host == "127.0.0.1")
+                hpx_host == "127.0.0.1" && !keep_loopback)
             {
                 hpx_host = hpx::util::resolve_public_ip_address();
             }

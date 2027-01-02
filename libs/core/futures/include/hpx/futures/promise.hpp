@@ -280,6 +280,7 @@ namespace hpx {
         // Effects: constructs a promise object and a shared state. The
         // constructor uses the allocator a to allocate the memory for the
         // shared state.
+        /// Constructs the shared state using the given allocator.
         template <typename Allocator>
         promise(std::allocator_arg_t, Allocator const& a)
           : base_type(std::allocator_arg, a)
@@ -290,6 +291,7 @@ namespace hpx {
         //          the shared state of other (if any) to the newly-
         //          constructed object.
         // Postcondition: other has no shared state.
+        /// Moves ownership of the shared state from another promise.
         promise(promise&& other) noexcept = default;
 
         promise(promise const& other) = delete;
@@ -300,6 +302,7 @@ namespace hpx {
         // Effects: Abandons any shared state (30.6.4) and then as if
         //          promise(HPX_MOVE(other)).swap(*this).
         // Returns: *this.
+        /// Moves ownership of another promise's shared state into this promise.
         promise& operator=(promise&& other) noexcept = default;
 
         promise& operator=(promise const& other) = delete;
@@ -308,6 +311,7 @@ namespace hpx {
         // Postcondition: *this has the shared state (if any) that other had
         //                prior to the call to swap. other has the shared state
         //                (if any) that *this had prior to the call to swap.
+        /// Exchanges shared states with another promise.
         void swap(promise& other) noexcept
         {
             base_type::swap(other);
@@ -351,6 +355,7 @@ namespace hpx {
         //   - promise_already_satisfied if its shared state already has a
         //     stored value or exception.
         //   - no_state if *this has no shared state.
+        /// Copies a value into the shared state and makes it ready.
         void set_value(R const& r)
         {
             base_type::set_value(r);
@@ -367,6 +372,7 @@ namespace hpx {
         //   - promise_already_satisfied if its shared state already has a
         //     stored value or exception.
         //   - no_state if *this has no shared state.
+        /// Moves a value into the shared state and makes it ready.
         void set_value(R&& r)
         {
             base_type::set_value(HPX_MOVE(r));
@@ -389,6 +395,7 @@ namespace hpx {
         //   - promise_already_satisfied if its shared state already has a
         //     stored value or exception.
         //   - no_state if *this has no shared state.
+        /// Constructs the value in the shared state and makes it ready.
         template <typename... Ts>
         void set_value(Ts&&... ts)
         {
@@ -406,6 +413,7 @@ namespace hpx {
         using base_type::set_exception;
     };
 
+    /// Promise specialization for a reference result.
     template <typename R>
     class promise<R&> : public detail::promise_base<R&>
     {
@@ -418,6 +426,7 @@ namespace hpx {
         // Effects: constructs a promise object and a shared state. The
         // constructor uses the allocator a to allocate the memory for the
         // shared state.
+        /// Constructs the shared state using the given allocator.
         template <typename Allocator>
         promise(std::allocator_arg_t, Allocator const& a)
           : base_type(std::allocator_arg, a)
@@ -428,6 +437,7 @@ namespace hpx {
         //          the shared state of other (if any) to the newly-
         //          constructed object.
         // Postcondition: other has no shared state.
+        /// Moves ownership of the shared state from another promise.
         promise(promise&& other) noexcept = default;
 
         promise(promise const& other) = delete;
@@ -438,6 +448,7 @@ namespace hpx {
         // Effects: Abandons any shared state (30.6.4) and then as if
         //          promise(HPX_MOVE(other)).swap(*this).
         // Returns: *this.
+        /// Moves ownership of another promise's shared state into this promise.
         promise& operator=(promise&& other) noexcept = default;
 
         promise& operator=(promise const& other) = delete;
@@ -446,6 +457,7 @@ namespace hpx {
         // Postcondition: *this has the shared state (if any) that other had
         //                prior to the call to swap. other has the shared state
         //                (if any) that *this had prior to the call to swap.
+        /// Exchanges shared states with another promise.
         void swap(promise& other) noexcept
         {
             base_type::swap(other);
@@ -486,6 +498,7 @@ namespace hpx {
         //   - promise_already_satisfied if its shared state already has a
         //     stored value or exception.
         //   - no_state if *this has no shared state.
+        /// Stores a reference in the shared state and makes it ready.
         void set_value(R& r)
         {
             base_type::set_value(r);
@@ -502,6 +515,7 @@ namespace hpx {
         using base_type::set_exception;
     };
 
+    /// Promise specialization for a void result.
     template <>
     class promise<void> : public detail::promise_base<void>
     {
@@ -514,6 +528,7 @@ namespace hpx {
         // Effects: constructs a promise object and a shared state. The
         // constructor uses the allocator a to allocate the memory for the
         // shared state.
+        /// Constructs the shared state using the given allocator.
         template <typename Allocator>
         promise(std::allocator_arg_t, Allocator const& a)
           : base_type(std::allocator_arg, a)
@@ -524,6 +539,7 @@ namespace hpx {
         //          the shared state of other (if any) to the newly-
         //          constructed object.
         // Postcondition: other has no shared state.
+        /// Moves ownership of the shared state from another promise.
         promise(promise&& other) noexcept = default;
 
         promise(promise const& other) noexcept = delete;
@@ -534,6 +550,7 @@ namespace hpx {
         // Effects: Abandons any shared state (30.6.4) and then as if
         //          promise(HPX_MOVE(other)).swap(*this).
         // Returns: *this.
+        /// Moves ownership of another promise's shared state into this promise.
         promise& operator=(promise&& other) noexcept = default;
 
         promise& operator=(promise const& other) noexcept = delete;
@@ -542,6 +559,7 @@ namespace hpx {
         // Postcondition: *this has the shared state (if any) that other had
         //                prior to the call to swap. other has the shared state
         //                (if any) that *this had prior to the call to swap.
+        /// Exchanges shared states with another promise.
         void swap(promise& other) noexcept
         {
             base_type::swap(other);
@@ -584,6 +602,7 @@ namespace hpx {
         //   - promise_already_satisfied if its shared state already has a
         //     stored value or exception.
         //   - no_state if *this has no shared state.
+        /// Makes the shared state ready without storing a value.
         void set_value()
         {
             base_type::set_value(hpx::util::unused);
@@ -609,6 +628,7 @@ namespace std {
     {
     };
 
+    /// Exchanges the shared states of two promises.
     HPX_CXX_CORE_EXPORT template <typename R>
     void swap(hpx::promise<R>& x, hpx::promise<R>& y) noexcept
     {

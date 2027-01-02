@@ -132,7 +132,8 @@ namespace hpx::tuning {
         parcel_rule_options const& options = {});
 
     /// The settings to write where HPX has settings per destination class
-    /// (hpx.parcel.<parcelport>.same_node and .other_nodes, hpx.parcel.same_node
+    /// (hpx.parcel.<parcelport>.same_node and .other_nodes,
+    /// hpx.parcel.same_node
     /// and .other_nodes, looked up before the plain settings), from the rules'
     /// results for the same node and for other nodes: a class's section holds
     /// only what differs from the plain setting HPX falls back to. Where both

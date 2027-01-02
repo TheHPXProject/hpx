@@ -13,6 +13,7 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/serialization.hpp>
+#include <hpx/modules/thread_support.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iosfwd>
@@ -237,8 +238,8 @@ namespace hpx::util {
             std::string::size_type) const;
         std::string::size_type expand_bracket(std::unique_lock<mutex_type>& l,
             std::string&, std::string::size_type) const;
-        void expand_brace(std::unique_lock<mutex_type>& l, std::string&,
-            std::string::size_type) const;
+        std::string::size_type expand_brace(std::unique_lock<mutex_type>& l,
+            std::string&, std::string::size_type) const;
 
         std::string expand_only(std::unique_lock<mutex_type>& l,
             std::string value, std::string const& expand_this) const;
@@ -248,7 +249,8 @@ namespace hpx::util {
         std::string::size_type expand_bracket_only(
             std::unique_lock<mutex_type>& l, std::string&,
             std::string::size_type, std::string const& expand_this) const;
-        void expand_brace_only(std::unique_lock<mutex_type>& l, std::string&,
+        std::string::size_type expand_brace_only(
+            std::unique_lock<mutex_type>& l, std::string&,
             std::string::size_type, std::string const& expand_this) const;
 
     public:

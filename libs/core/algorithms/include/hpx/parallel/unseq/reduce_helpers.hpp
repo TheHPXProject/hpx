@@ -11,11 +11,13 @@
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/type_support.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <memory>
 #include <type_traits>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util::detail {
@@ -216,7 +218,8 @@ namespace hpx::parallel::util::detail {
             {
                 alignas((std::max) (std::size_t(HPX_LANE_SIZE), alignof(T)))
                     std::uint8_t block[block_size * sizeof(T)] = {};
-                T* tblock = reinterpret_cast<T*>(block);
+                void* const storage = block;
+                T* tblock = static_cast<T*>(storage);
 
                 // Initialize block[i] = r(f(2*i), f(2*i + 1))
                 for (std::size_t i = 0; i != 2 * block_size; i += 2)
@@ -425,7 +428,8 @@ namespace hpx::parallel::util::detail {
             {
                 alignas((std::max) (std::size_t(HPX_LANE_SIZE), alignof(T)))
                     std::uint8_t block[block_size * sizeof(T)] = {};
-                T* tblock = reinterpret_cast<T*>(block);
+                void* const storage = block;
+                T* tblock = static_cast<T*>(storage);
 
                 // Initialize block[i] = r(f(2*i), f(2*i + 1))
                 for (std::size_t i = 0; i != block_size; ++i)

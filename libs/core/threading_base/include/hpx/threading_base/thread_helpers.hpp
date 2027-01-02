@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2018 Thomas Heller
 //  Copyright (c)      2011 Bryce Lelbach
 //  Copyright (c) 2008-2009 Chirag Dekate, Anshul Tandon
@@ -187,7 +187,7 @@ namespace hpx::threads {
     ///                   of hpx#exception.
 #ifdef HPX_HAVE_THREAD_FULLBACKTRACE_ON_SUSPENSION
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT char const* get_thread_backtrace(
-        thread_id_type const& id, hpx::hpx::error_code& ec = hpx::throws);
+        thread_id_type const& id, hpx::error_code& ec = hpx::throws);
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT char const* set_thread_backtrace(
         thread_id_type const& id, char const* bt = nullptr,
         hpx::error_code& ec = hpx::throws);

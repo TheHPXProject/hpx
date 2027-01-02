@@ -44,6 +44,7 @@ namespace hpx {
         latch& operator=(latch&&) = delete;
 
     protected:
+        /// Mutex type used to protect the latch's waiters.
         using mutex_type = hpx::spinlock;
 
     public:
@@ -117,11 +118,20 @@ namespace hpx {
             }
         }
 
-        /// Returns:        With very low probability false. Otherwise,
-        ///                 counter == 0.
+        /// Returns:        With very low probability false (for example,
+        ///                 briefly while count_down() is completing
+        ///                 notification after counter_ reaches 0). Otherwise,
+        ///                 counter == 0. Callers should not treat a false
+        ///                 return value as guaranteeing that not all threads
+        ///                 have arrived.
         bool try_wait() const noexcept
         {
-            return counter_.load(std::memory_order_acquire) == 0;
+            if (counter_.load(std::memory_order_acquire) != 0)
+            {
+                return false;
+            }
+            std::unique_lock l(mtx_.data_, std::try_to_lock);
+            return l.owns_lock() && notified_;
         }
 
         /// If counter_ is 0, returns immediately. Otherwise, blocks the
@@ -203,7 +213,7 @@ namespace hpx {
         }
 
     protected:
-        // Factor the 'final thread' wake logic to avoid duplication.
+        /// Wakes the waiting threads after the latch reaches zero.
         void notify_waiters(std::unique_lock<mutex_type>&& l) const
         {
             // Note: we use notify_one repeatedly instead of notify_all as we
@@ -218,11 +228,15 @@ namespace hpx {
             }
         }
 
+        /// Mutex protecting the wait condition.
         mutable util::cache_line_data<mutex_type> mtx_;
+        /// Condition variable used by waiting threads.
         mutable util::cache_line_data<
             hpx::lcos::local::detail::condition_variable>
             cond_;
+        /// Number of arrivals still required.
         std::atomic<std::ptrdiff_t> counter_;
+        /// Whether the notification state permits waiting threads to proceed.
         bool notified_;
     };
 }    // namespace hpx
@@ -290,7 +304,13 @@ namespace hpx::lcos::local {
             hpx::latch::arrive_and_wait();
         }
 
-        /// Returns: counter_ == 0. Does not block.
+        /// Returns:        true if counter_ == 0 and count_down() has set
+        ///                 notified_ and released the internal mutex; may
+        ///                 spuriously return false for a moment after
+        ///                 counter_ reaches 0 while count_down() is updating
+        ///                 the latch state. Callers should not treat false as
+        ///                 guaranteeing that not all threads have arrived.
+        ///                 Does not block.
         ///
         /// \throws Nothing.
         ///
@@ -299,6 +319,7 @@ namespace hpx::lcos::local {
             return hpx::latch::try_wait();
         }
 
+        /// Aborts all threads waiting on the latch.
         void abort_all() const
         {
             // 26115: Failing to release lock 'this->mtx_.data_'

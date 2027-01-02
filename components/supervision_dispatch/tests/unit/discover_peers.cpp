@@ -104,7 +104,7 @@ void test_discover_peers_finds_registered_peer()
     HPX_TEST(elapsed < test_discovery_timeout);
 
     bool found = false;
-    for (auto const& [locality, registry_client, epoch] : peers)
+    for (auto const& [locality, registry_client, epoch, generation] : peers)
     {
         // epoch should default to unjoined_epoch since discover_peers() never
         // calls join()

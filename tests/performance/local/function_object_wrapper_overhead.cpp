@@ -56,7 +56,7 @@ void run(F const& f, std::uint64_t local_iterations)
               << ((elapsed / static_cast<double>(i)) * 1e9) << " ns\n";
 }
 
-int app_main(variables_map& vm)
+int app_main(variables_map&)
 {
     {
         foo f;

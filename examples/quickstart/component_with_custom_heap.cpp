@@ -85,14 +85,16 @@ namespace allocator {
 
         HPX_FORCEINLINE alloc_block* operator[](std::size_t i) noexcept
         {
-            return reinterpret_cast<alloc_block*>(
-                reinterpret_cast<char*>(this) + i * allocation_size);
+            void* const block =
+                reinterpret_cast<char*>(this) + i * allocation_size;
+            return static_cast<alloc_block*>(block);
         }
         HPX_FORCEINLINE alloc_block const* operator[](
             std::size_t i) const noexcept
         {
-            return reinterpret_cast<alloc_block const*>(
-                reinterpret_cast<char const*>(this) + i * allocation_size);
+            void const* const block =
+                reinterpret_cast<char const*>(this) + i * allocation_size;
+            return static_cast<alloc_block const*>(block);
         }
 
         alloc_block* next_free;

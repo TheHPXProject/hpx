@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2023 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -12,16 +12,13 @@
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/type_support.hpp>
 
-#include <hpx/async_colocated/get_colocation_id.hpp>
+#include <hpx/async_colocated/post_colocated.hpp>
 #include <hpx/async_colocated/server/destroy_component.hpp>
 
 #include <cstddef>
 #include <cstdint>
 
 #include <hpx/config/warnings_prefix.hpp>
-
-HPX_PLAIN_ACTION_ID(hpx::components::server::destroy_component,
-    hpx_destroy_component_action, hpx::actions::free_component_action_id)
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::components::server {
@@ -31,8 +28,10 @@ namespace hpx::components::server {
         naming::gid_type const& gid, naming::address const& addr_)
     {
         naming::address addr(addr_);
-        if (naming::get_locality_id_from_gid(addr.locality_) ==
-                agas::get_locality_id() ||
+        // The component lives here. This compares the whole gid of its host:
+        // a component living in another component on this locality, e.g. a
+        // storage, is deleted by that one (see below).
+        if (addr.locality_ == agas::get_locality() ||
             agas::is_local_address_cached(gid, addr))
         {
             // Check if component was migrated, we are not interested in pinning
@@ -75,11 +74,23 @@ namespace hpx::components::server {
             }
         }
 
-        // apply remotely (only if runtime is not stopping)
-        hpx::id_type const id = get_colocation_id(launch::sync,
-            hpx::id_type(gid, hpx::id_type::management_type::unmanaged));
+        // Otherwise its host deletes it: the runtime_support of the locality
+        // it lives on, or a component it lives in (see component_host)
+        if (addr.locality_ != agas::get_locality())
+        {
+            hpx::post<components::component_host::destroy_component_action>(
+                hpx::id_type(
+                    addr.locality_, hpx::id_type::management_type::unmanaged),
+                gid, addr);
+            return;
+        }
 
-        hpx_destroy_component_action()(id, gid, addr);
+        // It migrated away from here: send it to wherever AGAS says it lives
+        // now, without waiting for the answer
+        hpx::detail::post_colocated<
+            components::component_host::destroy_component_action>(
+            hpx::id_type(gid, hpx::id_type::management_type::unmanaged), gid,
+            addr);
     }
 
     ///////////////////////////////////////////////////////////////////////////

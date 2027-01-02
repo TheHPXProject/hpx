@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -66,6 +66,20 @@ namespace hpx::lcos::detail {
     {
         auto& registered_name = get_extra_data<registered_name_tracker>();
         registered_name = HPX_MOVE(name);
+    }
+
+    std::string future_data<hpx::id_type>::release_registered_name() noexcept
+    {
+        // Emptying the tracked name keeps tidy() (see
+        // extra_data_helper<registered_name_tracker>::reset()) from
+        // unregistering it.
+        std::string name;
+        if (auto* registered_name =
+                try_get_extra_data<registered_name_tracker>())
+        {
+            std::swap(name, *registered_name);
+        }
+        return name;
     }
 
     bool future_data<hpx::id_type>::register_as(

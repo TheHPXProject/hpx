@@ -54,7 +54,7 @@ namespace {
         pid_t child_pid = -1;
     };
 
-    void reap_child(process::child const& child, int expected_status)
+    void reap_child(process::process_handle const& child, int expected_status)
     {
         int status = 0;
         pid_t pid;
@@ -140,6 +140,9 @@ namespace {
             return;
         }
 
+        // (the handler resets child_pid once it has collected the child)
+        pid_t const child_pid = executor.child_pid;
+
         auto const start = std::chrono::steady_clock::now();
         bool caught = false;
         try
@@ -163,7 +166,8 @@ namespace {
             HPX_TEST(std::chrono::steady_clock::now() - start <
                 std::chrono::seconds(5));
         }
-        check_child_reaped(executor.child_pid);
+        HPX_TEST_EQ(executor.child_pid, -1);
+        check_child_reaped(child_pid);
     }
 
     template <typename... Initializers>

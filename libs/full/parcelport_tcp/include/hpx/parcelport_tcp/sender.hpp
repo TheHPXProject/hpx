@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2014 Thomas Heller
 //  Copyright (c) 2011 Bryce Lelbach
 //  Copyright (c) 2011 Katelyn Kufahl
@@ -19,6 +19,7 @@
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_local.hpp>
+#include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/parcelport_tcp/locality.hpp>
@@ -26,10 +27,13 @@
 #if defined(WIN32) || defined(_WIN32) || defined(__WIN32__)
 #include <winsock2.h>
 #endif
+#include <asio/bind_executor.hpp>
 #include <asio/buffer.hpp>
 #include <asio/io_context.hpp>
 #include <asio/ip/tcp.hpp>
+#include <asio/post.hpp>
 #include <asio/read.hpp>
+#include <asio/strand.hpp>
 #include <asio/write.hpp>
 
 // The asio support includes termios.h.
@@ -41,7 +45,9 @@
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -59,7 +65,8 @@ namespace hpx::parcelset::policies::tcp {
         sender(::asio::io_context& io_service,
             parcelset::locality const& locality_id,
             [[maybe_unused]] parcelset::parcelport* pp)
-          : socket_(io_service)
+          : strand_(io_service.get_executor())
+          , socket_(io_service)
           , ack_(false)
           , there_(locality_id)
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
@@ -89,6 +96,30 @@ namespace hpx::parcelset::policies::tcp {
             return socket_;
         }
 
+        void abort(std::error_code reason)
+        {
+            if (abort_posted_.exchange(true, std::memory_order_acq_rel))
+            {
+                return;
+            }
+            try
+            {
+                ::asio::post(strand_, [self = shared_from_this(), reason] {
+                    std::lock_guard lock(self->socket_initiation_mtx_);
+                    std::error_code ec;
+                    self->abort_error_ = reason;
+                    // NOLINTBEGIN(bugprone-unused-return-value)
+                    self->socket_.close(ec);
+                    // NOLINTEND(bugprone-unused-return-value)
+                });
+            }
+            catch (...)
+            {
+                abort_posted_.store(false, std::memory_order_release);
+                throw;
+            }
+        }
+
         parcelset::locality const& destination() const noexcept
         {
             return there_;
@@ -99,22 +130,13 @@ namespace hpx::parcelset::policies::tcp {
             const
         {
 #if defined(HPX_DEBUG)
-            std::error_code ec;
-            ::asio::ip::tcp::socket::endpoint_type const endpoint =
-                socket_.remote_endpoint(ec);
-
             locality const& impl = parcel_locality_id.get<locality>();
-
-            // We just ignore failures here. Those are the reason for
-            // remote endpoint not connected errors which occur
-            // when the runtime is in hpx::state::shutdown
-            if (!ec)
-            {
-                HPX_ASSERT(hpx::util::cleanup_ip_address(impl.address()) ==
-                    hpx::util::cleanup_ip_address(
-                        endpoint.address().to_string()));
-                HPX_ASSERT(impl.port() == endpoint.port());
-            }
+            locality const& expected = there_.get<locality>();
+            // The socket itself is accessed only on its strand after the
+            // connection has been registered for shutdown cancellation.
+            HPX_ASSERT(hpx::util::cleanup_ip_address(impl.address()) ==
+                hpx::util::cleanup_ip_address(expected.address()));
+            HPX_ASSERT(impl.port() == expected.port());
 #endif
         }
 
@@ -188,9 +210,11 @@ namespace hpx::parcelset::policies::tcp {
             void (sender::*f)(std::error_code const&, std::size_t) =
                 &sender::handle_write;
 
+            std::lock_guard lock(socket_initiation_mtx_);
             ::asio::async_write(socket_, buffers,
-                hpx::bind(f, shared_from_this(), hpx::placeholders::_1,
-                    hpx::placeholders::_2));
+                ::asio::bind_executor(strand_,
+                    hpx::bind(f, shared_from_this(), hpx::placeholders::_1,
+                        hpx::placeholders::_2)));
         }
 
     private:
@@ -199,12 +223,40 @@ namespace hpx::parcelset::policies::tcp {
             handler.reset();
         }
 
-        /// handle completed write operation
-        void handle_write(std::error_code const& e, std::size_t /* bytes */)
+        // The errors a write (or the read of the acknowledgment) fails with
+        // if the peer went away: it reset or aborted the connection, closed
+        // it, or the connection broke.
+        static bool is_lost_peer(std::error_code const& e)
         {
-#if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
-            state_ = state_handle_write;
-#endif
+            using ::asio::error::make_error_code;
+            return e == make_error_code(::asio::error::connection_aborted) ||
+                e == make_error_code(::asio::error::connection_reset) ||
+                e == make_error_code(::asio::error::broken_pipe) ||
+                e == make_error_code(::asio::error::not_connected) ||
+                e == make_error_code(::asio::error::eof);
+        }
+
+        // The errors of a lost peer (see is_lost_peer) are reported to the
+        // parcel layer as hpx::error::locality_was_disconnected, the error all
+        // of HPX uses for a lost locality (see
+        // hpx::parcelset::is_locality_lost_error()), so that the code above
+        // the parcelport doesn't have to know the errors of TCP. Any other
+        // error is passed on as it is.
+        static std::error_code report_lost_peer(std::error_code const& e)
+        {
+            if (is_lost_peer(e))
+            {
+                return make_system_error_code(
+                    hpx::error::locality_was_disconnected,
+                    throwmode::lightweight);
+            }
+            return e;
+        }
+
+        // Call the write handlers of the parcels of the message with the
+        // given error.
+        void call_write_handlers(std::error_code const& e)
+        {
             // just call initial handler
             handler_(e);
 
@@ -239,6 +291,33 @@ namespace hpx::parcelset::policies::tcp {
             {
                 reset_handler(HPX_MOVE(handler));
             }
+        }
+
+        /// handle completed write operation
+        void handle_write(std::error_code const& write_error, std::size_t bytes)
+        {
+#if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
+            state_ = state_handle_write;
+#endif
+            // Record delivery of the archive before waiting for the ack.
+            buffer_.note_written(bytes);
+            std::error_code const e = write_error && abort_error_ ?
+                abort_error_ :
+                report_lost_peer(write_error);
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+            // A successful write means only that the kernel has accepted the
+            // data: if the peer was killed, the kernel finds out only later,
+            // and the message is lost. Call the write handlers once the
+            // acknowledgment is read (see handle_read_ack), so that they can
+            // report the loss.
+            if (e)
+            {
+                call_write_handlers(e);
+            }
+#else
+            call_write_handlers(e);
+#endif
 
             if (e)
             {
@@ -262,20 +341,47 @@ namespace hpx::parcelset::policies::tcp {
 #if defined(__linux) || defined(linux) || defined(__linux__)
             ::asio::detail::socket_option::boolean<IPPROTO_TCP, TCP_QUICKACK>
                 quickack(true);
-            socket_.set_option(quickack);
+            std::error_code quickack_ec;
+            // NOLINTBEGIN(bugprone-unused-return-value)
+            socket_.set_option(quickack, quickack_ec);
+            // NOLINTEND(bugprone-unused-return-value)
+            if (quickack_ec)
+            {
+                handle_read_ack(quickack_ec);
+                return;
+            }
 #endif
 
             void (sender::*f)(std::error_code const&) =
                 &sender::handle_read_ack;
 
             ::asio::async_read(socket_, asio::buffer(&ack_, sizeof(ack_)),
-                hpx::bind(f, shared_from_this(), placeholders::_1));
+                ::asio::bind_executor(strand_,
+                    hpx::bind(f, shared_from_this(), placeholders::_1)));
         }
 
-        void handle_read_ack(std::error_code const& e)
+        void handle_read_ack(std::error_code const& read_error)
         {
 #if defined(HPX_TRACK_STATE_OF_OUTGOING_TCP_CONNECTION)
             state_ = state_handle_read_ack;
+#endif
+
+            std::error_code const e = read_error && abort_error_ ?
+                abort_error_ :
+                report_lost_peer(read_error);
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+            // The message was written (see handle_write). If the
+            // acknowledgment can't be read because the peer is gone, the
+            // message may be lost: report that to the write handlers, so that
+            // the calls whose parcels were part of it don't wait for a reply
+            // forever. Only the calls that have no result yet are completed
+            // (see outstanding_call::claim_completion()): a reply may have
+            // arrived over another connection already. Any other error leaves
+            // the message written, as before.
+            call_write_handlers((abort_error_ || is_lost_peer(read_error)) ?
+                    e :
+                    std::error_code());
 #endif
             buffer_.clear();
 
@@ -288,6 +394,13 @@ namespace hpx::parcelset::policies::tcp {
             std::swap(postprocess_handler, postprocess_handler_);
             postprocess_handler(e, there_, shared_from_this());
         }
+
+        // Serialize socket operation initiation and shutdown cancellation.
+        ::asio::strand<::asio::io_context::executor_type> strand_;
+        hpx::spinlock socket_initiation_mtx_;
+        // Set and read on the strand.
+        std::error_code abort_error_;
+        std::atomic<bool> abort_posted_{false};
 
         // Socket for the parcelport_connection.
         ::asio::ip::tcp::socket socket_;

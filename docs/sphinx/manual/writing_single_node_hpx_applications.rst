@@ -316,6 +316,45 @@ for all the future or shared_future arguments to be ready before executing the c
 ``hpx::split_future()`` function is used to split a future of a tuple into a tuple of futures. The last
 line retrieves the value of the second future in the tuple using ``hpx::get()`` and prints it to the console.
 
+Common future call shapes
+.........................
+
+The following call shapes show the types a callable receives and the result
+of each operation. Here ``F<T>`` means ``hpx::future<T>``, ``g`` is a callable,
+``args`` are its arguments, and ``U`` is the type returned by ``g``. These are
+usage sketches rather than complete C++ declarations; overloads also accept
+actions, launch policies, executors, and ``hpx::shared_future`` where
+appropriate.
+
+.. list-table:: Common future call shapes
+   :widths: 35 65
+
+   * * Call shape
+     * Meaning
+   * * ``hpx::async(g, args...) -> F<U>``
+     * Calls ``g(args...)`` asynchronously and stores its return value (or
+       exception) in the returned future. A callable returning ``void`` gives
+       ``F<void>``.
+   * * ``hpx::post(g, args...) -> bool``
+     * Starts ``g(args...)`` without returning a future. ``hpx::apply`` is a
+       deprecated alias for ``hpx::post``.
+   * * ``F<T>::then(g: F<T> -> U) -> F<U>``
+     * Calls ``g`` after the predecessor is ready. ``g`` receives the
+       predecessor future, not its unwrapped ``T`` value; call ``get()`` to
+       retrieve that value. For a ``shared_future<T>``, the continuation
+       receives a ``shared_future<T>`` instead.
+   * * ``F<T>::then(g: F<T> -> F<U>) -> F<U>``
+     * Unwraps a future returned by the continuation, so the result holds
+       ``U`` rather than ``F<U>``.
+   * * ``F<T>::wait() -> void``
+     * Waits for readiness without retrieving the value. Use ``get()`` to
+       obtain the value or rethrow a stored exception.
+   * * ``hpx::wait_all(f1, f2, ...) -> void``
+     * Waits for all supplied futures. It also accepts an iterator pair or a
+       vector or array of futures and rethrows stored exceptions after all
+       inputs are ready. ``hpx::wait_all_nothrow`` waits without rethrowing
+       stored exceptions.
+
 Common pitfalls with futures
 ............................
 
@@ -794,6 +833,59 @@ the threads to reach the latch. Finally, ``hpx::wait_all`` is called to wait for
    Checkout the examples of :ref:`shared_mutex`, :ref:`condition_variable`, :ref:`semaphore`
    to see how |hpx| threads are used in combination with other features.
 
+.. _thread_local_variables:
+
+Variables local to a thread
+---------------------------
+
+Avoid ``thread_local`` variables in code that runs on |hpx| threads. They don't
+do what you might expect: such a variable belongs to the operating system
+thread, in |hpx| the worker, and not to the |hpx| thread that uses it.
+
+* An |hpx| thread that was suspended, for example in ``future::get()`` or while
+  it waited for an ``hpx::mutex``, can continue on another worker. It then sees
+  the variable of that worker, with another value.
+* Even if it continues on the same worker, other |hpx| threads have run there in
+  the meantime, and may have changed the variable.
+* A pointer or a reference to the variable still refers to the one of the first
+  worker, which another |hpx| thread may be using at the same time.
+
+For a value that belongs to an |hpx| thread, use a local variable, or
+``hpx::threads::thread_specific_ptr``, of which every |hpx| thread has its own.
+
+The exception is data that is meant to exist once per worker, like a cache or a
+counter, and that is never used across a suspension. Access it through a
+function that the compiler doesn't inline, each time you need it:
+
+.. code-block:: c++
+
+   #include <hpx/config.hpp>
+
+   HPX_NOINLINE cache& worker_cache()
+   {
+       HPX_COMPILER_FENCE;
+       thread_local cache c;
+       return c;
+   }
+
+   void task(hpx::future<void> f)
+   {
+       worker_cache().add(1);
+       f.get();                  // can continue on another worker
+       worker_cache().add(2);    // the cache of that worker
+   }
+
+Without such a function, the compiler can use the address of the variable again
+after the suspension, although the thread now runs on another worker (see
+:hpx-issue:`6540` for an example and a detailed explanation). ``HPX_NOINLINE``
+alone is not enough: the compiler could still leave out the second call, as it
+sees that the function always returns the same address. ``HPX_COMPILER_FENCE``
+prevents this. It creates no instructions.
+
+With MSVC, |hpx| adds the option ``/GT`` (fiber-safe optimizations) to all
+targets that use |hpx|, which keeps the compiler from using such an address
+again. Everything else above still applies.
+
 .. _parallel:
 
 High level parallel facilities
@@ -839,6 +931,16 @@ thread.
 
    It is the caller's responsibility to ensure correctness, such as making sure that the
    invocation does not introduce data races or deadlocks.
+
+.. important::
+
+   Include ``hpx/algorithm.hpp`` (or ``hpx/numeric.hpp`` and ``hpx/memory.hpp``) to use the
+   algorithms. The headers of single algorithms, such as ``hpx/parallel/algorithms/find.hpp``, are
+   not part of the public API. They don't bring in all implementations |hpx| has for an algorithm: a
+   source file that includes only them may run a slower version, and mixing such files with others
+   in one program violates the one definition rule.
+   For segmented iterators, such as those of ``hpx::partitioned_vector``, always include
+   ``hpx/algorithm.hpp``: the other two headers don't bring in the segmented algorithms.
 
 The example below demonstrates how to perform a sequential and parallel :hpx:func:`hpx::for_each` \
 loop on a vector of integers.

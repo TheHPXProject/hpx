@@ -16,6 +16,7 @@
 #include <deque>
 #include <functional>
 #include <iostream>
+#include <iterator>
 #include <numeric>
 #include <random>
 #include <string>
@@ -38,8 +39,9 @@ void test_lexicographical_compare1(ExPolicy&& policy, IteratorTag)
     std::iota(std::begin(c), std::end(c), 0);
 
     // d is lexicographically less than c
-    std::vector<std::size_t> d(10006);
-    std::iota(std::begin(d), std::end(d), 0);
+    // the first 10006 elements of c (filling d with std::iota instead makes
+    // GCC 16 report d as used uninitialized at -O3, a false positive)
+    std::vector<std::size_t> d(std::begin(c), std::prev(std::end(c)));
 
     bool res = hpx::lexicographical_compare(policy, iterator(std::begin(c)),
         iterator(std::end(c)), std::begin(d), std::end(d));
@@ -56,8 +58,9 @@ void test_lexicographical_compare1_async(ExPolicy&& p, IteratorTag)
     std::vector<std::size_t> c(10007);
     std::iota(std::begin(c), std::end(c), 0);
 
-    std::vector<std::size_t> d(10006);
-    std::iota(std::begin(d), std::end(d), 0);
+    // the first 10006 elements of c (filling d with std::iota instead makes
+    // GCC 16 report d as used uninitialized at -O3, a false positive)
+    std::vector<std::size_t> d(std::begin(c), std::prev(std::end(c)));
 
     hpx::future<bool> f =
         hpx::lexicographical_compare(p, iterator(std::begin(c)),

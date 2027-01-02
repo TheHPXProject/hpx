@@ -121,6 +121,19 @@ for which the values have to be averaged. In this case, the ``parameters`` (the
 ``'500'``) specify the sampling interval for the averaging to take place (in
 milliseconds).
 
+The counter that is aggregated can have parameters of its own. They end at the
+``}`` that ends its name, for instance in
+``/statistics{/sensors{locality#0/total}/power@amdgpu}/average@500``.
+
+A counter can report that it has no valid value at the moment. The
+``/statistics`` counters leave such values out. They are invalid themselves only
+until there has been a valid value; after that they go on with the values they
+have. The counters ``/arithmetics/mean``, ``variance``, ``median``, ``min``,
+``max``, and ``count`` leave them out as well, and are invalid if none of the
+values queried is valid. The counters ``/arithmetics/add``, ``subtract``,
+``multiply``, and ``divide`` are invalid if one of the values is. The names in
+the parameter of an ``/arithmetics`` counter can't have commas themselves.
+
 .. _types:
 
 Performance counter types
@@ -406,11 +419,21 @@ Features
 Usage
 ~~~~~
 
-``hpx_stat_viewer.py`` reads HPX counter data from standard input in ``csv-short``
-transient format. This allows it to be used for both live monitoring and
-post-mortem analysis of log files. Like ``hpx-top.py``, it is installed into the
-``bin`` directory of the |hpx| installation; the examples below use the path
-inside the source tree.
+``hpx_stat_viewer.py`` reads HPX counter data from standard input in any of the
+formats of ``--hpx:print-counter-format``, or in the default format. This allows
+it to be used for both live monitoring and post-mortem analysis of log files.
+Like ``hpx-top.py``, it is installed into the ``bin`` directory of the |hpx|
+installation; the examples below use the path inside the source tree.
+
+Array counters (e.g. histograms) aren't shown in any format. Besides that, two
+kinds of output can't be read, use the default format for these:
+
+* ``csv-short`` with a counter that expands to several ones, for instance
+  ``/threads{locality#0/total}/count/cumulative``, as the header has only one name
+  for all of them. The viewer skips these rows and prints a warning.
+* ``csv`` or ``csv-short`` with both scalar and array counters, as |hpx| prints
+  their values in two separate rows below a single header. The default format
+  shows the scalar ones.
 
 To monitor a live application with smart filtering:
 
@@ -428,7 +451,8 @@ To replay an offline performance log for analysis:
 Technical Details
 ~~~~~~~~~~~~~~~~~
 
-The dashboard implements a thread-safe parser that handles HPX's CSV-short format.
+The dashboard implements a parser that handles the default, ``csv`` and
+``csv-short`` formats.
 The anomaly detection engine uses a smoothing factor of 0.4 for its EMA calculations,
 balancing responsiveness with stability.
 
@@ -1133,9 +1157,12 @@ system and application performance.
        number of transmitted bytes should be queried for. The :term:`locality`
        id is a (zero based) number identifying the :term:`locality`.
    * * Description
-     * Returns the overall number of raw (uncompressed) bytes sent or received
-       (see ``<operation>``, e.g. ``sent`` or ``received``) for the specified
-       ``<connection_type>``.
+     * Returns the overall number of raw (uncompressed) bytes in the main
+       parcel buffers sent or received (see ``<operation>``, e.g. ``sent`` or
+       ``received``) for the specified ``<connection_type>``. Bytes transferred
+       separately as zero-copy chunks are not included. Their total size is
+       reported by
+       ``/parcelport/size/<connection_type>/zero_copy_chunks/<operation>``.
 
        The performance counters are available only if the compile time constant
        ``HPX_HAVE_PARCELPORT_COUNTERS`` was defined while compiling the |hpx|
@@ -1174,6 +1201,8 @@ system and application performance.
        asynchronous transmission operation and the end of the corresponding
        operation for the specified ``<connection_type>`` the given
        :term:`locality` (see ``<operation>``, e.g. ``sent`` or ``received``).
+       For ``received``, this includes receiving all separately transferred
+       zero-copy chunks.
 
        The performance counters are available only if the compile time constant
        ``HPX_HAVE_PARCELPORT_COUNTERS`` was defined while compiling the |hpx|
@@ -1207,9 +1236,12 @@ system and application performance.
        number of transmitted bytes should be queried for. The :term:`locality`
        id is a (zero based) number identifying the :term:`locality`.
    * * Description
-     * Returns the overall number of bytes transferred (see ``<operation>``,
-       e.g. ``sent`` or ``received`` possibly compressed) for the specified
-       ``<connection_type>`` by the given :term:`locality`.
+     * Returns the overall number of bytes in the main parcel buffers
+       transferred (see ``<operation>``, e.g. ``sent`` or ``received``, possibly
+       compressed) for the specified ``<connection_type>`` by the given
+       :term:`locality`. Bytes transferred separately as zero-copy chunks are
+       not included. Their total size is reported by
+       ``/parcelport/size/<connection_type>/zero_copy_chunks/<operation>``.
 
        The performance counters are available only if the compile time constant
        ``HPX_HAVE_PARCELPORT_COUNTERS`` was defined while compiling the |hpx|
@@ -2185,12 +2217,18 @@ system and application performance.
        the application using the option :option:`--hpx:threads`. If no pool-name
        is specified the counter refers to the 'default' pool.
    * * Description
-     * Returns the average idle rate for the given worker thread(s) on the given
-       :term:`locality`. The idle rate is defined as the ratio of the time spent
-       on scheduling and management tasks and the overall time spent executing
-       work since the application started. This counter is available only if the
-       configuration time constant ``HPX_WITH_THREAD_IDLE_RATES`` is set to ``ON``
-       (default: ``OFF``).
+     * Returns the idle rate for the given worker thread(s) on the given
+       :term:`locality`, in units of 0.01 percent. The idle rate is one minus
+       the ratio of the time spent executing threads and the time spent in the
+       scheduling loop, since the counter was last reset. For the worker
+       threads of a pool, their times are added up before the ratio is taken.
+       A worker thread's times change when one of its threads returns and,
+       while it is idle, after each step of its idle backoff, so an idle
+       worker thread goes to 10000. If no time passed since the last reset,
+       the counter keeps its last value (10000 before any value). For
+       ``locality#*/total``, the values of all thread pools are added up. This
+       counter is available only if the configuration time constant
+       ``HPX_WITH_THREAD_IDLE_RATES`` is set to ``ON`` (default: ``OFF``).
 
 .. list-table:: Thread manager performance counter ``/threads/creation-idle-rate``
    :widths: 20 80
@@ -2334,6 +2372,96 @@ system and application performance.
        based) number identifying the :term:`locality`.
    * * Description
      * Returns the total number of |hpx|-thread recycling operations performed.
+
+.. list-table:: Thread manager performance counter ``/threads/count/stack-allocations``
+   :widths: 20 80
+
+   * * Counter type
+     * ``/threads/count/stack-allocations``
+   * * Counter instance formatting
+     * ``locality#*/total`` or
+
+       ``locality#*/worker-thread#*`` or
+
+       ``locality#*/pool#*/worker-thread#*`` or
+
+       ``locality#*/pool#*/total``
+
+       where:
+
+       ``locality#*`` is defining the :term:`locality` for which the number of
+       new thread objects of all (or one) worker threads should be queried for.
+       The :term:`locality` id (given by the ``*``) is a (zero based) number
+       identifying the :term:`locality`.
+
+       ``pool#*`` is defining the pool for which the number of new thread
+       objects should be queried for. ``total`` refers to all worker threads
+       of the pool.
+
+       ``worker-thread#*`` is defining the worker thread for which the number of
+       new thread objects should be queried for. The worker thread number
+       (given by the ``*``) is a (zero based) number identifying the worker
+       thread. If no pool-name is specified the counter refers to the
+       'default' pool.
+   * * Description
+     * Returns the number of |hpx|-thread objects with their own stack that the
+       queues of the referenced worker thread(s) created, because no cached
+       thread object of the requested stack size could be reused. This
+       includes the objects created when a worker thread starts
+       (``hpx.thread_queue.init_threads_count`` per queue). Stackless threads
+       are not counted. All schedulers of |hpx| count these except
+       ``shared-priority``, which reports 0, as do schedulers defined by the
+       user. The counts are kept per queue, and a reset sets the counts of all
+       queues of the instance to 0, also for the other instances that include
+       them: a worker thread's queues are part of its pool's and the
+       locality's ``total``, and in the schedulers with priority queues the
+       instance of a pool's last worker thread includes the pool's one low
+       priority queue. This counter is available only if the configuration
+       time constant ``HPX_WITH_THREAD_CUMULATIVE_COUNTS`` is set to ``ON``
+       (default: ``ON``).
+
+.. list-table:: Thread manager performance counter ``/threads/count/stack-cache-overflows``
+   :widths: 20 80
+
+   * * Counter type
+     * ``/threads/count/stack-cache-overflows``
+   * * Counter instance formatting
+     * ``locality#*/total`` or
+
+       ``locality#*/worker-thread#*`` or
+
+       ``locality#*/pool#*/worker-thread#*`` or
+
+       ``locality#*/pool#*/total``
+
+       where:
+
+       ``locality#*`` is defining the :term:`locality` for which the number of
+       thread objects freed by all (or one) worker threads should be queried
+       for. The :term:`locality` id (given by the ``*``) is a (zero based)
+       number identifying the :term:`locality`.
+
+       ``pool#*`` is defining the pool for which the number of freed thread
+       objects should be queried for. ``total`` refers to all worker threads
+       of the pool.
+
+       ``worker-thread#*`` is defining the worker thread for which the number of
+       freed thread objects should be queried for. The worker thread number
+       (given by the ``*``) is a (zero based) number identifying the worker
+       thread. If no pool-name is specified the counter refers to the
+       'default' pool.
+   * * Description
+     * Returns the number of terminated |hpx|-thread objects with their own
+       stack that the queues of the referenced worker thread(s) freed, together
+       with their stack, because the cache for their stack size already held
+       ``hpx.thread_queue.cached_threads_count`` objects (default: 1000, per
+       queue and stack size). The cached objects that are freed when the
+       runtime shuts down are not counted. A large value means that more
+       threads end at once than the cache holds, and the stacks of the others
+       have to be created again. The same schedulers count these as
+       ``/threads/count/stack-allocations``, a reset affects the same queues,
+       and it is available only if ``HPX_WITH_THREAD_CUMULATIVE_COUNTS`` is set
+       to ``ON`` (default: ``ON``).
 
 .. list-table:: Thread manager performance counter ``/threads/count/stolen-from-pending``
    :widths: 20 80
@@ -3099,6 +3227,72 @@ system and application performance.
         :term:`locality` (in bytes). This counter is available on Linux and
         Windows systems only.
 
+.. _power_sensor_counter:
+
+.. list-table:: General performance counter ``/sensors/power``
+   :widths: 20 80
+
+   * * Counter type
+     * ``/sensors/power``
+   * * Counter instance formatting
+     * ``locality#*/total``
+
+       where:
+
+       ``*`` is the :term:`locality` id of the :term:`locality` the device
+       belongs to. The :term:`locality` id is a (zero based) number identifying
+       the :term:`locality`.
+   * * Parameters
+     * The name of the device, as in the file ``name`` of its directory in
+       ``/sys/class/hwmon``, for example ``amdgpu``. If several devices have
+       the same name, use the name of the directory, for example ``hwmon3``.
+   * * Description
+     * Returns the power the device uses (in microwatts), if its driver tells
+       it in ``power1_input`` or ``power1_average``. How often the value changes
+       and what it covers depend on the device.
+       Each query reads the sensor once. If the device doesn't answer within
+       100 ms, the value is reported as invalid. A device can have a limit
+       above which its values can't be right (see
+       :ref:`hpx.sensors <ini_hpx_sensors>`). An unknown device is an error. If
+       the sensor is there, but may not be read, all values are invalid, and
+       the log of |hpx| tells the reason (level ``warning``). This counter is
+       available on Linux only.
+
+.. _energy_sensor_counter:
+
+.. list-table:: General performance counter ``/sensors/energy``
+   :widths: 20 80
+
+   * * Counter type
+     * ``/sensors/energy``
+   * * Counter instance formatting
+     * ``locality#*/total``
+
+       where:
+
+       ``*`` is the :term:`locality` id of the :term:`locality` whose machine is
+       meant. The :term:`locality` id is a (zero based) number identifying the
+       :term:`locality`.
+   * * Parameters
+     * The part of the processors: ``pkg`` (the whole processors, the default),
+       ``cores``, ``gpu`` (the one in the processor), ``ram``, or ``psys`` (the
+       whole platform). Which of them there are depends on the processor.
+   * * Description
+     * Returns the energy (in microjoules) that all processors of the machine
+       have used since the counter was created or reset. The difference of two
+       values divided by the time between them is the average power, and nothing
+       that happens between two queries is missed. |hpx| keeps the counter under
+       its name, so everybody who uses this name gets the same counter, and a
+       reset is seen by all of them. The processors count the
+       energy of everything that runs on the machine, so if several localities
+       share a machine, only one of them should be asked.
+       The values come from the ``power`` events of Linux' perf, which exist for
+       x86 processors. Reading them needs a value of 0 or less in
+       ``/proc/sys/kernel/perf_event_paranoid``, or root. Where the events are
+       missing or not allowed, all values are invalid, and the log of |hpx|
+       tells the reason once (level ``warning``). This counter is available on
+       Linux only.
+
 .. list-table:: General performance counter ``/runtime/io/read_bytes_issued``
    :widths: 20 80
 
@@ -3375,6 +3569,30 @@ system and application performance.
        second value can be either ``0`` or ``1`` and specifies whether the
        underlying counter should be reset during evaluation ``1`` or not ``0``.
        The default value is ``0``.
+
+.. list-table:: Performance counter ``/statistics/percentile``
+   :widths: 20 80
+
+   * * Counter type
+     * ``/statistics/percentile``
+   * * Counter instance formatting
+     * Any full performance counter name. The referenced performance counter is
+       queried at fixed time intervals as specified by the first parameter.
+   * * Description
+     * Returns the value that the given percentage of the values queried from
+       the underlying counter (the one specified as the instance name) don't
+       exceed, to within 1 %. For instance, ``99`` tells where the largest
+       percent of the values begins, ``1`` where the smallest percent ends. All
+       values since the start or the last reset of the counter count.
+   * * Parameters
+     * Any parameter will be interpreted as a list of up to three comma
+       separated (integer) values, where the first is the time interval (in
+       milliseconds) at which the underlying counter should be queried. If no
+       value is specified, the counter will assume ``1000`` [ms] as the default.
+       The second value is the percentile, an integer from ``1`` to ``100``.
+       The default value for this is ``99``. The third value can be either ``0``
+       or ``1`` and specifies whether the underlying counter should be reset
+       during evaluation ``1`` or not ``0``. The default value is ``0``.
 
 .. list-table:: Performance counter ``/statistics/max``
    :widths: 20 80

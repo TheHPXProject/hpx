@@ -429,16 +429,24 @@ void test_unique_copy_predicate_calls(ExPolicy policy, IteratorTag)
         std::begin(dest_res), result.base(), std::begin(dest_sol), solution));
 }
 
+// Kept out of test_unique_copy(): GCC 16 mixes up the vectors of both tests
+// when it inlines them into one function and reports them as uninitialized.
+template <typename IteratorTag>
+void test_unique_copy_predicate_calls()
+{
+    using namespace hpx::execution;
+
+    test_unique_copy_predicate_calls(seq, IteratorTag());
+    test_unique_copy_predicate_calls(par, IteratorTag());
+    test_unique_copy_predicate_calls(par_unseq, IteratorTag());
+}
+
 template <typename IteratorTag>
 void test_unique_copy()
 {
     using namespace hpx::execution;
 
     int rand_base = std::rand();
-
-    test_unique_copy_predicate_calls(seq, IteratorTag());
-    test_unique_copy_predicate_calls(par, IteratorTag());
-    test_unique_copy_predicate_calls(par_unseq, IteratorTag());
 
     ////////// Test cases for 'int' type.
     test_unique_copy(

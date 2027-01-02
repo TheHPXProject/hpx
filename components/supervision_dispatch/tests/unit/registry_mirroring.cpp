@@ -56,6 +56,47 @@ void reset_shared_shadow_state()
     HPX_TEST(!ec);
 }
 
+// Waits until the observer join() registered for peer_target (see
+// register_observers() in registry_server.cpp) has mirrored the peer's current
+// state into this locality's shadow of it, i.e. until the shadow exists and is
+// open at epoch. Returns whether it did so in time.
+//
+// join() doesn't wait for that: register_observer() returns without waiting
+// for the initial notification of the new observer, which carries the peer's
+// state (it might never be answered if the observer's locality dies). The
+// observer mirrors it when it arrives, opening the shadow's epoch with
+// event::started. A test that publishes into the shadow before that publishes
+// into a shadow that doesn't exist yet (or is still at an older epoch), and a
+// publication other than event::started is rejected then, as it would open a
+// new epoch (bad_parameter, "a new epoch must begin with a started event").
+bool wait_for_mirrored_shadow(
+    hpx::id_type const& peer_target, std::uint64_t const epoch)
+{
+    auto const is_mirrored = [&] {
+        // query_state() doesn't throw for a target without any local state:
+        // it returns event::unknown and sets the state's ec instead.
+        auto const state = hpx::supervision::query_state(peer_target);
+        return !state.ec &&
+            state.last_event != hpx::supervision::event::unknown &&
+            state.epoch >= epoch;
+    };
+
+    auto const deadline =
+        std::chrono::steady_clock::now() + test_mirroring_timeout;
+    while (!is_mirrored())
+    {
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            return is_mirrored();
+        }
+
+        // sleep instead of yielding: the mirroring needs a parcel from the
+        // peer, which this locality's only worker thread has to receive
+        hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
+}
+
 // Test A: same-locality mirroring completes without recursion/hang.
 //
 // Joins `here` against itself -- i.e. peer_locality == here, exactly the
@@ -75,8 +116,10 @@ void test_same_locality_mirroring_completes_without_recursion()
     hpx::id_type const& here = hpx::find_here();
     hpx::supervision::registry const r(here);
 
-    auto const [target, join_epoch] = r.join(hpx::launch::sync, here);
-    HPX_TEST_EQ(target, here);
+    hpx::supervision::joined_peer const joined =
+        r.join(hpx::launch::sync, here);
+    HPX_TEST_EQ(joined.target, here);
+    std::uint64_t const join_epoch = joined.join_epoch;
 
     hpx::future<void> f = hpx::async([here, join_epoch]() {
         hpx::supervision::publish_event(
@@ -99,7 +142,7 @@ void test_same_locality_mirroring_completes_without_recursion()
     // Surface any publish_event failure instead of discarding it.
     HPX_TEST_NO_THROW(f.get());
 
-    auto const shadow_state = hpx::supervision::query_state(target);
+    auto const shadow_state = hpx::supervision::query_state(joined.target);
     HPX_TEST(shadow_state.last_event == hpx::supervision::event::completed);
 }
 
@@ -127,8 +170,14 @@ void test_cross_locality_sequence_number_increasing(
 
     for (int i = 0; i != num_events; ++i)
     {
-        hpx::supervision::publish_event(
-            peer_locality, hpx::supervision::event::running, peer.join_epoch);
+        // Report a rejected publication as a test failure: an exception
+        // escaping hpx_main() here would leave the other locality waiting in
+        // the barrier at the end of hpx_main() forever, i.e. turn a failure
+        // into a hang.
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        hpx::supervision::publish_event(peer_locality,
+            hpx::supervision::event::running, peer.join_epoch, ec);
+        HPX_TEST(!ec);
 
         // The mirroring observer callback (see register_observers() in
         // registry_server.cpp) runs asynchronously with respect to this
@@ -203,8 +252,18 @@ void test_fresh_join_nonzero_peer_epoch_mirrors_running(
     // (which stays at 0 for a never-before-seen shadow).
     HPX_TEST_EQ(peer.join_epoch, peer_epoch);
 
+    // join() returns before the peer's state has been mirrored here, see
+    // wait_for_mirrored_shadow(). Publishing `running` before the mirroring
+    // opened the shadow's epoch would be rejected as an illegal new-epoch
+    // opening, which is exactly what this test must not provoke on its own.
+    HPX_TEST(wait_for_mirrored_shadow(peer.target, peer.join_epoch));
+
+    // See test_cross_locality_sequence_number_increasing() for why a rejected
+    // publication is reported through ec instead of an exception.
+    hpx::error_code ec(hpx::throwmode::lightweight);
     hpx::supervision::publish_event(
-        peer_locality, hpx::supervision::event::running, peer.join_epoch);
+        peer_locality, hpx::supervision::event::running, peer.join_epoch, ec);
+    HPX_TEST(!ec);
 
     auto const deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(5);

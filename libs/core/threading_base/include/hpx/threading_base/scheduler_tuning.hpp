@@ -6,7 +6,8 @@
 
 /// \file scheduler_tuning.hpp
 /// \brief The settings a scheduler reads where it makes its decisions, and
-///        the interface of the tuners that may change them.
+///        the tuners that may change them: a scheduler_tuner made of parts
+///        (scheduler_tuner_part) that can be combined in any order.
 
 #pragma once
 
@@ -26,6 +27,7 @@
 #include <chrono>
 #include <concepts>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -266,67 +268,148 @@ namespace hpx::threads::policies {
         std::vector<util::aligned_line_data<worker_values>> values_;
     };
 
-    /// A tuner decides the values of the tunable settings of a scheduler (see
-    /// scheduler_tuning_parameters). It is selected per thread pool by name
-    /// with the configuration entry hpx.scheduler_tuner (see
-    /// register_scheduler_tuner). The default tuner, "static", keeps the values
-    /// the settings were configured with.
-    HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT scheduler_tuner
+    /// One part of the tuner of a scheduler (see scheduler_tuner): it decides
+    /// some of the tunable settings (see scheduler_tuning_parameters), or only
+    /// looks at what the scheduler did (as the part that records). The parts
+    /// of a tuner write disjoint settings and, in an update, read only the
+    /// counters and their own settings, never what another part decided in
+    /// the same update. So they can be combined in any order. A part is
+    /// registered under a name (see register_scheduler_tuner_part) and
+    /// selected per thread pool with the configuration entry
+    /// hpx.scheduler_tuner.
+    HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT scheduler_tuner_part
     {
     public:
-        scheduler_tuner() = default;
-        scheduler_tuner(scheduler_tuner const&) = delete;
-        scheduler_tuner(scheduler_tuner&&) = delete;
-        scheduler_tuner& operator=(scheduler_tuner const&) = delete;
-        scheduler_tuner& operator=(scheduler_tuner&&) = delete;
+        scheduler_tuner_part() = default;
 
-        virtual ~scheduler_tuner();
+        scheduler_tuner_part(scheduler_tuner_part const&) = delete;
+        scheduler_tuner_part(scheduler_tuner_part&&) = delete;
+        scheduler_tuner_part& operator=(scheduler_tuner_part const&) = delete;
+        scheduler_tuner_part& operator=(scheduler_tuner_part&&) = delete;
+
+        virtual ~scheduler_tuner_part();
+
+        /// The name the part is registered under, for messages.
+        [[nodiscard]] virtual std::string_view name() const noexcept = 0;
+
+        /// The names of the settings the part writes (see
+        /// tuning_parameter_info::name). Two parts of a tuner can't write
+        /// the same setting. A setting the scheduler doesn't have is left
+        /// alone by the part (see attach).
+        [[nodiscard]] virtual std::span<std::string_view const> settings()
+            const noexcept = 0;
 
         /// Called once the scheduler has registered its settings, before its
-        /// workers start.
-        virtual void attach(scheduler_tuning_parameters& parameters) = 0;
+        /// workers start: the part finds the settings it writes, and leaves
+        /// out those the scheduler doesn't have.
+        virtual void attach(scheduler_tuning_parameters& /*parameters*/) {}
 
-        /// How often update is called while the scheduler's pool runs. Zero,
-        /// the default, means never: the scheduler then runs no thread for its
-        /// tuner.
-        [[nodiscard]] virtual std::chrono::milliseconds update_period() const
+        /// How often the part wants to decide, asked after attach. Zero,
+        /// the default, means never: its update isn't called, its
+        /// after_update is if another part gives the tuner an update period.
+        [[nodiscard]] virtual std::chrono::milliseconds period() const
         {
             return std::chrono::milliseconds(0);
         }
 
-        /// Called every update_period while the workers of the scheduler's
-        /// pool run (not while the pool is suspended or stopped). The
-        /// tuner reads what the scheduler did (counters, written while it
-        /// reads them, so approximate) and may change the settings in
-        /// response. A worker of the pool calls it on its OS thread, in a
-        /// round of its scheduling loop (see
-        /// scheduler_base::add_polling_function): it has to be short and must
-        /// not block or suspend (anything that blocks, such as writing to a
-        /// file, belongs on an I/O thread), and it isn't called while all
-        /// workers sleep. One update runs at a time. Does nothing by
-        /// default.
+        /// Called every period while the workers of the scheduler's pool
+        /// run (see scheduler_tuner::update). The part reads what the
+        /// scheduler did (counters, written while it reads them, so
+        /// approximate) and may change its settings in response. It runs on a
+        /// worker of the pool, in a round of its scheduling loop: it has to be
+        /// short and must not block or suspend (anything that blocks, such as
+        /// writing to a file, belongs on an I/O thread).
         virtual void update(scheduler_tuning_counters const& /*counters*/,
             scheduler_tuning_parameters& /*parameters*/)
         {
         }
 
-        /// Whether this tuner records what it decided (see recorded). Asked
-        /// once, when the tuner is created with hpx.scheduler_tuner.record
-        /// set (see create_scheduler_tuner).
-        [[nodiscard]] virtual bool records() const noexcept
+        /// Called after every update of the tuner, once all parts have
+        /// decided: the settings are final here. For parts that look at what
+        /// was decided, such as the one that records. Under the same
+        /// conditions as update.
+        virtual void after_update(scheduler_tuning_counters const& /*counters*/,
+            scheduler_tuning_parameters const& /*parameters*/)
         {
-            return false;
         }
     };
 
-    /// The default tuner ("static"): keeps the values the settings were
-    /// configured with, and has no update period. It can be the base of
-    /// mixins that add to a tuner (see recorded).
-    HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT static_tuner
-      : public scheduler_tuner
+    /// The tuner of a scheduler: its parts (see scheduler_tuner_part), in no
+    /// particular order. A tuner without parts keeps the values the settings
+    /// were configured with ("static", the default). Its update period is the
+    /// shortest period of its parts; a part with a longer one decides every
+    /// n-th update, the nearest whole number of updates to its period (the
+    /// counters only grow, so a part that reads them less often misses
+    /// nothing). After the parts' updates every part's after_update is
+    /// called.
+    HPX_CXX_CORE_EXPORT class HPX_CORE_EXPORT scheduler_tuner final
     {
     public:
-        void attach(scheduler_tuning_parameters& parameters) override;
+        /// Throws hpx::exception (bad_parameter) if two parts write the same
+        /// setting.
+        explicit scheduler_tuner(
+            std::vector<std::unique_ptr<scheduler_tuner_part>> parts = {});
+
+        scheduler_tuner(scheduler_tuner const&) = delete;
+        scheduler_tuner(scheduler_tuner&&) = delete;
+        scheduler_tuner& operator=(scheduler_tuner const&) = delete;
+        scheduler_tuner& operator=(scheduler_tuner&&) = delete;
+
+        ~scheduler_tuner();
+
+        /// Called once the scheduler has registered its settings, before its
+        /// workers start: attaches the parts, then fixes the update period.
+        void attach(scheduler_tuning_parameters& parameters);
+
+        /// How often update is called while the scheduler's pool runs. Zero
+        /// means never: the scheduler then runs no thread for its tuner.
+        [[nodiscard]] std::chrono::milliseconds update_period() const noexcept
+        {
+            return period_;
+        }
+
+        /// Called every update_period while the workers of the scheduler's
+        /// pool run (not while the pool is suspended or stopped), on a worker
+        /// of the pool in a round of its scheduling loop (see
+        /// scheduler_base::add_polling_function), and not while all workers
+        /// sleep. One update runs at a time. Calls the update of each part
+        /// that is due, then every part's after_update.
+        void update(scheduler_tuning_counters const& counters,
+            scheduler_tuning_parameters& parameters);
+
+        /// The parts of this tuner.
+        [[nodiscard]] std::span<std::unique_ptr<scheduler_tuner_part> const>
+        parts() const noexcept
+        {
+            return parts_;
+        }
+
+        /// The part of the given type, for tools that look at what it
+        /// decided; nullptr if the tuner has none.
+        template <typename Part>
+        [[nodiscard]] Part const* find() const noexcept
+        {
+            auto const it = std::find_if(
+                parts_.begin(), parts_.end(), [](auto const& part) {
+                    return dynamic_cast<Part const*>(part.get()) != nullptr;
+                });
+            return it == parts_.end() ? nullptr :
+                                        dynamic_cast<Part const*>(it->get());
+        }
+
+    private:
+        std::vector<std::unique_ptr<scheduler_tuner_part>> parts_;
+
+        // per part with a period: the updates of the tuner per update of the
+        // part, and the updates since its last one
+        struct due
+        {
+            scheduler_tuner_part* part;
+            std::uint64_t every;
+            std::uint64_t count;
+        };
+        std::vector<due> due_;
+        std::chrono::milliseconds period_{0};
     };
 
     /// What a tuner can find out when it is created: the pool whose scheduler
@@ -356,27 +439,41 @@ namespace hpx::threads::policies {
         }
     };
 
-    /// Creates a tuner for the given context.
-    HPX_CXX_CORE_EXPORT using scheduler_tuner_factory =
-        hpx::function<std::unique_ptr<scheduler_tuner>(
+    /// Creates a tuner part for the given context.
+    HPX_CXX_CORE_EXPORT using scheduler_tuner_part_factory =
+        hpx::function<std::unique_ptr<scheduler_tuner_part>(
             scheduler_tuner_context const&)>;
 
-    /// Make a tuner available under the given name, for use with the
-    /// configuration entry hpx.scheduler_tuner. Register tuners before the
-    /// runtime is started. A tuner registered under an existing name replaces
+    /// Make a tuner part available under the given name, for use with the
+    /// configuration entry hpx.scheduler_tuner. Register parts before the
+    /// runtime is started. A part registered under an existing name replaces
     /// the earlier one.
-    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void register_scheduler_tuner(
-        std::string const& name, scheduler_tuner_factory factory);
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void register_scheduler_tuner_part(
+        std::string const& name, scheduler_tuner_part_factory factory);
 
-    /// Create the tuner registered under the given name for the given
-    /// context ("static", "recording" and "adaptive-spin" are always
-    /// available). If the context has the entry hpx.scheduler_tuner.record,
-    /// the factory has to return a tuner that records (see
-    /// make_scheduler_tuner). Throws hpx::exception (bad_parameter) for an
-    /// unknown name, a file that can't be opened, or a tuner that doesn't
-    /// record although record is set.
+    /// The names of the parts in the given comma separated list (see
+    /// hpx.scheduler_tuner), without the blanks around them, in their order;
+    /// empty names and "static" are left out. The views refer to names.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::vector<std::string_view>
+    scheduler_tuner_part_names(std::string_view names);
+
+    /// The tuner that names the rows of the idle tuning table
+    /// (hpx.idle_tuning.<scheduler>.<tuner>) of the tuned scheduler for the
+    /// given list of parts (see hpx.scheduler_tuner): "adaptive-spin" if it
+    /// is one of the parts, whatever the others, "static" otherwise.
+    HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::string idle_tuning_tuner(
+        std::string_view names);
+
+    /// Create the tuner with the parts named in the given comma separated
+    /// list, in any order, for the given context ("static" or an empty list:
+    /// no part; "adaptive-spin", "record" and "null" are always available).
+    /// If the context has the entry hpx.scheduler_tuner.record, the part
+    /// "record" is added if the list doesn't name it. Throws hpx::exception
+    /// (bad_parameter) for an unknown name, a name listed twice, two parts
+    /// that write the same setting, an invalid entry of a part, or a file
+    /// that can't be opened.
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT std::unique_ptr<scheduler_tuner>
-    create_scheduler_tuner(std::string const& name,
+    create_scheduler_tuner(std::string_view names,
         scheduler_tuner_context const& context = scheduler_tuner_context{});
 }    // namespace hpx::threads::policies
 

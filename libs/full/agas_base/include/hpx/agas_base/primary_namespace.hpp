@@ -21,6 +21,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <memory>
+#include <optional>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -63,6 +64,12 @@ namespace hpx::agas {
         hpx::future<std::pair<hpx::id_type, naming::address>> begin_migration(
             naming::gid_type const& id);
         bool end_migration(naming::gid_type const& id);
+        bool end_migration(naming::gid_type const& id, gva const& g,
+            naming::gid_type const& locality);
+
+        // end the migrations started by the given (lost) locality on this
+        // locality's instance
+        void end_migrations_of_locality(std::uint32_t locality_id);
 
         bool bind_gid(gva const& g, naming::gid_type const& id,
             naming::gid_type const& locality);
@@ -76,6 +83,11 @@ namespace hpx::agas {
 #endif
 
         resolved_type resolve_gid(naming::gid_type const& id);
+
+        // As resolve_gid, but returns nothing instead of waiting if the
+        // object is being migrated.
+        std::optional<resolved_type> try_resolve_gid(
+            naming::gid_type const& id);
         hpx::future_or_value<resolved_type> resolve_full(naming::gid_type id);
 
         hpx::future_or_value<id_type> colocate(naming::gid_type id);

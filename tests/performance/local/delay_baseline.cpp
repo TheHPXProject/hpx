@@ -52,7 +52,7 @@ std::string format_build_date()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-void print_results(variables_map& vm, double sum_, double mean_)
+void print_results(variables_map&, double, double mean_)
 {
     if (header)
     {

@@ -19,15 +19,20 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/synchronization.hpp>
 
-#include <algorithm>
+#include <hpx/config.hpp>
+
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 namespace hpx::resiliency::experimental {
 
     ///////////////////////////////////////////////////////////////////////////
+    /// Executes work with replay and validates the results.
     HPX_CXX_CORE_EXPORT template <typename BaseExecutor, typename Validate>
     class replay_executor
     {

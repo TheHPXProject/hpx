@@ -7,13 +7,15 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/serialization/binary_filter.hpp>
+#include <hpx/serialization/detail/copy_serialized_data.hpp>
 #include <hpx/serialization/serialization_fwd.hpp>
 
 #include <cstddef>
-#include <cstdint>
-#include <cstring>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <iterator>
+#include <memory>
 #include <type_traits>
 #endif
 
@@ -63,40 +65,15 @@ namespace hpx::traits {
         static constexpr void reset(Container& /* cont */) noexcept {}
     };
 
-    ///////////////////////////////////////////////////////////////////////
     namespace detail {
 
-        constexpr void copy_serialized_data(
-            void* dest, void const* address, std::size_t const count) noexcept
-        {
-            switch (count)
-            {
-            case 16:
-                std::memcpy(dest, address, 16);
-                break;
-
-            case 8:
-                std::memcpy(dest, address, 8);
-                break;
-
-            case 4:
-                std::memcpy(dest, address, 4);    // -V112
-                break;
-
-            case 2:
-                std::memcpy(dest, address, 2);
-                break;
-
-            case 1:
-                *static_cast<std::uint8_t*>(dest) =
-                    *static_cast<std::uint8_t const*>(address);
-                break;
-
-            default:
-                std::memcpy(dest, address, count);
-                break;
-            }
-        }
+        // A container that holds its bytes in contiguous memory
+        HPX_CXX_CORE_EXPORT template <typename Container>
+        concept contiguous_byte_container =
+            std::contiguous_iterator<typename Container::iterator> &&
+            sizeof(std::iter_value_t<typename Container::iterator>) == 1 &&
+            std::is_trivially_copyable_v<
+                std::iter_value_t<typename Container::iterator>>;
     }    // namespace detail
 
     HPX_CXX_CORE_EXPORT template <typename Container>
@@ -113,11 +90,22 @@ namespace hpx::traits {
             return cont.resize(cont.size() + count);
         }
 
+        // the memory of a container of bytes, which the archive writes to
+        // directly (see serialization::detail::buffer_window)
+        [[nodiscard]] static char* direct_write_data(Container& cont) noexcept
+            requires(detail::contiguous_byte_container<Container>)
+        {
+            // the elements are bytes (char, unsigned char or std::byte), so
+            // char may access their memory
+            return reinterpret_cast<char*>(std::to_address(cont.begin()));
+        }
+
         HPX_FORCEINLINE static void write(Container& cont,
             std::size_t const count, std::size_t const current,
             void const* address) noexcept
         {
-            detail::copy_serialized_data(&cont[current], address, count);
+            serialization::detail::copy_serialized_data(
+                &cont[current], address, count);
         }
 
         static bool flush(serialization::binary_filter* filter, Container& cont,
@@ -128,11 +116,24 @@ namespace hpx::traits {
         }
 
         // functions related to input operations
+
+        // the memory of a container of bytes, which the archive reads from
+        // directly (see serialization::detail::buffer_window)
+        [[nodiscard]] static char const* direct_read_data(
+            Container const& cont) noexcept
+            requires(detail::contiguous_byte_container<Container>)
+        {
+            // the elements are bytes (char, unsigned char or std::byte), so
+            // char may access their memory
+            return reinterpret_cast<char const*>(std::to_address(cont.begin()));
+        }
+
         HPX_FORCEINLINE static void read(Container const& cont,
             std::size_t const count, std::size_t const current,
             void* address) noexcept
         {
-            detail::copy_serialized_data(address, &cont[current], count);
+            serialization::detail::copy_serialized_data(
+                address, &cont[current], count);
         }
 
         static std::size_t init_data(Container const& cont,

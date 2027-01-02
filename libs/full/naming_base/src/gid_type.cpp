@@ -122,12 +122,12 @@ namespace hpx::naming {
     void save(
         serialization::output_archive& ar, gid_type const& gid, unsigned int)
     {
-        ar << gid.id_msb_ << gid.id_lsb_;
+        serialization::detail::serialize_as_block(ar, gid.id_msb_, gid.id_lsb_);
     }
 
     void load(serialization::input_archive& ar, gid_type& gid, unsigned int)
     {
-        ar >> gid.id_msb_ >> gid.id_lsb_;
+        serialization::detail::serialize_as_block(ar, gid.id_msb_, gid.id_lsb_);
 
         // strip lock-bit upon receive
         gid.id_msb_ &= ~gid_type::is_locked_mask;

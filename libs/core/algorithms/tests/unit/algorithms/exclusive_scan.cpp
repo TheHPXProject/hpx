@@ -9,7 +9,9 @@
 #include <hpx/modules/testing.hpp>
 #include <hpx/numeric.hpp>
 
+#include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <numeric>
@@ -41,7 +43,7 @@ void exclusive_scan_benchmark()
 
         // verify values
         std::vector<double> e(c.size());
-        hpx::parallel::detail::sequential_exclusive_scan(
+        hpx::parallel::detail::scalar_exclusive_scan(
             std::begin(c), std::end(c), std::begin(e), val, op);
 
         bool ok = std::equal(std::begin(d), std::end(d), std::begin(e));
@@ -77,7 +79,7 @@ void test_exclusive_scan1(IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_exclusive_scan(
+    hpx::parallel::detail::scalar_exclusive_scan(
         std::begin(c), std::end(c), std::begin(e), val, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -110,7 +112,7 @@ void test_exclusive_scan1(ExPolicy policy, IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_exclusive_scan(
+    hpx::parallel::detail::scalar_exclusive_scan(
         std::begin(c), std::end(c), std::begin(e), val, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -141,7 +143,7 @@ void test_exclusive_scan1_async(ExPolicy p, IteratorTag)
 
     // verify values
     std::vector<std::size_t> e(c.size());
-    hpx::parallel::detail::sequential_exclusive_scan(
+    hpx::parallel::detail::scalar_exclusive_scan(
         std::begin(c), std::end(c), std::begin(e), val, op);
 
     HPX_TEST(std::equal(std::begin(d), std::end(d), std::begin(e)));
@@ -174,6 +176,77 @@ void exclusive_scan_test1()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+template <typename T>
+void test_exclusive_scan_integral_promotion()
+{
+    std::vector<T> in(2049, T(1));
+    std::vector<T> out(in.size());
+    std::vector<T> expected(in.size());
+
+#if defined(HPX_HAVE_CXX17_STD_SCAN_ALGORITHMS)
+    std::exclusive_scan(
+        in.begin(), in.end(), expected.begin(), T(0), std::plus<>{});
+#else
+    hpx::parallel::detail::scalar_exclusive_scan(
+        in.begin(), in.end(), expected.begin(), T(0), std::plus<>{});
+#endif
+
+    hpx::exclusive_scan(hpx::execution::par, in.begin(), in.end(), out.begin(),
+        T(0), std::plus<>{});
+    HPX_TEST(std::equal(out.begin(), out.end(), expected.begin()));
+
+    std::fill(out.begin(), out.end(), T(0));
+    hpx::exclusive_scan(hpx::execution::par.with(
+                            hpx::execution::experimental::auto_chunk_size()),
+        in.begin(), in.end(), out.begin(), T(0), std::plus<>{});
+    HPX_TEST(std::equal(out.begin(), out.end(), expected.begin()));
+
+    std::fill(out.begin(), out.end(), T(0));
+    hpx::exclusive_scan(hpx::execution::par(hpx::execution::task), in.begin(),
+        in.end(), out.begin(), T(0), std::plus<>{})
+        .get();
+    HPX_TEST(std::equal(out.begin(), out.end(), expected.begin()));
+}
+
+void exclusive_scan_promotion_and_mixed_types_test()
+{
+    test_exclusive_scan_integral_promotion<char>();
+    test_exclusive_scan_integral_promotion<signed char>();
+    test_exclusive_scan_integral_promotion<unsigned char>();
+    test_exclusive_scan_integral_promotion<short>();
+    test_exclusive_scan_integral_promotion<unsigned short>();
+
+    // Mixed input/output/init types (e.g. int -> float)
+    std::vector<int> in(2049, 1);
+    std::vector<float> out(in.size());
+    std::vector<float> expected(in.size());
+
+#if defined(HPX_HAVE_CXX17_STD_SCAN_ALGORITHMS)
+    std::exclusive_scan(
+        in.begin(), in.end(), expected.begin(), 2, std::plus<>{});
+#else
+    hpx::parallel::detail::scalar_exclusive_scan(
+        in.begin(), in.end(), expected.begin(), 2, std::plus<>{});
+#endif
+
+    hpx::exclusive_scan(hpx::execution::par, in.begin(), in.end(), out.begin(),
+        2, std::plus<>{});
+    HPX_TEST(std::equal(out.begin(), out.end(), expected.begin()));
+
+    std::fill(out.begin(), out.end(), 0.0f);
+    hpx::exclusive_scan(hpx::execution::par.with(
+                            hpx::execution::experimental::auto_chunk_size()),
+        in.begin(), in.end(), out.begin(), 2, std::plus<>{});
+    HPX_TEST(std::equal(out.begin(), out.end(), expected.begin()));
+
+    std::fill(out.begin(), out.end(), 0.0f);
+    hpx::exclusive_scan(hpx::execution::par(hpx::execution::task), in.begin(),
+        in.end(), out.begin(), 2, std::plus<>{})
+        .get();
+    HPX_TEST(std::equal(out.begin(), out.end(), expected.begin()));
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -184,6 +257,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::srand(seed);
 
     exclusive_scan_test1();
+    exclusive_scan_promotion_and_mixed_types_test();
     exclusive_scan_benchmark();
 
     return hpx::local::finalize();

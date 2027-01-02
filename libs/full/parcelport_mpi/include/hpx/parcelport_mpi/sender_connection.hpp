@@ -36,8 +36,9 @@ namespace hpx::parcelset::policies::mpi {
     struct sender;
     struct sender_connection;
 
-    int acquire_tag(sender*) noexcept;
-    void add_connection(sender*, std::shared_ptr<sender_connection> const&);
+    HPX_EXPORT int acquire_tag(sender*) noexcept;
+    HPX_EXPORT void add_connection(
+        sender*, std::shared_ptr<sender_connection> const&);
 
     struct sender_connection
       : parcelset::parcelport_connection<sender_connection>
@@ -79,6 +80,23 @@ namespace hpx::parcelset::policies::mpi {
         {
         }
 
+        // Prepare a connection whose last send has completed for another
+        // send to the same destination (sender::send_immediate reuses its
+        // connections). The header buffer keeps its capacity.
+        void reuse(bool enable_ack_handshakes) noexcept
+        {
+            HPX_ASSERT(state_ == connection_state::initialized);
+            HPX_ASSERT(request_ptr_ == nullptr && !handler_);
+
+            needs_ack_handshake_ = enable_ack_handshakes;
+            ack_ = 0;
+        }
+
+        constexpr int destination_rank() const noexcept
+        {
+            return dst_;
+        }
+
         constexpr parcelset::locality const& destination() const noexcept
         {
             return there_;
@@ -89,16 +107,18 @@ namespace hpx::parcelset::policies::mpi {
         {
         }
 
-        constexpr int ack_tag() const noexcept
+        int ack_tag() const noexcept
         {
-            return static_cast<int>(tag_ | util::mpi_environment::MPI_ACK_TAG);
+            return tag_ | util::mpi_environment::MPI_ACK_TAG;
         }
 
         using handler_type = hpx::move_only_function<void(error_code const&)>;
         using post_handler_type = hpx::move_only_function<void(
             error_code const&, parcelset::locality const&,
             std::shared_ptr<sender_connection>)>;
-        void async_write(
+        // Returns whether the send has completed already; if not, the
+        // connection is added to the sender, which completes it.
+        bool async_write(
             handler_type&& handler, post_handler_type&& parcel_postprocess)
         {
             HPX_ASSERT(!handler_);
@@ -111,8 +131,9 @@ namespace hpx::parcelset::policies::mpi {
             request_ptr_ = nullptr;
             chunks_idx_ = 0;
             tag_ = acquire_tag(sender_);
-            header_buffer.resize(header::get_header_size(
-                buffer_, pp_->get_zero_copy_serialization_threshold()));
+            header_buffer.resize(header::get_header_size(buffer_,
+                header::get_max_header_size(
+                    pp_->get_zero_copy_serialization_threshold())));
 
             header_ =
                 header(buffer_, header_buffer.data(), header_buffer.size());
@@ -128,14 +149,14 @@ namespace hpx::parcelset::policies::mpi {
             {
                 postprocess_handler_ = HPX_MOVE(parcel_postprocess);
                 add_connection(sender_, shared_from_this());
+                return false;
             }
-            else
-            {
-                HPX_ASSERT(!handler_);
-                error_code ec;
-                if (parcel_postprocess)
-                    parcel_postprocess(ec, there_, shared_from_this());
-            }
+
+            HPX_ASSERT(!handler_);
+            error_code ec;
+            if (parcel_postprocess)
+                parcel_postprocess(ec, there_, shared_from_this());
+            return true;
         }
 
         bool send()
@@ -356,6 +377,28 @@ namespace hpx::parcelset::policies::mpi {
 
             state_ = connection_state::initialized;
             return true;
+        }
+
+        // Take the handler that returns this connection to the parcelport,
+        // for a message that the parcelport doesn't wait for anymore.
+        post_handler_type take_postprocess_handler() noexcept
+        {
+            post_handler_type handler;
+            std::swap(handler, postprocess_handler_);
+            return handler;
+        }
+
+        // MPI won't complete the pending request of this connection anymore.
+        // The memory it refers to must be kept nevertheless.
+        void cancel_request() noexcept
+        {
+            if (request_ptr_ != nullptr)
+            {
+                util::mpi_environment::scoped_lock l;
+                MPI_Cancel(request_ptr_);
+                MPI_Request_free(request_ptr_);
+                request_ptr_ = nullptr;
+            }
         }
 
         bool request_done()

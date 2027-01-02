@@ -270,6 +270,24 @@ namespace hpx::threads::policies {
         }
 
         // ------------------------------------------------------------
+        // Release up to max_count dirty stacks (hpx.stacks.unbind_on_reset=3)
+        // of the free lists of the calling worker's queue holder, the one
+        // cleanup_terminated cleans.
+        std::size_t release_dirty_stacks(
+            std::size_t /* num_thread */, std::size_t max_count) override
+        {
+            std::size_t local_num = local_thread_number();
+            HPX_ASSERT(local_num < num_workers_);
+
+            std::size_t const domain_num = d_lookup_[local_num];
+            std::size_t const q_index = q_lookup_[local_num];
+
+            return numa_holder_[domain_num]
+                .thread_queue(q_index)
+                ->release_dirty_stacks(local_num, max_count);
+        }
+
+        // ------------------------------------------------------------
         // create a new thread and schedule it if the initial state is equal to
         // pending
         void create_thread(thread_init_data& data, thread_id_ref_type* thrd,
@@ -587,86 +605,11 @@ namespace hpx::threads::policies {
             return false;
         }
 
-        // True while a bound thread created on this worker has not
-        // terminated. It runs only here, so the worker must not leave its
-        // scheduling loop: a thread being woken is marked pending before it
-        // is queued, and in between neither the suspended threads nor the
-        // queue length show it (see scheduling_loop).
-        bool has_live_bound_threads(std::size_t num_thread)
-        {
-            HPX_ASSERT(num_thread < num_workers_);
-            return numa_holder_[d_lookup_[num_thread]]
-                       .thread_queue(q_lookup_[num_thread])
-                       ->get_live_bound_thread_count() != 0;
-        }
-
-        // Called by the scheduling loop of the last worker to leave during
-        // shutdown while it takes over the work left (see scheduling_loop).
-        // Stealing never takes bound threads, only their owner runs them: move
-        // the bound threads left on the queues of workers that have left their
-        // scheduling loop to the bound queue of this worker. This returns true
-        // if any work was moved.
-        bool take_over_work(std::size_t num_thread)
-        {
-            HPX_ASSERT(num_thread < num_workers_);
-
-            auto const bound_queue = [this](std::size_t i) {
-                return numa_holder_[d_lookup_[i]]
-                    .thread_queue(q_lookup_[i])
-                    ->bp_queue_;
-            };
-
-            thread_queue_type* this_queue = bound_queue(num_thread);
-            std::size_t added = 0;
-            for (std::size_t i = 0; i != num_workers_; ++i)
-            {
-                if (i == num_thread ||
-                    this->get_state(i).load(std::memory_order_relaxed) !=
-                        hpx::state::stopped)
-                {
-                    continue;
-                }
-
-                // staged threads
-                thread_queue_type* q = bound_queue(i);
-                std::size_t n = 0;
-                do
-                {
-                    n = this_queue->add_new(32, q, true);
-                    added += n;
-                } while (n != 0);
-
-                // pending threads
-                while (true)
-                {
-                    threads::thread_id_ref_type thrd;
-                    if (!q->get_next_thread(thrd, false, false))
-                        break;
-                    this_queue->schedule_work(HPX_MOVE(thrd), true);
-                    ++added;
-                }
-            }
-            return added != 0;
-        }
-
         // Return the next thread to be executed, return false if none available
         //
         // Note: this scheduler ignores the running and enable_stealing
         // arguments (here and in wait_or_add_new) and steals as the scheduler
-        // mode says, also while the pool is stopping. That is what lets it
-        // shut down cleanly when work is posted to the queue of a worker that
-        // has already left its scheduling loop: the remaining workers keep
-        // stealing and run it (except for bound threads, which are never
-        // stolen, see take_over_work). The other schedulers stop stealing once
-        // running is false and rely on the last worker to leave taking the
-        // work over (see scheduling_loop and leave_scheduling_loop). If this
-        // scheduler starts to honor running or enable_stealing, it has to
-        // handle that shutdown case differently: the last worker taking over
-        // calls it with running and enable_stealing set to true, and it has to
-        // reach the work on the queues of workers that have left then, or
-        // move it in take_over_work (see scheduling_loop and
-        // local_workrequesting_scheduler). The test shutdown_left_work checks
-        // this case.
+        // mode says.
         bool get_next_thread(std::size_t thread_num, bool running,
             threads::thread_id_ref_type& thrd, bool enable_stealing)
         {

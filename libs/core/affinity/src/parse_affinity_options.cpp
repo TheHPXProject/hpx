@@ -136,8 +136,12 @@ namespace {
 
     auto specs_def = spec % ',';
 
+    // the end of a range is stored negated, which doesn't work for zero
+    auto range_end_zero = '-' >> +x3::lit('0') >> !x3::digit;
+
     auto spec_def =
-            (x3::uint_ >> -(x3::int_))
+            (+x3::lit('0') >> range_end_zero >> x3::attr(bounds_type{0}))
+        |   (x3::uint_ >> !range_end_zero >> -(x3::int_))
         |   partlit("all", bounds_type{spec_type::all_entities()})
         ;
     // clang-format on
@@ -207,54 +211,36 @@ namespace hpx::threads::detail {
                 break;    // we will not get more than 'all'
             }
 
-            if (auto second = first; ++second != last)
-            {
-                if (*second == 0 || *second == spec_type::all_entities())
-                {
-                    // one element only
-                    if (default_last <= static_cast<std::size_t>(*first))
-                    {
-                        result.clear();
-                        HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                            "extract_bounds",
-                            "the resource id given is larger than the "
-                            "number of existing resources");
-                        return result;
-                    }
-                    result.push_back(*first);
-                }
-                else if (*second < 0)
-                {
-                    // all elements between min and -max
-                    if (default_last <= static_cast<std::size_t>(-*second))
-                    {
-                        result.clear();
-                        HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                            "extract_bounds",
-                            "the upper limit given is larger than the "
-                            "number of existing resources");
-                        return result;
-                    }
+            auto second = first;
+            ++second;
 
-                    for (std::int64_t i = *first; i <= -*second; ++i)
-                    {
-                        result.push_back(i);
-                    }
-                }
-                else
+            if (second != last && *second < 0 &&
+                *second != spec_type::all_entities())
+            {
+                // all elements between min and -max
+                if (-*second < *first)
                 {
-                    // just min and max
-                    if (default_last <= static_cast<std::size_t>(*second))
-                    {
-                        result.clear();
-                        HPX_THROWS_IF(ec, hpx::error::bad_parameter,
-                            "extract_bounds",
-                            "the upper limit given is larger than the "
-                            "number of existing resources");
-                        return result;
-                    }
-                    result.push_back(*first);
-                    result.push_back(*second);
+                    result.clear();
+                    HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                        "extract_bounds",
+                        "the lower limit given is larger than the upper "
+                        "limit");
+                    return result;
+                }
+
+                if (default_last <= static_cast<std::size_t>(-*second))
+                {
+                    result.clear();
+                    HPX_THROWS_IF(ec, hpx::error::bad_parameter,
+                        "extract_bounds",
+                        "the upper limit given is larger than the "
+                        "number of existing resources");
+                    return result;
+                }
+
+                for (std::int64_t i = *first; i <= -*second; ++i)
+                {
+                    result.push_back(i);
                 }
                 first = second;
             }
@@ -1005,6 +991,8 @@ namespace hpx::threads::detail {
         std::size_t const num_threads = affinities.size();
 
         check_num_threads(use_process_mask, t, num_threads, ec);
+        if (ec)
+            return;
 
         if (use_process_mask)
         {
@@ -1047,19 +1035,19 @@ namespace hpx::threads::detail {
             core_offset += num_cores_numa[n];
         }
 
-        // how many threads should go on each domain
+        // how many threads should go on each domain, this rounds the running
+        // total as rounding the share of each domain could lose threads
+        std::size_t pus_n = 0;
         std::size_t pus_t2 = 0;
         for (std::size_t n = 0; n < num_numas; ++n)
         {
-            auto temp = static_cast<std::size_t>(
-                std::round(static_cast<double>(num_threads * num_pus_numa[n]) /
+            pus_n += num_pus_numa[n];
+            auto const temp = static_cast<std::size_t>(
+                std::round(static_cast<double>(num_threads * pus_n) /
                     static_cast<double>(pus_t)));
 
-            // due to rounding up, we might have too many threads
-            if ((pus_t2 + temp) > num_threads)
-                temp = num_threads - pus_t2;
-            pus_t2 += temp;
-            num_threads_numa[n] = temp;
+            num_threads_numa[n] = temp - pus_t2;
+            pus_t2 = temp;
 
             // HPX_ASSERT(num_threads_numa[n] <= num_pus_numa[n]);
         }
@@ -1084,7 +1072,7 @@ namespace hpx::threads::detail {
                     ++num_core)
                 {
                     std::size_t const num_core_pus =
-                        t.get_number_of_core_pus(num_core);
+                        t.get_number_of_core_pus(num_core + core_offset);
                     std::size_t pu_index = next_pu_index[num_core];
                     bool use_pu = false;
 

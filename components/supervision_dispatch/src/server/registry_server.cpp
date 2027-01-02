@@ -6,25 +6,34 @@
 
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
+#include <hpx/modules/async_combinators.hpp>
+#include <hpx/modules/components_base.hpp>
+#include <hpx/modules/concurrency.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
+#include <hpx/modules/futures.hpp>
+#include <hpx/modules/logging.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
+#include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/supervision.hpp>
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/type_support.hpp>
 
 #include <hpx/supervision_dispatch/dispatch_api.hpp>
+#include <hpx/supervision_dispatch/registry.hpp>
 #include <hpx/supervision_dispatch/server/registry.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <ostream>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -94,6 +103,134 @@ namespace {
     // hpx::supervision::testing::evict_peers_waiting_for_mirrors_for_testing().
     std::atomic<std::size_t> evict_peers_waiting_for_mirrors{0};
 
+    // The number of registry entries on this locality that use the state it
+    // keeps for a peer, see registry::local_state_use. There is no entry for a
+    // peer that isn't used. The lock only spins: it is also taken while a
+    // registry's mtx_ is held, and in a destructor.
+    struct local_state_users
+    {
+        std::size_t count = 0;
+
+        // a user that has left would have removed the state
+        bool remove_after_last = false;
+    };
+
+    hpx::util::spinlock local_state_uses_mtx;
+    std::map<std::pair<std::size_t, std::uint32_t>, local_state_users>
+        local_state_uses;
+
+    std::pair<std::size_t, std::uint32_t> local_state_key(
+        hpx::id_type const& peer_locality)
+    {
+        return {hpx::get_runtime_instance_number(),
+            hpx::naming::get_locality_id_from_id(peer_locality)};
+    }
+
+    // Removes the state this locality keeps for a peer, unless it is terminal,
+    // see registry::cleanup_peer().
+    void remove_local_state(hpx::id_type const& peer_locality)
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        auto const state = hpx::supervision::query_state(peer_locality, ec);
+        if (ec || !hpx::supervision::is_terminal(state.last_event))
+        {
+            hpx::error_code ec1(hpx::throwmode::lightweight);
+            hpx::supervision::remove_target(peer_locality, ec1);
+        }
+    }
+
+    // See hpx::supervision::testing::set_join_hook_for_testing().
+    testing_hook join_hook;
+
+    // How a join of a peer continues the state this locality keeps for the
+    // peer, see seed_from_local_state().
+    struct local_seed
+    {
+        // the epoch the join starts (or continues) in that state
+        std::uint64_t epoch = 0;
+
+        // Whether the join publishes event::started for epoch. Not if the
+        // state has progressed past "unknown" in it already (e.g. "started",
+        // "running", "suspending"): re-publishing "started" would be an
+        // illegal same-epoch transition, the join reuses the epoch then.
+        bool publish_started = true;
+
+        // Whether the join starts epoch over the tombstone of a fenced peer
+        // (see registry::cleanup_peer()): a failed join has to leave the
+        // tombstone in place then, see registry::undo_failed_join().
+        bool over_tombstone = false;
+
+        // Whether this locality kept a record of the peer before the join,
+        // e.g. the terminal record of an earlier peer that was evicted. A
+        // failed join must not remove it.
+        bool had_record = false;
+    };
+
+    // Reads the state this locality keeps for peer_locality, which the join
+    // is about to change, to decide how the join continues it. (A freshly
+    // joined peer always reports "unknown"/epoch 0 for itself, so its own
+    // state can't tell.)
+    local_seed seed_from_local_state(hpx::id_type const& peer_locality)
+    {
+        local_seed seed;
+
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        auto const local_state =
+            hpx::supervision::query_state(peer_locality, ec);
+        if (ec || local_state.last_event == hpx::supervision::event::unknown)
+        {
+            seed.epoch = !ec ? local_state.epoch : 0;
+            return seed;
+        }
+
+        seed.had_record = true;
+        if (hpx::supervision::is_terminal(local_state.last_event))
+        {
+            // an earlier peer reached a terminal state, the joining one
+            // starts a fresh epoch
+            seed.epoch = local_state.epoch + 1;
+            seed.over_tombstone = true;
+        }
+        else
+        {
+            seed.epoch = local_state.epoch;
+            seed.publish_started = false;
+        }
+        return seed;
+    }
+
+    // The join epoch reported for a peer (joined_peer::join_epoch and
+    // peer_snapshot::join_epoch, which failure detection keys its tracking
+    // on): the seed epoch of this locality's state of the peer, or the
+    // peer's own dispatch-cycle epoch (hpx::supervision::current_epoch(),
+    // bumped once per successful init() on the peer) if that is ahead, e.g.
+    // because the peer completed init() well before this join.
+    //
+    // The seed epoch itself must not be raised to it: it stays in the
+    // epoch numbering of the peer's lifecycle state, in which the peer's own
+    // lifecycle events (starting at epoch 0 for a fresh locality) must not
+    // be rejected as stale against an epoch borrowed from the unrelated
+    // dispatch-cycle counter.
+    std::uint64_t reported_join_epoch(
+        hpx::id_type const& peer_locality, std::uint64_t const seed_epoch)
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        std::uint64_t const peer_epoch = hpx::supervision::current_epoch(
+            hpx::launch::sync, peer_locality, ec);
+        return !ec ? (std::max) (peer_epoch, seed_epoch) : seed_epoch;
+    }
+
+    // Whether a peer answered a request to unregister an observer: it did if
+    // the request succeeded, and also if its supervision manager rejected the
+    // observer handle (it didn't know it anymore). Any other error means that
+    // the request, or its reply, didn't get through.
+    bool peer_answered(hpx::future<void>& reply)
+    {
+        hpx::error_code ec(hpx::throwmode::lightweight);
+        reply.get(ec);
+        return !ec || hpx::get_error(ec) == hpx::error::bad_parameter;
+    }
+
     void unregister_observers(hpx::id_type const& peer_locality,
         hpx::id_type const& lifecycle_observer,
         hpx::id_type const& activity_observer)
@@ -147,6 +284,11 @@ namespace hpx::supervision::testing {
         evict_peer_wait_hook.set(HPX_MOVE(hook));
     }
 
+    void set_join_hook_for_testing(hpx::function<void()> hook)
+    {
+        join_hook.set(HPX_MOVE(hook));
+    }
+
     std::size_t evict_peers_waiting_for_mirrors_for_testing()
     {
         return evict_peers_waiting_for_mirrors.load();
@@ -165,13 +307,64 @@ namespace hpx::supervision::server {
 
     registry::registry() = default;
 
+    registry::local_state_use::local_state_use(
+        hpx::id_type const& peer_locality)
+      : key_(local_state_key(peer_locality))
+    {
+        std::scoped_lock<hpx::util::spinlock> l(local_state_uses_mtx);
+        ++local_state_uses[key_].count;
+    }
+
+    registry::local_state_use::~local_state_use()
+    {
+        release();
+    }
+
+    bool registry::local_state_use::release() noexcept
+    {
+        if (!active_)
+        {
+            return false;
+        }
+        active_ = false;
+
+        std::scoped_lock<hpx::util::spinlock> l(local_state_uses_mtx);
+        auto const it = local_state_uses.find(key_);
+        HPX_ASSERT(it != local_state_uses.end());
+        if (--it->second.count != 0)
+        {
+            return false;
+        }
+
+        bool const remove = it->second.remove_after_last;
+        local_state_uses.erase(it);
+        return remove;
+    }
+
+    bool registry::local_state_use::defer_removal(
+        hpx::id_type const& peer_locality)
+    {
+        auto const key = local_state_key(peer_locality);
+
+        std::scoped_lock<hpx::util::spinlock> l(local_state_uses_mtx);
+        auto const it = local_state_uses.find(key);
+        if (it == local_state_uses.end())
+        {
+            return false;
+        }
+        it->second.remove_after_last = true;
+        return true;
+    }
+
     // Register for lifecycle-event notifications published for the peer's
-    // locality. Once the peer reaches a terminal event (completed or failed),
-    // mirror it onto peer_locality's local supervision state at the same epoch
-    // (reusing the epoch reported by the notification rather than inventing
-    // one), so that any local consumer consulting that state
-    // (check_admission(), await_terminal(), ...) observes the peer's terminal
-    // state without having to talk to the peer's locality itself.
+    // locality. Every event of the peer, its terminal event (completed or
+    // failed) included, is mirrored onto peer_locality's local supervision
+    // state at the same epoch (reusing the epoch reported by the notification
+    // rather than inventing one), so that any local consumer consulting that
+    // state (check_admission(), await_terminal(), ...) observes the peer's
+    // state without having to talk to the peer's locality itself. The
+    // observers registered for that local state are told about each change
+    // as well (see the callback).
     // `peer_locality` and `generation` are captured by value rather than
     // looked up from `peers_` on every callback invocation: join() is
     // idempotent and never reassigns a peer's peer_locality once created (see
@@ -209,8 +402,8 @@ namespace hpx::supervision::server {
         hpx::id_type const& peer_locality, std::uint64_t const generation)
     {
         // Register for lifecycle-event notifications published for the
-        // peer's locality. Terminal notifications are re-published onto
-        // peer_locality's local supervision state (see below).
+        // peer's locality. They are re-published onto peer_locality's local
+        // supervision state (see below).
         auto observer =
             [peer_locality, generation, this, keep_alive = get_id()](
                 hpx::supervision::lifecycle_event_notification const&
@@ -230,6 +423,12 @@ namespace hpx::supervision::server {
                     }
                     ++it->second.mirrors_in_flight;
                 }
+
+                // Whether the mirrored state latched a terminal event of the
+                // notification's epoch, see below. Only then may a terminal
+                // notification evict the entry: the state left behind as a
+                // tombstone has to tell that the peer is gone.
+                bool terminal_recorded = false;
 
                 // Record that the mirroring is done, only once its result is
                 // visible to query_state(), see evict_fenced().
@@ -273,7 +472,8 @@ namespace hpx::supervision::server {
                     }
 
                     if (hpx::supervision::is_terminal(notification.event) &&
-                        notification.epoch == entry.join_epoch)
+                        notification.epoch == entry.join_epoch &&
+                        terminal_recorded)
                     {
                         evict_epoch = entry.join_epoch;
                     }
@@ -300,55 +500,107 @@ namespace hpx::supervision::server {
 
                 lifecycle_mirror_hook.run();
 
-                // Read peer_locality's current local epoch/state before
-                // mirroring. If it hasn't been seeded yet (epoch mismatch or
-                // still "unknown"), open its epoch with `started` at the
-                // *peer's* epoch instead of assuming epoch 0. This keeps
-                // apply_new_epoch_locked()'s "new epoch must begin with
-                // started" invariant satisfied even when the peer joins
-                // mid-epoch.
+                // Mirror the peer's event onto this locality's state of the
+                // peer, at the epoch it occurred in. If that state hasn't
+                // reached the epoch yet (or is still "unknown"), open it with
+                // event::started first: a new epoch must begin with started,
+                // also if the peer joined mid-epoch.
                 hpx::error_code ec(hpx::throwmode::lightweight);
                 auto const local_state =
                     hpx::supervision::query_state(peer_locality, ec);
 
-                // Both mirroring publishes below go through
-                // publish_event_no_notify() rather than publish_event(): this
-                // callback is itself registered as an observer for
-                // peer_locality, so a notifying re-publish into that same local
-                // manager entry would synchronously re-invoke this very
-                // observer, regardless of whether peer_locality names a
-                // different locality than L or not (the register_observer()/
-                // publish_event() pair operate on a single local per-target
-                // observer list, not one scoped per remote manager instance).
-                // publish_event_no_notify() performs the same state mutation
-                // without delivering to observers_, so it cannot re-trigger
-                // this callback.
-                if (ec ||
+                // If the peer is this locality itself, the state written here
+                // is the very state the notification came from: its observers
+                // (this callback is one of them) were told already, and
+                // notifying them again would never end.
+                bool const mirrors_itself =
+                    hpx::naming::get_locality_id_from_id(peer_locality) ==
+                    hpx::get_locality_id();
+
+                bool const opens_epoch = ec ||
                     local_state.last_event ==
                         hpx::supervision::event::unknown ||
-                    local_state.epoch < notification.epoch)
+                    local_state.epoch < notification.epoch;
+
+                // Publishes one mirrored event. It is recorded before this
+                // returns (evict_fenced() relies on it); the observers of the
+                // mirrored state are notified in the background, so one that
+                // doesn't answer holds up neither the mirroring of the peer's
+                // later events nor its eviction. Events that open or end an
+                // epoch reach every observer. The others are passed on as
+                // heartbeats: the manager skips an observer that is still busy
+                // only if the event repeats the current state.
+                auto const publish_mirrored =
+                    [&](hpx::supervision::event const ev) {
+                        hpx::error_code ec_publish(hpx::throwmode::lightweight);
+                        auto const& manager =
+                            hpx::supervision::get_supervision_manager();
+                        if (mirrors_itself)
+                        {
+                            hpx::supervision::publish_event_no_notify(
+                                peer_locality, ev, notification.epoch,
+                                ec_publish);
+                        }
+                        else if (opens_epoch ||
+                            hpx::supervision::is_terminal(ev))
+                        {
+                            static_cast<void>(
+                                manager.publish_event_tracked(peer_locality, ev,
+                                    notification.epoch, ec_publish));
+                        }
+                        else
+                        {
+                            manager.publish_heartbeat(peer_locality, ev,
+                                notification.epoch, ec_publish);
+                        }
+                    };
+
+                if (opens_epoch)
                 {
-                    hpx::error_code ec1(hpx::throwmode::lightweight);
-                    hpx::supervision::publish_event_no_notify(peer_locality,
-                        hpx::supervision::event::started, notification.epoch,
-                        ec1);
+                    publish_mirrored(hpx::supervision::event::started);
                 }
 
-                // Mirror the peer's event onto peer_locality's local state at
-                // the same epoch it actually occurred in. This callback itself
-                // always runs on L (the dispatching locality that owns this
-                // registry/agent, regardless of where the peer lives - see the
-                // comment on register_observers() above), and the
-                // publish_event_no_notify() call below is the local-only,
-                // non-notifying overload, i.e. it writes into L's own local
-                // supervision_manager keyed by peer_locality without delivering
-                // to that entry's registered observers (see the comment above
-                // explaining why a notifying publish would self-recurse into
-                // this very callback).
+                // Fill in running if the mirrored state still lacks it. The
+                // peer's completed may have overtaken its running (events
+                // published synchronously aren't ordered against those
+                // published in the background), and can't follow started. Its
+                // suspending can follow neither started (the peer joined while
+                // suspending) nor losing_locality (the peer was suspected). A
+                // running that arrives later is refused after completed, and
+                // applied after suspending, which may go back to running.
+                bool const at_started = opens_epoch ||
+                    local_state.last_event == hpx::supervision::event::started;
+                bool const suspected = !opens_epoch &&
+                    local_state.last_event ==
+                        hpx::supervision::event::losing_locality;
+                if ((notification.event == hpx::supervision::event::completed &&
+                        at_started) ||
+                    (notification.event ==
+                            hpx::supervision::event::suspending &&
+                        (at_started || suspected)))
                 {
-                    hpx::error_code ec2(hpx::throwmode::lightweight);
-                    hpx::supervision::publish_event_no_notify(peer_locality,
-                        notification.event, notification.epoch, ec2);
+                    publish_mirrored(hpx::supervision::event::running);
+                }
+
+                // unless it was published above already
+                if (!opens_epoch ||
+                    notification.event != hpx::supervision::event::started)
+                {
+                    publish_mirrored(notification.event);
+                }
+
+                // A terminal notification evicts the entry only if the
+                // mirrored state is terminal in its epoch now (it may have been
+                // already, e.g. fenced): a publication that was refused must
+                // not leave a non-terminal tombstone behind.
+                if (hpx::supervision::is_terminal(notification.event))
+                {
+                    hpx::error_code ec_check(hpx::throwmode::lightweight);
+                    auto const mirrored =
+                        hpx::supervision::query_state(peer_locality, ec_check);
+                    terminal_recorded = !ec_check && !mirrored.ec &&
+                        mirrored.epoch == notification.epoch &&
+                        hpx::supervision::is_terminal(mirrored.last_event);
                 }
 
                 // The mirroring is done, record it, and decide whether it
@@ -384,9 +636,8 @@ namespace hpx::supervision::server {
 
         hpx::detail::try_catch_exception_ptr(
             [&] {
-                // Register ourselves as an observer for the peer's locality the
-                // its locality. This enables mirroring the peer's lifecycle
-                // events to here.
+                // Register ourselves as an observer of the peer's locality,
+                // to mirror the peer's lifecycle events here.
                 lifecycle_observer =
                     hpx::supervision::register_observer(hpx::launch::sync,
                         peer_locality, peer_locality, HPX_MOVE(observer));
@@ -417,7 +668,7 @@ namespace hpx::supervision::server {
         return std::make_pair(lifecycle_observer, activity_observer);
     }
 
-    std::tuple<hpx::id_type, std::uint64_t, bool> registry::reserve_ownership(
+    std::optional<joined_peer> registry::reserve_ownership(
         hpx::id_type const& peer_locality)
     {
         std::unique_lock l(mtx_);
@@ -439,7 +690,12 @@ namespace hpx::supervision::server {
 
             if (it->second.ready)
             {
-                return {it->second.peer_locality, it->second.join_epoch, true};
+                // This call holds a reference to the entry from now on, which
+                // its caller releases with leave() (see peer_entry::joins).
+                ++it->second.joins;
+                return joined_peer{.target = it->second.peer_locality,
+                    .join_epoch = it->second.join_epoch,
+                    .generation = it->second.generation};
             }
 
             // Another call already reserved this peer; wait for it to
@@ -461,121 +717,75 @@ namespace hpx::supervision::server {
                 "locality");
         }
 
+        // A locality that is leaving (or has left, until it is initialized
+        // again) joins no peers anymore: a join registers observers with the
+        // peer, which then sends notifications here that nobody needs
+        // anymore. A peer that is leaving refuses the registrations below
+        // with the same error, see hpx::supervision::finalize(): the join
+        // fails, and the callers (fan_out_join()) drop the peer, as they do
+        // for every peer that couldn't be joined.
+        if (hpx::supervision::detail::refuses_joins())
+        {
+            HPX_THROW_EXCEPTION(hpx::error::service_unavailable,
+                "hpx::supervision::server::registry::join",
+                "locality {} does not join peers anymore: it is leaving "
+                "(hpx::supervision::finalize() was called)",
+                hpx::get_locality_id());
+        }
+
         // Reserve ownership of peer_locality before performing any of
         // the remote registration calls.
-        auto [original_peer_locality, join_epoch, reserved] =
-            reserve_ownership(peer_locality);
+        std::optional<joined_peer> existing = reserve_ownership(peer_locality);
 
         {
             std::scoped_lock<hpx::spinlock> l(last_join_locality_mtx);
             last_join_locality_target =
-                reserved ? original_peer_locality : peer_locality;
+                existing ? existing->target : peer_locality;
         }
 
-        if (reserved)
+        if (existing)
         {
             // Reflect the peer_locality originally recorded for this entry by
             // the join() call that created it, not necessarily the one passed
             // to this call.
-            return {.target = original_peer_locality, .join_epoch = join_epoch};
+            return *HPX_MOVE(existing);
         }
 
         hpx::id_type lifecycle_observer;
         hpx::id_type activity_observer;
-        std::uint64_t reported_join_epoch = 0;
-        bool need_publish_started = true;
+
+        // set in the try block below, so that a failure releases the
+        // reservation
+        local_seed seed;
+        std::uint64_t join_epoch = 0;
+
+        // the generation of the entry reserve_ownership() created, returned
+        // in the joined_peer, so that the caller's leave() finds this entry
+        std::uint64_t generation = 0;
 
         hpx::detail::try_catch_exception_ptr(
             [&] {
-                // join() itself must not rely solely on a future notification to
-                // establish peer_locality's initial started state (see the
-                // registered observer callback in register_observers() above).
-                //
-                // Query peer_locality's own current shadow state here - not
-                // peer_locality's unrelated per-target state - since that is
-                // what publish_event() below is about to mutate. A freshly
-                // joined peer_locality always reports "unknown"/epoch 0, which
-                // would otherwise make this always seed at epoch 0 regardless
-                // of what state peer_locality's shared shadow is actually in
-                // (e.g. still "failed" from a previous, not yet evicted, peer
-                // occupying the same shadow).
+                // join() must not rely solely on a future notification to
+                // establish the peer's started state (see the observer
+                // registered in register_observers()).
+                seed = seed_from_local_state(peer_locality);
+                join_epoch = reported_join_epoch(peer_locality, seed.epoch);
+                if (seed.publish_started)
                 {
                     hpx::error_code ec(hpx::throwmode::lightweight);
-                    auto const local_state =
-                        hpx::supervision::query_state(peer_locality, ec);
-
-                    std::uint64_t seed_epoch = !ec ? local_state.epoch : 0;
-                    if (!ec)
-                    {
-                        if (hpx::supervision::is_terminal(
-                                local_state.last_event))
-                        {
-                            // Prior occupant of this shadow reached a terminal
-                            // state; start a fresh epoch for the newly joining
-                            // peer.
-                            seed_epoch = local_state.epoch + 1;
-                        }
-                        else if (local_state.last_event !=
-                            hpx::supervision::event::unknown)
-                        {
-                            // The shadow has already progressed past "unknown"
-                            // in the current epoch (e.g. "started", "running",
-                            // "suspending"); re-publishing "started" here would
-                            // be an illegal same-epoch transition. Treat this
-                            // join as idempotent and reuse the existing epoch
-                            // without republishing.
-                            need_publish_started = false;
-                        }
-                    }
-
-                    reported_join_epoch = seed_epoch;
-
-                    // reported_join_epoch (returned to callers as
-                    // joined_peer::join_epoch / peer_snapshot::join_epoch, and
-                    // used by failure_detection_loop() to seed query_failures)
-                    // tracks peer_locality's real dispatch-cycle epoch
-                    // (hpx::supervision::current_epoch(), bumped once per
-                    // successful init() on peer_locality itself) whenever that
-                    // is ahead of the shadow's own epoch space - e.g.
-                    // peer_locality completed init() well before this join()
-                    // call ran, with no query_state()/publish_event() against
-                    // it in between.
-                    //
-                    // seed_epoch itself must NOT be escalated here: it feeds
-                    // publish_event(..., event::started, seed_epoch, ...) below,
-                    // which must stay in the shadow's own epoch numbering so
-                    // that peer_locality's own lifecycle events (which
-                    // legitimately start at epoch 0 for a fresh locality) are
-                    // not rejected as stale against an epoch borrowed from
-                    // peer_locality's unrelated dispatch-cycle counter.
-                    if (peer_locality)
-                    {
-                        hpx::error_code peer_ec(hpx::throwmode::lightweight);
-                        std::uint64_t const peer_epoch =
-                            hpx::supervision::current_epoch(
-                                hpx::launch::sync, peer_locality, peer_ec);
-                        if (!peer_ec && peer_epoch > reported_join_epoch)
-                        {
-                            reported_join_epoch = peer_epoch;
-                        }
-                    }
-
-                    if (need_publish_started)
-                    {
-                        hpx::error_code ec1(hpx::throwmode::lightweight);
-                        hpx::supervision::publish_event(hpx::launch::sync,
-                            peer_locality, peer_locality,
-                            hpx::supervision::event::started, seed_epoch, ec1);
-                    }
+                    hpx::supervision::publish_event(hpx::launch::sync,
+                        peer_locality, peer_locality,
+                        hpx::supervision::event::started, seed.epoch, ec);
                 }
 
-                std::uint64_t generation = 0;
                 {
                     std::scoped_lock<hpx::spinlock> l(mtx_);
                     peer_entry& entry = peers_.at(peer_locality);
-                    entry.join_epoch = reported_join_epoch;
+                    entry.join_epoch = join_epoch;
                     generation = entry.generation;
                 }
+
+                join_hook.run();
 
                 // Register for lifecycle-event notifications published for the
                 // peer's locality. The observer compares notifications against
@@ -583,16 +793,72 @@ namespace hpx::supervision::server {
                 // register_observers()).
                 std::tie(lifecycle_observer, activity_observer) =
                     register_observers(peer_locality, generation);
-            },
-            [&](std::exception_ptr const& e) {
-                // Clean up any target state seeded by this failed join *before*
-                // releasing the reservation, so a concurrent join() for the
-                // same peer cannot have its freshly published state removed by
-                // this failed attempt.
-                if (need_publish_started)
+
+                // For a remote peer the publish of event::started above
+                // changes the peer's own state only. This locality's state of
+                // the peer is otherwise written by the observer registered
+                // above, once the peer's initial notification arrives, and
+                // register_observer() does not wait for that delivery. Seed it
+                // here, so that the peer reads as started once join()
+                // returns. Only now that the registration succeeded: a join
+                // that fails leaves this locality's state of the peer as it
+                // was, the fence of a terminal record included, and the
+                // rollback doesn't run anymore once the registration
+                // succeeded. A notification mirrored meanwhile is not undone:
+                // the lifecycle state machine rejects started after a later
+                // event of the same epoch, and any event of an older epoch.
+                // The entry is not ready yet, so evict_fenced() cannot be
+                // looking at it.
+                if (seed.publish_started &&
+                    hpx::naming::get_locality_id_from_id(peer_locality) !=
+                        hpx::get_locality_id())
                 {
                     hpx::error_code ec(hpx::throwmode::lightweight);
-                    hpx::supervision::remove_target(peer_locality, ec);
+                    static_cast<void>(
+                        hpx::supervision::get_supervision_manager()
+                            .publish_event_tracked(peer_locality,
+                                hpx::supervision::event::started, seed.epoch,
+                                ec));
+                }
+            },
+            [&](std::exception_ptr const& e) {
+                // Fence the peer again if the join started an epoch over its
+                // tombstone, before releasing the reservation, so a concurrent
+                // join() for the same peer cannot have its freshly published
+                // state fenced by this failed attempt. This may fail as well
+                // (recording the loss allocates): the reservation is
+                // released all the same, and the join's own error is the one
+                // passed on.
+                //
+                // The state is removed below if this join has created it. A
+                // record that was there before stays: it was not created by
+                // this attempt (a kept terminal record of an earlier peer, its
+                // observers and waiters), and a peer that refuses the join (it
+                // is leaving, see hpx::supervision::finalize()) must not erase
+                // it.
+                bool remove_state = seed.publish_started && !seed.had_record;
+                try
+                {
+                    // This join doesn't use the state anymore, others may. A
+                    // registry that left the peer meanwhile has kept the state
+                    // for this join, see cleanup_peer().
+                    {
+                        std::scoped_lock<hpx::spinlock> l(mtx_);
+                        if (peers_.at(peer_locality).state_use.release())
+                        {
+                            remove_state = true;
+                        }
+                    }
+                    undo_failed_join(peer_locality, seed.epoch,
+                        seed.publish_started && seed.over_tombstone);
+                }
+                catch (...)
+                {
+                    LRT_(warning).format(
+                        "registry::join: undoing the failed join of {} "
+                        "failed: {}",
+                        peer_locality,
+                        hpx::get_error_what(std::current_exception()));
                 }
 
                 // Only now release the reservation made by reserve_ownership()
@@ -602,6 +868,27 @@ namespace hpx::supervision::server {
                     std::unique_lock l(mtx_);
                     peers_.erase(peer_locality);
                     cond_.notify_all(HPX_MOVE(l));
+                }
+
+                // Remove the state only now that the reservation is released:
+                // removing it waits for the activity observers, and one of
+                // them may join the same peer. Another join may use the state
+                // by now, its registry removes it then.
+                try
+                {
+                    if (remove_state &&
+                        !local_state_use::defer_removal(peer_locality))
+                    {
+                        remove_local_state(peer_locality);
+                    }
+                }
+                catch (...)
+                {
+                    LRT_(warning).format(
+                        "registry::join: removing the state of {} after its "
+                        "failed join failed: {}",
+                        peer_locality,
+                        hpx::get_error_what(std::current_exception()));
                 }
 
                 std::rethrow_exception(e);
@@ -636,12 +923,15 @@ namespace hpx::supervision::server {
             // registered (see register_observers()). Keep that, otherwise a
             // late terminal notification for the older epoch could still evict
             // the peer.
-            if (entry.join_epoch < reported_join_epoch)
+            if (entry.join_epoch < join_epoch)
             {
-                entry.join_epoch = reported_join_epoch;
+                entry.join_epoch = join_epoch;
             }
-            reported_join_epoch = entry.join_epoch;
+            join_epoch = entry.join_epoch;
             entry.ready = true;
+
+            // the reference of this join() (see peer_entry::joins)
+            entry.joins = 1;
 
             // Only carry out the pending eviction if the peer did not move on
             // to a newer epoch since it was requested. If it did, drop it, so
@@ -666,7 +956,48 @@ namespace hpx::supervision::server {
             cleanup_peer(peer_locality, lifecycle_observer, activity_observer,
                 preserve_terminal_state);
         }
-        return {.target = peer_locality, .join_epoch = reported_join_epoch};
+        return {.target = peer_locality,
+            .join_epoch = join_epoch,
+            .generation = generation};
+    }
+
+    void registry::undo_failed_join(hpx::id_type const& peer_locality,
+        std::uint64_t const epoch, bool const fence)
+    {
+        if (fence)
+        {
+            // The join started an epoch over the tombstone of a fenced peer,
+            // which it couldn't reach. Removing the state would drop the
+            // tombstone: the peer's epochs would start over, and dispatch to
+            // it would be admitted again. If event::started of the new epoch
+            // was recorded here already (mirrored from the peer), the failed
+            // join fences the peer in that epoch, which moves the tombstone
+            // forward, and records the loss for it, as failure detection does
+            // (see fence_unresponsive_peer()). If not, event::failed is
+            // refused, and the old tombstone stays. It is refused as well if
+            // the peer's state went on further meanwhile, which stays then.
+            //
+            // Only the state this locality keeps for the peer is changed,
+            // without waiting for its observers: one of them may be blocked
+            // by a call to the peer, which only locality_lost() ends. The peer
+            // may be alive and only cut off from this locality, publishing
+            // event::failed on its own supervision manager would make it
+            // terminal for every other locality observing it.
+            hpx::error_code ec(hpx::throwmode::lightweight);
+            [[maybe_unused]] auto const result =
+                hpx::supervision::get_supervision_manager()
+                    .publish_event_tracked(peer_locality,
+                        hpx::supervision::event::failed, epoch, ec, true)
+                    .result;
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            if (!ec && result == hpx::supervision::publish_result::applied &&
+                naming::is_locality(peer_locality))
+            {
+                hpx::parcelset::detail::locality_lost(
+                    naming::get_locality_id_from_id(peer_locality), epoch);
+            }
+#endif
+        }
     }
 
     // Implementation note: iterates peers_ under mtx_ and copies out the
@@ -692,14 +1023,16 @@ namespace hpx::supervision::server {
     }
 
     void registry::leave(
-        hpx::id_type const& peer_locality, std::uint64_t const join_epoch)
+        hpx::id_type const& peer_locality, std::uint64_t const generation)
     {
-        // A graceful leave has nothing to fence against, so it should fully
-        // forget peer_locality's local supervision state immediately rather
-        // than leave a tombstone behind (contrast with the terminal-
-        // notification call site in register_observers(), which passes true).
+        // A graceful leave has nothing to fence against, so it forgets
+        // peer_locality's local supervision state immediately (contrast with
+        // the terminal-notification call site in register_observers(), which
+        // passes true), unless that state is terminal: it stays as the
+        // tombstone then, see cleanup_peer(). It passes no join epoch: the
+        // entry its join holds may have moved on to a newer one since.
         evict_peer(
-            peer_locality, join_epoch, any_generation, hpx::invalid_id, false);
+            peer_locality, std::nullopt, generation, hpx::invalid_id, false);
     }
 
     void registry::evict_fenced(
@@ -801,12 +1134,153 @@ namespace hpx::supervision::server {
         // The peer never reported its terminal event, the fence exists only
         // locally, so keep it as a tombstone, same as for a terminal event the
         // peer did report (see register_observers()).
-        cleanup_peer(
-            peer_locality, lifecycle_observer, activity_observer, true);
+        //
+        // A peer that completed removed its registry name itself, in its own
+        // finalize(), and may have registered it again since. A peer that
+        // failed (was fenced) may be lost, see cleanup_failed_peer().
+        if (state.last_event == hpx::supervision::event::failed)
+        {
+            cleanup_failed_peer(
+                peer_locality, lifecycle_observer, activity_observer);
+        }
+        else
+        {
+            cleanup_peer(
+                peer_locality, lifecycle_observer, activity_observer, true);
+        }
+    }
+
+    void registry::cleanup_failed_peer(hpx::id_type const& peer_locality,
+        hpx::id_type const& lifecycle_observer,
+        hpx::id_type const& activity_observer)
+    {
+        // The fence is the judgment of this locality only: the peer stopped
+        // answering here, it may still be alive (it was slow, or only the
+        // connection to this locality broke). Its registry name, though, is
+        // seen by all localities. So it is removed only if the peer doesn't
+        // answer the requests that unregister this registry's observers on
+        // its locality either, which have to be sent anyway: a peer that
+        // answers them is alive, and other localities may still discover and
+        // join it.
+        //
+        // Nobody waits for the replies, the decision is taken once they
+        // arrived. A peer that crashed makes them fail right away. One that
+        // hangs with its connections still open may never answer, its name
+        // is left alone then: it isn't known to be lost, and other localities
+        // give up joining it after their discovery timeout.
+        //
+        // A failed request doesn't prove that the peer is lost, though: if
+        // only the connection between this locality and the peer broke, the
+        // requests fail as well, and the name of a live peer is removed. The
+        // peer repairs that itself: its heartbeat binds its name again when
+        // it finds it missing (see repair_registry_name() in
+        // dispatch_api.cpp). A peer that is really lost has no heartbeat
+        // anymore, so its name stays removed.
+        std::vector<hpx::future<void>> replies;
+        replies.reserve(2);
+
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                if (lifecycle_observer)
+                {
+                    replies.push_back(hpx::supervision::unregister_observer(
+                        peer_locality, lifecycle_observer));
+                }
+                if (activity_observer)
+                {
+                    replies.push_back(
+                        hpx::supervision::unregister_activity_observer(
+                            peer_locality, activity_observer));
+                }
+            },
+            [&](std::exception_ptr const& e) {
+                // Only thrown for invalid arguments, i.e. before anything was
+                // sent: there is nothing to learn about the peer then.
+                LRT_(debug).format(
+                    "supervision registry: unregistering the observers on "
+                    "the fenced locality {} failed: {}",
+                    hpx::naming::get_locality_id_from_id(peer_locality),
+                    hpx::get_error_what(e));
+            });
+
+        if (replies.empty())
+        {
+            return;
+        }
+
+        // Runs inline on the thread that completes the last reply, it only
+        // sends the request that removes the name, without waiting for it.
+        // The returned future is dropped: this is fire-and-forget.
+        [[maybe_unused]] auto f =
+            hpx::when_all(HPX_MOVE(replies))
+                .then(hpx::launch::sync, [peer_locality](auto&& all) {
+                    auto results = all.get();
+                    if (std::ranges::none_of(results, &peer_answered))
+                    {
+                        unregister_lost_peer_name(peer_locality);
+                    }
+                });
+    }
+
+    void registry::unregister_lost_peer_name(hpx::id_type const& peer_locality)
+    {
+        // A registry may join its own locality; that locality is not lost as
+        // long as this code runs, and its name belongs to the live registry.
+        std::uint32_t const peer_locality_id =
+            hpx::naming::get_locality_id_from_id(peer_locality);
+        if (peer_locality_id == hpx::get_locality_id())
+        {
+            return;
+        }
+
+        // The name is kept by locality 0 (see registry_name()), which stays
+        // reachable, so this neither waits for nor sends anything to the lost
+        // peer itself. Every locality that fenced the peer does this, and all
+        // but the first attempt fail because the name is gone already, as
+        // does an attempt for a peer that never registered its name. All of
+        // that is harmless, so the outcome is ignored and nobody waits for it.
+        //
+        // Removing the name hands its global reference back, and dropping
+        // that releases the credits it held: a decrement_credit request
+        // posted (fire-and-forget) to the AGAS service on the lost locality.
+        // Sending it fails like any parcel to a lost locality does, without
+        // leaving a thread behind that waits for a reply.
+        //
+        // Locality 0 would be the natural single owner of this cleanup, as it
+        // keeps the name, but it only learns about the loss if it
+        // supervises the peer itself. Doing it here instead covers every
+        // locality that does supervise the peer.
+        //
+        // The removal is by name, so it may also remove a binding the peer
+        // made after this locality fenced it: a peer that was only cut off
+        // from this locality (see cleanup_failed_peer()), or one that
+        // finalized and initialized again before this request arrived. The
+        // peer's heartbeat binds the name again within about one heartbeat
+        // interval (see repair_registry_name() in dispatch_api.cpp), so this
+        // only hides a live peer from discovery for that long. A registry
+        // whose name was registered without hpx::supervision::init() has no
+        // heartbeat, its name stays removed; removing only the binding of the
+        // lost registry needs a conditional unbind in AGAS (#8761).
+        //
+        // Starting the request may throw (e.g. while the runtime is shutting
+        // down). That is best effort as well: it is logged, not propagated.
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                // the returned future is dropped: this is fire-and-forget
+                [[maybe_unused]] auto f = hpx::agas::unregister_name(
+                    hpx::supervision::registry_name(peer_locality_id));
+            },
+            [&](std::exception_ptr const& e) {
+                LRT_(debug).format(
+                    "supervision registry: unregistering the name of the "
+                    "lost locality {} failed: {}",
+                    peer_locality_id, hpx::get_error_what(e));
+            });
     }
 
     void registry::evict_peer(hpx::id_type const& peer_locality,
-        std::uint64_t const join_epoch, std::uint64_t const generation,
+        std::optional<std::uint64_t> const join_epoch,
+        std::uint64_t const generation,
         [[maybe_unused]] hpx::id_type keep_alive,
         bool const preserve_terminal_state)
     {
@@ -818,13 +1292,6 @@ namespace hpx::supervision::server {
         {
             std::unique_lock l(mtx_);
 
-            // The generation of the entry this call evicts. leave() passes
-            // any_generation and matches the entry by join_epoch only; it is
-            // bound to the entry it matched before waiting below, so it never
-            // removes an entry the peer re-joined with in the meantime, even
-            // at the same join_epoch.
-            std::uint64_t matched_generation = generation;
-
             auto it = peers_.end();
             for (;;)
             {
@@ -835,37 +1302,49 @@ namespace hpx::supervision::server {
                 // refer to a different, freshly re-joined peer (if the peer was
                 // re-joined after the terminal notification fired but before
                 // this deferred task ran, possibly at the same join_epoch);
-                // only evict it if it is still the very entry this notification
-                // was published for.
-                if (it == peers_.end() ||
-                    (matched_generation != any_generation &&
-                        it->second.generation != matched_generation))
+                // only evict it if it is still the very entry this call was
+                // issued for. (The same holds for a leave(): its join's entry
+                // is gone if the peer was evicted, or left and joined again.)
+                if (it == peers_.end() || it->second.generation != generation)
                 {
                     return;
                 }
 
                 // A terminal notification only evicts the lifecycle it was
                 // published for, so it backs off once the entry moved on to a
-                // newer epoch, also while it waited below. A leave() checks
-                // join_epoch only when it first finds the entry: once matched,
-                // it removes that entry even if a mirroring moved join_epoch
-                // forward while it waited, e.g. for fan_out_join() retracting
-                // a timed-out join.
-                bool const check_epoch = generation != any_generation ||
-                    matched_generation == any_generation;
-                if (check_epoch && it->second.join_epoch != join_epoch)
+                // newer epoch, also while it waited below. A leave() passes no
+                // epoch: it releases its join's reference to this entry,
+                // whatever epoch the entry is at now, e.g. for fan_out_join()
+                // retracting a timed-out join.
+                if (join_epoch && it->second.join_epoch != *join_epoch)
                 {
                     return;
                 }
 
                 // join() carries out the eviction once it completes, if the
-                // peer is still at join_epoch by then.
+                // peer is still at join_epoch by then. (A leave() never gets
+                // here: its join returned the generation only once the entry
+                // was ready, and an entry never stops being ready.)
                 if (!it->second.ready)
                 {
-                    it->second.evict_pending = true;
-                    it->second.evict_pending_epoch = join_epoch;
-                    it->second.evict_preserve_terminal_state =
-                        preserve_terminal_state;
+                    HPX_ASSERT(join_epoch);
+                    if (join_epoch)
+                    {
+                        it->second.evict_pending = true;
+                        it->second.evict_pending_epoch = *join_epoch;
+                        it->second.evict_preserve_terminal_state =
+                            preserve_terminal_state;
+                    }
+                    return;
+                }
+
+                // A leave() only releases its own reference while other joins
+                // of this entry still hold theirs (see peer_entry::joins). It
+                // returns at once, or removes the entry below, so it releases
+                // at most one reference, also after waiting.
+                if (!join_epoch && it->second.joins > 1)
+                {
+                    --it->second.joins;
                     return;
                 }
 
@@ -877,8 +1356,6 @@ namespace hpx::supervision::server {
                 {
                     break;
                 }
-
-                matched_generation = it->second.generation;
 
                 ++evict_peers_waiting_for_mirrors;
                 cond_.wait(l);
@@ -913,9 +1390,15 @@ namespace hpx::supervision::server {
         hpx::id_type const& activity_observer,
         bool const preserve_terminal_state)
     {
-        unregister_observers(
-            peer_locality, lifecycle_observer, activity_observer);
-
+        // The part on this locality comes first, and is done once this
+        // returns: a caller that waits for an eviction (finalize() waits for
+        // the leaves of its cycle) knows that the peer's local state is in its
+        // final shape then. That state is shared by all registries on this
+        // locality, so a removal that came later could take away the state of
+        // a join of the same peer by another registry, e.g. by the next init()
+        // cycle. The entry is gone already, so a notification its observers
+        // receive meanwhile isn't mirrored anymore (see register_observers()).
+        //
         // Drop peer_locality's local supervision state now that the peer has
         // been evicted, unless it was last mirrored to a terminal event (see
         // register_observers()): in that case leave it in place as a tombstone
@@ -923,11 +1406,54 @@ namespace hpx::supervision::server {
         // eviction still observes the fence instead of it reverting to
         // "unknown". A later join() re-seeding this locality with a fresh epoch
         // overwrites the tombstone naturally.
-        if (!preserve_terminal_state)
+        //
+        // A terminal state stays also if the caller didn't ask for it (a
+        // leave()): the epochs of a locality only go up as long as its
+        // tombstone stays, a later join() continues from it. Code that tells
+        // a loss of an old epoch from a later one relies on it (the record of
+        // lost localities, see parcelset::detail::locality_lost).
+        //
+        // The state stays as well while another registry on this locality has
+        // joined the peer, or is joining it: removing it would reset that
+        // registry's view of the peer, and drop the observers and waiters
+        // registered for the state. The last one that uses it removes it then,
+        // also if its join fails. The entry this is called for was removed
+        // before: if several registries leave at the same time, the last one
+        // sees that nobody else uses the state.
+        if (!preserve_terminal_state &&
+            !local_state_use::defer_removal(peer_locality))
         {
-            hpx::error_code ec(hpx::throwmode::lightweight);
-            hpx::supervision::remove_target(peer_locality, ec);
+            remove_local_state(peer_locality);
         }
+
+        // Then unregister the observers on the peer's locality, without
+        // waiting for the replies: a peer that is gone may not answer for a
+        // long time, and nothing here depends on them. (The futures are
+        // dropped, an error, e.g. of a peer that is gone, is of no interest.)
+        hpx::detail::try_catch_exception_ptr(
+            [&] {
+                if (lifecycle_observer)
+                {
+                    [[maybe_unused]] auto f =
+                        hpx::supervision::unregister_observer(
+                            peer_locality, lifecycle_observer);
+                }
+                if (activity_observer)
+                {
+                    [[maybe_unused]] auto f =
+                        hpx::supervision::unregister_activity_observer(
+                            peer_locality, activity_observer);
+                }
+            },
+            [&](std::exception_ptr const& e) {
+                // Only thrown for invalid arguments, i.e. before anything was
+                // sent.
+                LRT_(debug).format(
+                    "supervision registry: unregistering the observers on "
+                    "locality {} failed: {}",
+                    hpx::naming::get_locality_id_from_id(peer_locality),
+                    hpx::get_error_what(e));
+            });
     }
 }    // namespace hpx::supervision::server
 

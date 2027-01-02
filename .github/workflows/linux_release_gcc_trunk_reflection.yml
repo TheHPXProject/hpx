@@ -6,7 +6,14 @@
 
 name: Linux CI (Release, GCC Trunk Reflection)
 
-on: [pull_request]
+on:
+  pull_request:
+    # changes of the documentation alone: its build, inspect and the
+    # formatting checks run without this filter
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.rst'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -46,16 +53,20 @@ jobs:
       run: |
           cmake --build build --target all
           cmake --build build --target tests.unit.modules.serialization
+          cmake --build build --target tests.unit.modules.type_support
           cmake --build build --target tests.unit.modules.contracts
           cmake --build build --target tests.unit.modules.actions_base
           cmake --build build --target tests.unit.modules.threading_base
           cmake --build build --target tests.unit.modules.actions.action_task_size
+          cmake --build build --target tests.unit.modules.actions.register_action_not_sent
     - name: Test
       shell: bash
       run: |
           cd build
           ctest --output-on-failure --tests-regex "tests.unit.modules.serialization"
+          ctest --output-on-failure --tests-regex "tests.unit.modules.type_support"
           ctest --output-on-failure --tests-regex "tests.unit.modules.contracts"
           ctest --output-on-failure --tests-regex "tests.unit.modules.actions_base"
           ctest --output-on-failure --tests-regex "tests.unit.modules.threading_base"
           ctest --output-on-failure --tests-regex "tests.unit.modules.actions.action_task_size|tests.unit.modules.actions.fail_action_task_size_annotations"
+          ctest --output-on-failure --tests-regex "tests.unit.modules.actions.register_action_not_sent"

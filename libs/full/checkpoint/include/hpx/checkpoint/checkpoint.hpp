@@ -17,6 +17,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/actions_base.hpp>
+#include <hpx/modules/async_colocated.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/checkpoint_base.hpp>
 #include <hpx/modules/components.hpp>
@@ -26,10 +27,12 @@
 #include <hpx/modules/runtime_components.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/serialization.hpp>
+#include <hpx/modules/tag_invoke.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <exception>
 #include <iosfwd>
 #include <memory>
 #include <type_traits>
@@ -84,6 +87,7 @@ namespace hpx::util {
 
     namespace detail {
 
+        template <typename... Args>
         struct save_funct_obj;
         struct prepare_checkpoint;
     }    // namespace detail
@@ -119,6 +123,7 @@ namespace hpx::util {
             // clang-format on
         }
 
+        template <typename... Args>
         friend struct detail::save_funct_obj;
         friend struct detail::prepare_checkpoint;
 
@@ -187,6 +192,98 @@ namespace hpx::util {
         }
     };
 
+    namespace detail {
+
+        // Runs on the locality where the component lives, the only one where
+        // get_ptr can resolve it. Locally the caller gets the pinned instance
+        // itself; remotely the reply carries a copy of the component's state
+        // (taken while it is pinned), which is then saved like a local one.
+        HPX_CXX_EXPORT template <typename Component>
+        std::shared_ptr<Component> get_component_state(hpx::id_type const& id)
+        {
+            return hpx::get_ptr<Component>(hpx::launch::sync, id);
+        }
+
+        // Not registered explicitly, like copy_component_action: both sides
+        // instantiate it for the same component type
+        HPX_CXX_EXPORT template <typename Component>
+        struct get_component_state_action
+          : hpx::actions::action<std::shared_ptr<Component> (*)(
+                                     hpx::id_type const&),
+                &get_component_state<Component>,
+                get_component_state_action<Component>>
+        {
+        };
+    }    // namespace detail
+
+    ///////////////////////////////////////////////////////////////////////////
+    /// Customization points for the components that save_checkpoint and
+    /// restore_checkpoint are given clients of.
+    ///
+    /// save_component_state(client) returns a future of what is written to
+    /// the checkpoint for the component. By default this is a shared_ptr to
+    /// the component, obtained on the locality where it lives: from another
+    /// locality it holds a copy of the component's state, which needs the
+    /// component to be default constructible and serializable. A component
+    /// that has to be saved differently returns something else, e.g. the
+    /// result of an action of its own. It has to do so wherever it is
+    /// called, so that the checkpoint is the same.
+    ///
+    /// restore_component_state(std::type_identity<Client>, state, where)
+    /// creates the component from what save_component_state has returned
+    /// (the value of its future) on the given locality, and returns a client
+    /// of it. By default this creates a copy of the de-serialized component.
+    ///
+    /// A component customizes both together, as tag_invoke overloads for its
+    /// client type that ADL finds.
+    HPX_CXX_EXPORT inline constexpr struct save_component_state_t final
+      : hpx::functional::detail::tag_fallback<save_component_state_t>
+    {
+    private:
+        template <typename Client>
+            requires(hpx::traits::is_client_v<Client>)
+        friend hpx::future<
+            std::shared_ptr<typename Client::server_component_type>>
+        tag_fallback_invoke(save_component_state_t, Client const& c)
+        {
+            // get_ptr works only where the component lives, so it is called
+            // there (a local call doesn't leave this locality)
+            using action_type = detail::get_component_state_action<
+                typename Client::server_component_type>;
+            return hpx::detail::async_colocated<action_type>(
+                c.get_id(), c.get_id());
+        }
+    } save_component_state{};
+
+    HPX_CXX_EXPORT inline constexpr struct restore_component_state_t final
+      : hpx::functional::detail::tag_fallback<restore_component_state_t>
+    {
+    private:
+        template <typename Client>
+            requires(hpx::traits::is_client_v<Client>)
+        friend Client tag_fallback_invoke(restore_component_state_t,
+            std::type_identity<Client>,
+            std::shared_ptr<typename Client::server_component_type>&& state,
+            hpx::id_type const& where)
+        {
+            // The client refers to the new instance. It is created from the
+            // future: a client's constructor taking an id_type may mean
+            // something else (e.g. component_storage's creates a new instance
+            // on the given locality).
+            return Client(hpx::new_<typename Client::server_component_type>(
+                where, HPX_MOVE(*state)));
+        }
+    } restore_component_state{};
+
+    namespace detail {
+
+        // What save_component_state returns for the given client type, as it
+        // is written to the checkpoint: a future of the state
+        HPX_CXX_EXPORT template <typename Client>
+        using component_state_future_t =
+            decltype(save_component_state(std::declval<Client const&>()));
+    }    // namespace detail
+
     // Function objects for save_checkpoint
     namespace detail {
 
@@ -198,24 +295,40 @@ namespace hpx::util {
             return HPX_FORWARD(T, t);
         }
 
-        // Properly handle Clients to components
+        // Clients of components: what the component customizes (see
+        // save_component_state), a shared_ptr to it by default
         template <typename Client, typename Server, typename Data>
-        hpx::future<std::shared_ptr<typename hpx::components::client_base<
-            Client, Server, Data>::server_component_type>>
-        prepare_client(
+        component_state_future_t<Client> prepare_client(
             hpx::components::client_base<Client, Server, Data> const& c)
         {
-            // Use shared pointer to serialize server
-            using server_type = hpx::components::client_base<Client, Server,
-                Data>::server_component_type;
-            return hpx::get_ptr<server_type>(c.get_id());
+            return save_component_state(static_cast<Client const&>(c));
         }
 
+        // Rethrows the exception of the future that stands for the state of
+        // a client's component (see save_component_state): saving fails then,
+        // instead of writing the exception to the checkpoint. Other futures
+        // are saved as they are, also with an exception.
+        template <typename Arg, typename T>
+        void rethrow_if_component_failed(T const& t)
+        {
+            if constexpr (hpx::traits::is_client_v<std::decay_t<Arg>>)
+            {
+                if (t.has_exception())
+                {
+                    std::rethrow_exception(t.get_exception_ptr());
+                }
+            }
+        }
+
+        // Args are the arguments of save_checkpoint, what is saved are those
+        // after prepare_client
+        template <typename... Args>
         struct save_funct_obj
         {
             template <typename... Ts>
             checkpoint operator()(checkpoint&& c, Ts&&... ts) const
             {
+                (rethrow_if_component_failed<Args>(ts), ...);
                 hpx::util::save_checkpoint_data(
                     c.data_, HPX_FORWARD(Ts, ts)...);
                 return HPX_MOVE(c);
@@ -260,7 +373,7 @@ namespace hpx::util {
             !std::is_same_v<std::decay_t<T>, checkpoint>)
     hpx::future<checkpoint> save_checkpoint(T&& t, Ts&&... ts)
     {
-        return hpx::dataflow(detail::save_funct_obj{}, checkpoint{},
+        return hpx::dataflow(detail::save_funct_obj<T, Ts...>{}, checkpoint{},
             detail::prepare_client(HPX_FORWARD(T, t)),
             detail::prepare_client(HPX_FORWARD(Ts, ts))...);
     }
@@ -308,7 +421,7 @@ namespace hpx::util {
     HPX_CXX_EXPORT template <typename T, typename... Ts>
     hpx::future<checkpoint> save_checkpoint(checkpoint&& c, T&& t, Ts&&... ts)
     {
-        return hpx::dataflow(detail::save_funct_obj{}, HPX_MOVE(c),
+        return hpx::dataflow(detail::save_funct_obj<T, Ts...>{}, HPX_MOVE(c),
             detail::prepare_client(HPX_FORWARD(T, t)),
             detail::prepare_client(HPX_FORWARD(Ts, ts))...);
     }
@@ -361,8 +474,8 @@ namespace hpx::util {
         requires(!std::is_same_v<std::decay_t<T>, checkpoint>)
     hpx::future<checkpoint> save_checkpoint(hpx::launch p, T&& t, Ts&&... ts)
     {
-        return hpx::dataflow(p, detail::save_funct_obj{}, checkpoint{},
-            detail::prepare_client(HPX_FORWARD(T, t)),
+        return hpx::dataflow(p, detail::save_funct_obj<T, Ts...>{},
+            checkpoint{}, detail::prepare_client(HPX_FORWARD(T, t)),
             detail::prepare_client(HPX_FORWARD(Ts, ts))...);
     }
 
@@ -414,7 +527,7 @@ namespace hpx::util {
     hpx::future<checkpoint> save_checkpoint(
         hpx::launch p, checkpoint&& c, T&& t, Ts&&... ts)
     {
-        return hpx::dataflow(p, detail::save_funct_obj{}, HPX_MOVE(c),
+        return hpx::dataflow(p, detail::save_funct_obj<T, Ts...>{}, HPX_MOVE(c),
             detail::prepare_client(HPX_FORWARD(T, t)),
             detail::prepare_client(HPX_FORWARD(Ts, ts))...);
     }
@@ -470,8 +583,8 @@ namespace hpx::util {
         hpx::launch::sync_policy sync_p, T&& t, Ts&&... ts)
     {
         hpx::future<checkpoint> f_chk =
-            hpx::dataflow(sync_p, detail::save_funct_obj{}, checkpoint{},
-                detail::prepare_client(HPX_FORWARD(T, t)),
+            hpx::dataflow(sync_p, detail::save_funct_obj<T, Ts...>{},
+                checkpoint{}, detail::prepare_client(HPX_FORWARD(T, t)),
                 detail::prepare_client(HPX_FORWARD(Ts, ts))...);
         return f_chk.get();
     }
@@ -524,8 +637,8 @@ namespace hpx::util {
         hpx::launch::sync_policy sync_p, checkpoint&& c, T&& t, Ts&&... ts)
     {
         hpx::future<checkpoint> f_chk =
-            hpx::dataflow(sync_p, detail::save_funct_obj{}, HPX_MOVE(c),
-                detail::prepare_client(HPX_FORWARD(T, t)),
+            hpx::dataflow(sync_p, detail::save_funct_obj<T, Ts...>{},
+                HPX_MOVE(c), detail::prepare_client(HPX_FORWARD(T, t)),
                 detail::prepare_client(HPX_FORWARD(Ts, ts))...);
         return f_chk.get();
     }
@@ -759,22 +872,17 @@ namespace hpx::util {
                 ar >> t;
             }
 
-            // Properly handle client/server restoration
+            // Clients of components: the component is created on this
+            // locality from what save_component_state has written
             template <typename Client, typename Server, typename Data>
             void operator()(hpx::serialization::input_archive& ar,
                 hpx::components::client_base<Client, Server, Data>& c) const
             {
-                // Revive server
-                using server_component_type =
-                    hpx::components::client_base<Client, Server,
-                        Data>::server_component_type;
-
-                hpx::future<std::shared_ptr<server_component_type>>
-                    f_server_ptr;
-                ar >> f_server_ptr;
-                c = hpx::new_<Client>(
-                    naming::get_id_from_locality_id(agas::get_locality_id()),
-                    HPX_MOVE(*(f_server_ptr.get())));
+                component_state_future_t<Client> state;
+                ar >> state;
+                static_cast<Client&>(c) = restore_component_state(
+                    std::type_identity<Client>{}, state.get(),
+                    naming::get_id_from_locality_id(agas::get_locality_id()));
             }
         };
     }    // namespace detail
@@ -818,3 +926,12 @@ namespace hpx::util {
     }
     /// \endcond
 }    // namespace hpx::util
+
+namespace hpx::traits {
+
+    // the bytes of the data saved in it
+    template <>
+    struct needs_preprocessing<hpx::util::checkpoint> : std::false_type
+    {
+    };
+}    // namespace hpx::traits

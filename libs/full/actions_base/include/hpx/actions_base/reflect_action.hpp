@@ -20,6 +20,7 @@
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/serialization.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -155,7 +156,15 @@ namespace hpx::actions {
         static std::string get_action_name(naming::address_type lva)
         {
             return hpx::util::format("component action({}) lva({})",
-                hpx::serialization::detail::scope_builder<F>::value.data, lva);
+                hpx::util::qualified_name_of_entity<F>::get(), lva);
+        }
+
+        /// The address of the reflected member function, which names it to
+        /// tools that are only given an address.
+        static std::size_t get_function_address() noexcept
+        {
+            return hpx::traits::get_function_address<decltype(&[:F:])>::call(
+                &[:F:]);
         }
 
         /// Invokes the reflected member function on the component located
@@ -224,6 +233,9 @@ namespace hpx::actions {
 /// Usage: HPX_COMPONENT_ACTION(component, func, action_name)
 /// The action is passed as Derived, so that its derived_type is the action
 /// and macros like HPX_ACTION_HAS_PRIORITY apply.
+/// The factory of the action is registered by the code that sends it. An
+/// executable that only receives the action needs HPX_REGISTER_ACTION, or
+/// HPX_REGISTER_ACTION_ID instead, but never both.
 #define HPX_COMPONENT_ACTION(component, func, name)                            \
     struct name                                                                \
       : ::hpx::actions::reflect_component_action<^^component::func,            \
@@ -234,6 +246,9 @@ namespace hpx::actions {
     } /**/
 /// \brief Convenience macro for direct component actions.
 /// Usage: HPX_COMPONENT_DIRECT_ACTION(component, func, action_name)
+/// The factory of the action is registered by the code that sends it. An
+/// executable that only receives the action needs HPX_REGISTER_ACTION, or
+/// HPX_REGISTER_ACTION_ID instead, but never both.
 #define HPX_COMPONENT_DIRECT_ACTION(component, func, name)                     \
     struct name                                                                \
       : ::hpx::actions::reflect_component_direct_action<^^component::func,     \
@@ -244,6 +259,9 @@ namespace hpx::actions {
     } /**/
 /// \brief Convenience macro for direct plain actions.
 /// Usage: HPX_DIRECT_ACTION(func, action_name)
+/// The factory of the action is registered by the code that sends it. An
+/// executable that only receives the action needs HPX_REGISTER_ACTION, or
+/// HPX_REGISTER_ACTION_ID instead, but never both.
 #define HPX_DIRECT_ACTION(func, name)                                          \
     using name = ::hpx::actions::reflect_direct_action<^^func>; /**/
 
@@ -252,8 +270,10 @@ namespace hpx::actions {
     /// reflect_action<F> integrates with HPX's action system by inheriting
     /// from basic_action<detail::plain_function, R(Ps...), reflect_action<F>>.
     /// All properties are derived automatically from the reflected function F.
-    /// Invocation count registration is automatic via a static member --
-    /// no HPX_REGISTER_ACTION call is needed for reflection-based actions.
+    /// The invocation counts are registered by a static member. The factory
+    /// of the action is registered by the code that sends it. An executable
+    /// that only receives the action needs HPX_REGISTER_ACTION, or
+    /// HPX_REGISTER_ACTION_ID instead, but never both.
     ///
     /// \tparam F  A std::meta::info reflection of a free function.
     /// \tparam Derived  Derived type for CRTP extensibility (default: void).
@@ -284,16 +304,22 @@ namespace hpx::actions {
         }
 #endif
 
-        /// Compile-time storage for the fully qualified action name
-        static constexpr auto name_storage =
-            hpx::serialization::detail::scope_builder<F>::value;
-
-        /// Returns the action name in HPX format: "plain action(app::compute)"
+        /// Returns the action name in HPX format:
+        /// "plain action(app::compute(std::int32_t))"
         static std::string get_action_name(
             naming::address::address_type /*lva*/)
         {
             return hpx::actions::detail::make_plain_action_name(
-                std::string_view(name_storage.data, name_storage.size));
+                std::string_view(
+                    hpx::util::qualified_name_of_entity<F>::get()));
+        }
+
+        /// The address of the reflected function, which names it to tools
+        /// that are only given an address.
+        static std::size_t get_function_address() noexcept
+        {
+            return hpx::traits::get_function_address<func_ptr_type>::call(
+                func_ptr);
         }
 
         /// Invokes the reflected function with the given arguments.
@@ -308,8 +334,7 @@ namespace hpx::actions {
             return func_ptr(HPX_FORWARD(Ts, vs)...);
         }
 
-        /// Automatic invocation count registration -- eliminates the need
-        /// for HPX_REGISTER_ACTION for reflection-based plain actions.
+        /// Registers the invocation counts of the action.
         static detail::register_action_invocation_count<
             detail::action_type_t<reflect_action, Derived>>
             invocation_count_registrar_;

@@ -28,12 +28,14 @@
 #include <hpx/parallel/util/detail/select_partitioner.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util::detail {
@@ -173,8 +175,12 @@ namespace hpx::parallel::util::detail {
 
         // the loop body handles this many elements in the time its task
         // size stands for (read before f is moved)
-        std::size_t const elements =
-            detail::elements_per_task_size<ExPolicy, FwdIter>(f);
+        std::size_t const elements = static_cast<std::size_t>(stride) == 1 ?
+            detail::elements_per_task_size<ExPolicy, FwdIter>(f) :
+            std::size_t(1);
+        std::size_t const num_calls = count == 0 ?
+            std::size_t(0) :
+            detail::iteration_count(count, stride);
 
         // estimate a chunk size based on number of cores used
         using parameters_type =
@@ -197,7 +203,7 @@ namespace hpx::parallel::util::detail {
             auto&& shape = detail::get_bulk_iteration_shape_idx_variable(
                 policy, first, count, cores, stride);
             std::size_t const iterations =
-                detail::iterations_per_chunk(count, shape, elements);
+                detail::iterations_per_chunk(num_calls, shape, elements);
 
             return execution::bulk_async_execute(policy.executor(),
                 partitioner_iteration<Result, F>{HPX_FORWARD(F, f), iterations},
@@ -208,7 +214,7 @@ namespace hpx::parallel::util::detail {
             auto&& shape = detail::get_bulk_iteration_shape_idx(
                 policy, f, first, count, cores, stride);
             std::size_t const iterations =
-                detail::iterations_per_chunk(count, shape, elements);
+                detail::iterations_per_chunk(num_calls, shape, elements);
 
             using executor_type = decltype(policy.executor());
 
@@ -274,13 +280,47 @@ namespace hpx::parallel::util::detail {
             auto&& shape = detail::get_bulk_iteration_shape_idx(
                 policy, inititems, f, first, count, cores, stride);
             std::size_t const iterations =
-                detail::iterations_per_chunk(count, shape, elements);
+                detail::iterations_per_chunk(num_calls, shape, elements);
 
             auto&& workitems = execution::bulk_async_execute(policy.executor(),
                 partitioner_iteration<Result, F>{HPX_FORWARD(F, f), iterations},
                 HPX_MOVE(shape));
 
             return std::make_pair(HPX_MOVE(inititems), HPX_MOVE(workitems));
+        }
+    }
+
+    // Whether a loop's only chunk may run through the executor's sync_execute:
+    // that has to return the chunk's result, if there is one (some executors
+    // run only functions returning void that way), and the executor has to
+    // return the results of all chunks as a vector otherwise, as the loop's
+    // result can have one type only.
+    HPX_CXX_CORE_EXPORT template <typename Results, typename Result,
+        typename Executor, typename F, typename Chunk>
+    concept executes_one_chunk = std::is_void_v<Result> ||
+        (std::is_same_v<Results, std::vector<Result>> &&
+            execution::detail::sync_execute_customized<Executor, F, Chunk>);
+
+    // Runs the only chunk of a loop through the executor's sync_execute.
+    // Returns its result, if it has one, the way the executor returns the
+    // results of all chunks (see executes_one_chunk).
+    HPX_CXX_CORE_EXPORT template <typename Results, typename Executor,
+        typename F, typename Chunk>
+    Results execute_one_chunk(Executor&& exec, F&& f, Chunk&& chunk)
+    {
+        if constexpr (std::is_void_v<Results>)
+        {
+            execution::sync_execute(HPX_FORWARD(Executor, exec),
+                HPX_FORWARD(F, f), HPX_FORWARD(Chunk, chunk));
+        }
+        else
+        {
+            Results results;
+            results.reserve(1);
+            results.push_back(
+                execution::sync_execute(HPX_FORWARD(Executor, exec),
+                    HPX_FORWARD(F, f), HPX_FORWARD(Chunk, chunk)));
+            return results;
         }
     }
 
@@ -295,18 +335,30 @@ namespace hpx::parallel::util::detail {
         using policy_type = std::decay_t<ExPolicy>;
         using Result = partitioner_result_t<ChunkResult>;
 
-        if constexpr (Optimize && may_run_on_one_core_v<policy_type, Result>)
+        if constexpr (Optimize && may_run_on_one_core_v<policy_type, void>)
         {
-            if (auto shape =
-                    detail::get_one_core_shape(policy, f, it_or_r, count))
+            using results_type =
+                decltype(partition_shaped<ChunkResult, Optimize>(
+                    std::declval<policy_type>(), it_or_r, count,
+                    HPX_FORWARD(F, f)));
+            using chunk_type = decltype(*std::begin(
+                *detail::get_one_core_shape(policy, f, it_or_r, count)));
+            if constexpr (executes_one_chunk<results_type, Result,
+                              decltype(policy.executor()),
+                              partitioner_iteration<Result, F>, chunk_type>)
             {
-                std::size_t const iterations = detail::iterations_per_chunk(
-                    count, *shape,
-                    detail::elements_per_task_size<policy_type, IterOrR>(f));
-                return execution::sync_execute(policy.executor(),
-                    partitioner_iteration<Result, F>{
-                        HPX_FORWARD(F, f), iterations},
-                    *std::begin(HPX_MOVE(*shape)));
+                if (auto shape =
+                        detail::get_one_core_shape(policy, f, it_or_r, count))
+                {
+                    std::size_t const iterations = detail::iterations_per_chunk(
+                        count, *shape,
+                        detail::elements_per_task_size<policy_type, IterOrR>(
+                            f));
+                    return execute_one_chunk<results_type>(policy.executor(),
+                        partitioner_iteration<Result, F>{
+                            HPX_FORWARD(F, f), iterations},
+                        *std::begin(HPX_MOVE(*shape)));
+                }
             }
         }
 
@@ -323,18 +375,36 @@ namespace hpx::parallel::util::detail {
         using policy_type = std::decay_t<ExPolicy>;
         using Result = partitioner_result_t<ChunkResult>;
 
-        if constexpr (may_run_on_one_core_v<policy_type, Result>)
+        if constexpr (may_run_on_one_core_v<policy_type, void>)
         {
-            if (auto shape = detail::get_one_core_shape_idx(
-                    policy, f, first, count, stride))
+            using results_type =
+                decltype(partition_with_index_shaped<ChunkResult>(
+                    std::declval<policy_type>(), first, count, stride,
+                    HPX_FORWARD(F, f)));
+            using chunk_type =
+                decltype(*std::begin(*detail::get_one_core_shape_idx(
+                    policy, f, first, count, stride)));
+            if constexpr (executes_one_chunk<results_type, Result,
+                              decltype(policy.executor()),
+                              partitioner_iteration<Result, F>, chunk_type>)
             {
-                std::size_t const iterations = detail::iterations_per_chunk(
-                    count, *shape,
-                    detail::elements_per_task_size<policy_type, FwdIter>(f));
-                return execution::sync_execute(policy.executor(),
-                    partitioner_iteration<Result, F>{
-                        HPX_FORWARD(F, f), iterations},
-                    *std::begin(HPX_MOVE(*shape)));
+                if (auto shape = detail::get_one_core_shape_idx(
+                        policy, f, first, count, stride))
+                {
+                    std::size_t const elements =
+                        static_cast<std::size_t>(stride) == 1 ?
+                        detail::elements_per_task_size<policy_type, FwdIter>(
+                            f) :
+                        std::size_t(1);
+                    std::size_t const num_calls =
+                        detail::iteration_count(count, stride);
+                    std::size_t const iterations = detail::iterations_per_chunk(
+                        num_calls, *shape, elements);
+                    return execute_one_chunk<results_type>(policy.executor(),
+                        partitioner_iteration<Result, F>{
+                            HPX_FORWARD(F, f), iterations},
+                        *std::begin(HPX_MOVE(*shape)));
+                }
             }
         }
 
@@ -775,8 +845,7 @@ namespace hpx::parallel::util::detail {
             }
             catch (...)
             {
-                return hpx::make_exceptional_future<R>(
-                    std::current_exception());
+                return handle_exception(std::current_exception());
             }
         }
 
@@ -803,8 +872,7 @@ namespace hpx::parallel::util::detail {
             }
             catch (...)
             {
-                return hpx::make_exceptional_future<R>(
-                    std::current_exception());
+                return handle_exception(std::current_exception());
             }
         }
 
@@ -833,12 +901,26 @@ namespace hpx::parallel::util::detail {
             }
             catch (...)
             {
+                return handle_exception(std::current_exception());
+            }
+        }
+
+    private:
+        // The function of the user may have thrown before any task was started,
+        // for instance while the size of the chunks was measured.
+        static hpx::future<R> handle_exception(std::exception_ptr const& e)
+        {
+            try
+            {
+                handle_local_exceptions::call(e);
+            }
+            catch (...)
+            {
                 return hpx::make_exceptional_future<R>(
                     std::current_exception());
             }
         }
 
-    private:
         template <typename Items1, typename Items2, typename F>
         static hpx::future<R> reduce(
             std::shared_ptr<scoped_executor_parameters>&& scoped_params,
@@ -875,8 +957,18 @@ namespace hpx::parallel::util::detail {
 
                     handle_local_exceptions::call(r);
 
-                    return hpx::util::void_guard<R>(),
-                           invoke_with_results(f, HPX_FORWARD(decltype(r), r));
+                    // combining the results of the tasks may call functions
+                    // of the user as well
+                    try
+                    {
+                        return hpx::util::void_guard<R>(),
+                               invoke_with_results(
+                                   f, HPX_FORWARD(decltype(r), r));
+                    }
+                    catch (...)
+                    {
+                        handle_local_exceptions::call(std::current_exception());
+                    }
                 },
                 HPX_FORWARD(Items, workitems));
 #endif

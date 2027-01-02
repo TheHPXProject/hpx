@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2023 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c) 2014 Thomas Heller
 //  Copyright (c) 2007 Richard D Guidry Jr
 //  Copyright (c) 2011 Bryce Lelbach
@@ -25,11 +25,15 @@
 #include <asio/ip/tcp.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <type_traits>
 #include <vector>
 #endif
@@ -106,12 +110,37 @@ namespace hpx::parcelset {
             std::shared_ptr<sender> create_connection(
                 parcelset::locality const& l, error_code& ec);
 
+            // Close outgoing sockets whose sends may be waiting for an ACK.
+            void abort_outgoing_connections(std::error_code const& reason);
+
             parcelset::locality agas_locality(
                 util::runtime_configuration const& ini) const override;
 
             parcelset::locality create_locality() const override;
 
         private:
+            void start_accepting(::asio::io_context& io_service,
+                ::asio::ip::tcp::endpoint const& ep, bool dual_stack);
+            bool listen_on_all_interfaces(
+                ::asio::io_context& io_service, locality const& here);
+
+            bool on_io_thread() const;
+
+            std::error_code connect_sequentially(::asio::ip::tcp::socket& s,
+                locality const& loc, ::asio::io_context& io_service);
+            std::error_code connect_to_all_addresses(::asio::ip::tcp::socket& s,
+                locality const& loc, ::asio::io_context& io_service);
+            std::error_code connect_in_parallel(::asio::ip::tcp::socket& s,
+                std::vector<::asio::ip::tcp::endpoint> const& endpoints,
+                ::asio::io_context& io_service,
+                ::asio::ip::tcp::endpoint& connected,
+                std::vector<::asio::ip::tcp::endpoint>& timed_out);
+
+            std::optional<::asio::ip::tcp::endpoint> preferred_endpoint(
+                locality const& loc) const;
+            void set_preferred_endpoint(
+                locality const& loc, ::asio::ip::tcp::endpoint const* ep);
+
             void handle_accept(std::error_code const& e,
                 std::shared_ptr<receiver> receiver_conn);
             void handle_read_completion(std::error_code const& e,
@@ -130,6 +159,24 @@ namespace hpx::parcelset {
             using accepted_connections_set =
                 std::set<std::shared_ptr<receiver>>;
             accepted_connections_set accepted_connections_;
+
+            /// The threads of the I/O pool (set by do_run under
+            /// connections_mtx_), see create_connection
+            std::vector<std::thread::id> io_thread_ids_;
+
+            /// The time limit (in milliseconds) of one attempt to connect to
+            /// a locality with several addresses (hpx.parcel.tcp.
+            /// connect_timeout), 0 leaves it to the operating system
+            std::int64_t connect_time_limit_;
+
+            /// For each locality with several addresses, the endpoint the
+            /// last connection was made to: it is tried first next time
+            mutable hpx::spinlock preferred_endpoints_mtx_;
+            std::map<locality, ::asio::ip::tcp::endpoint> preferred_endpoints_;
+
+            // Weak references keep shutdown able to cancel active writes and
+            // acknowledgement reads without extending connection lifetimes.
+            std::vector<std::weak_ptr<sender>> outgoing_connections_;
 
 #if defined(HPX_HOLDON_TO_OUTGOING_CONNECTIONS)
             using write_connections_set = std::set<std::weak_ptr<sender>>;

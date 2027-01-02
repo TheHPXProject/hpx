@@ -453,8 +453,25 @@ void test_rejected_submission()
     exec.wait_all();
 }
 
+void test_sync_execute()
+{
+    limiting_parallel_executor const const_exec(0, 1);
+    HPX_TEST_EQ(
+        hpx::parallel::execution::sync_execute(const_exec, [] { return 42; }),
+        42);
+
+    limiting_parallel_executor exec(0, 1);
+    HPX_TEST_EQ(
+        hpx::parallel::execution::sync_execute(exec, [] { return 43; }), 43);
+
+    bool called = false;
+    hpx::parallel::execution::sync_execute(exec, [&] { called = true; });
+    HPX_TEST(called);
+}
+
 int hpx_main()
 {
+    test_sync_execute();
     test_rejected_submission();
     test_limit();
     test_bulk();

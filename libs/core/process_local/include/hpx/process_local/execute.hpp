@@ -39,11 +39,12 @@ namespace hpx::process {
     /// \param initializers   The initializers that describe the child
     ///                       process.
     ///
-    /// \returns  The child process (see \a hpx::process::child). Without
+    /// \returns  The handle of the child process (see
+    ///           \a hpx::process::process_handle). Without
     ///           \a throw_on_error, a child that couldn't be started is
     ///           only reported by the initializers given for that case.
     template <typename... Initializers>
-    child execute(Initializers&&... initializers);
+    process_handle execute(Initializers&&... initializers);
 }    // namespace hpx::process
 
 #else

@@ -129,7 +129,9 @@ namespace hpx::concurrency::details {
     // Note we don't define a invalid_thread_id2 since std::thread::id doesn't have one; it's
     // only used if MOODYCAMEL_CPP11_THREAD_LOCAL_SUPPORTED is defined anyway, which it won't
     // be.
-    inline thread_id_t thread_id() { return std::this_thread::get_id(); }
+    // HPX: Not inlined, and with a fence: the compiler may assume that pthread_self() always returns
+    // the same value, but a task can continue on another thread after it was suspended (see #6540).
+    HPX_NOINLINE inline thread_id_t thread_id() { HPX_COMPILER_FENCE; return std::this_thread::get_id(); }
 
     template<std::size_t> struct thread_id_size { };
     template<> struct thread_id_size<4> { typedef std::uint32_t numeric_t; };
@@ -169,7 +171,9 @@ namespace hpx::concurrency::details {
     typedef std::uintptr_t thread_id_t;
     inline constexpr thread_id_t invalid_thread_id  = 0;    // Address can't be nullptr
     inline constexpr thread_id_t invalid_thread_id2 = 1;    // Member accesses off a null pointer are also generally invalid. Plus it's not aligned.
-    inline thread_id_t thread_id() { static MOODYCAMEL_THREADLOCAL int x; return reinterpret_cast<thread_id_t>(&x); }
+    // HPX: Not inlined, and with a fence, so that a task gets the ID of the thread it runs on, also
+    // after it was suspended (see #6540). Otherwise two threads could use the same implicit producer.
+    HPX_NOINLINE inline thread_id_t thread_id() { HPX_COMPILER_FENCE; static MOODYCAMEL_THREADLOCAL int x; return reinterpret_cast<thread_id_t>(&x); }
 }
 #endif
 
@@ -440,10 +444,11 @@ namespace details
 #endif
 
     template<typename U>
-    static inline char* align_for(char* ptr)
+    static inline U* align_for(char* ptr)
     {
         const std::size_t alignment = std::alignment_of<U>::value;
-        return ptr + (alignment - (reinterpret_cast<std::uintptr_t>(ptr) % alignment)) % alignment;
+        void* const aligned = ptr + (alignment - (reinterpret_cast<std::uintptr_t>(ptr) % alignment)) % alignment;
+        return static_cast<U*>(aligned);
     }
 
     template<typename T>
@@ -563,8 +568,9 @@ namespace details
         }
 
         // Thread-local
-        static inline ThreadExitNotifier& instance()
+        HPX_NOINLINE static ThreadExitNotifier& instance()    // HPX: see thread_id()
         {
+            HPX_COMPILER_FENCE;
             static thread_local ThreadExitNotifier notifier;
             return notifier;
         }
@@ -2326,7 +2332,7 @@ private:
                 return false;
             }
 
-            auto newBlockIndexEntries = reinterpret_cast<BlockIndexEntry*>(details::align_for<BlockIndexEntry>(newRawPtr + sizeof(BlockIndexHeader)));
+            auto newBlockIndexEntries = details::align_for<BlockIndexEntry>(newRawPtr + sizeof(BlockIndexHeader));
 
             // Copy in all the old indices, if any
             size_t j = 0;
@@ -2931,8 +2937,8 @@ private:
             }
 
             auto header = new (raw) BlockIndexHeader;
-            auto entries = reinterpret_cast<BlockIndexEntry*>(details::align_for<BlockIndexEntry>(raw + sizeof(BlockIndexHeader)));
-            auto index = reinterpret_cast<BlockIndexEntry**>(details::align_for<BlockIndexEntry*>(reinterpret_cast<char*>(entries) + sizeof(BlockIndexEntry) * entryCount));
+            auto entries = details::align_for<BlockIndexEntry>(raw + sizeof(BlockIndexHeader));
+            auto index = details::align_for<BlockIndexEntry*>(reinterpret_cast<char*>(entries) + sizeof(BlockIndexEntry) * entryCount);
             if (prev != nullptr) {
                 auto prevTail = prev->tail.load(std::memory_order_relaxed);
                 auto prevPos = prevTail;
@@ -3422,7 +3428,7 @@ private:
 
                     auto newHash = new (raw) ImplicitProducerHash;
                     newHash->capacity = newCapacity;
-                    newHash->entries = reinterpret_cast<ImplicitProducerKVP*>(details::align_for<ImplicitProducerKVP>(raw + sizeof(ImplicitProducerHash)));
+                    newHash->entries = details::align_for<ImplicitProducerKVP>(raw + sizeof(ImplicitProducerHash));
                     for (size_t i = 0; i != newCapacity; ++i) {
                         new (newHash->entries + i) ImplicitProducerKVP;
                         newHash->entries[i].key.store(details::invalid_thread_id, std::memory_order_relaxed);

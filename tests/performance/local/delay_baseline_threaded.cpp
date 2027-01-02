@@ -55,7 +55,7 @@ std::string format_build_date()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-void print_results(variables_map& vm, double sum_, double mean_)
+void print_results(variables_map&, double, double mean_)
 {
     if (header)
     {
@@ -78,7 +78,7 @@ void print_results(variables_map& vm, double sum_, double mean_)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-void invoke_n_workers_nowait(double& elapsed, std::uint64_t workers)
+void invoke_n_workers_nowait(double& elapsed, std::uint64_t)
 {
     // Warmup.
     for (std::uint64_t i = 0; i < tasks; ++i)

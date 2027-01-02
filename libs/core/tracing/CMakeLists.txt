@@ -8,6 +8,7 @@
 set(tracing_headers
     hpx/tracing/backends/apex.hpp
     hpx/tracing/backends/empty.hpp
+    hpx/tracing/backends/empty_device_timeline.hpp
     hpx/tracing/backends/empty_lock_context.hpp
     hpx/tracing/backends/ittnotify.hpp
     hpx/tracing/backends/tracy.hpp
@@ -33,9 +34,12 @@ add_hpx_module(
   HEADERS ${tracing_headers}
   MACRO_HEADERS hpx/tracing/macros.hpp
   EXCLUDE_FROM_GLOBAL_HEADER
-    hpx/tracing/backends/apex.hpp hpx/tracing/backends/empty.hpp
+    hpx/tracing/backends/apex.hpp
+    hpx/tracing/backends/empty.hpp
+    hpx/tracing/backends/empty_device_timeline.hpp
     hpx/tracing/backends/empty_lock_context.hpp
-    hpx/tracing/backends/ittnotify.hpp hpx/tracing/backends/tracy.hpp
+    hpx/tracing/backends/ittnotify.hpp
+    hpx/tracing/backends/tracy.hpp
   MODULE_DEPENDENCIES ${tracing_module_dependencies}
   CMAKE_SUBDIRS tests
 )

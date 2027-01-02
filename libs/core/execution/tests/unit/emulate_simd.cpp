@@ -16,7 +16,7 @@
 #include <cstdint>
 #include <limits>
 
-namespace datapar = hpx::datapar::experimental;
+namespace datapar = hpx::datapar::emulate;
 
 template <typename V>
 void test_fma()

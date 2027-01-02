@@ -70,19 +70,20 @@ if(EXISTS "${HPX_DIR}")
         COMPONENT_DEPENDENCIES iostreams
         DEPENDENCIES HPX::wrap_main
         TYPE COMPONENT
-        SCAN_FOR_MODULES ${HPX_WITH_CXX_MODULES} CXX_STANDARD
-                                                 ${HPX_CXX_STANDARD}
+        SCAN_FOR_MODULES ${HPX_WITH_CXX_MODULES}
+        CXX_STANDARD ${HPX_CXX_STANDARD}
       )
       hpx_setup_target(
         hello_world_client
         DEPENDENCIES hello_world_component
-        SCAN_FOR_MODULES ${HPX_WITH_CXX_MODULES} CXX_STANDARD
-                                                 ${HPX_CXX_STANDARD}
+        SCAN_FOR_MODULES ${HPX_WITH_CXX_MODULES}
+        CXX_STANDARD ${HPX_CXX_STANDARD}
       )
     else()
       hpx_setup_target(
-        hello_world_client SCAN_FOR_MODULES ${HPX_WITH_CXX_MODULES}
-                                            CXX_STANDARD ${HPX_CXX_STANDARD}
+        hello_world_client
+        SCAN_FOR_MODULES ${HPX_WITH_CXX_MODULES}
+        CXX_STANDARD ${HPX_CXX_STANDARD}
       )
     endif()
   else()

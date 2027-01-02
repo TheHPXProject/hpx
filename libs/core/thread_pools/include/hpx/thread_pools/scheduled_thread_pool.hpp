@@ -1,5 +1,5 @@
 //  Copyright (c) 2017 Shoshana Jakobovits
-//  Copyright (c) 2007-2024 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -231,6 +231,20 @@ namespace hpx::threads::detail {
             return sched_->Scheduler::get_num_stolen_to_staged(num, reset);
         }
 #endif
+
+#if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
+        std::int64_t get_num_stack_allocations(
+            std::size_t num, bool reset) override
+        {
+            return sched_->Scheduler::get_num_stack_allocations(num, reset);
+        }
+
+        std::int64_t get_num_stack_cache_overflows(
+            std::size_t num, bool reset) override
+        {
+            return sched_->Scheduler::get_num_stack_cache_overflows(num, reset);
+        }
+#endif
         std::int64_t get_queue_length(
             std::size_t num_thread, bool /* reset */) override
         {
@@ -334,8 +348,8 @@ namespace hpx::threads::detail {
         {
             // count number of executed HPX-threads and thread phases
             // (invocations)
-            std::int64_t executed_threads_;
-            std::int64_t executed_thread_phases_;
+            detail::single_writer_counter executed_threads_;
+            detail::single_writer_counter executed_thread_phases_;
 
 #if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
             // timestamps/values of last reset operation for various performance
@@ -369,6 +383,10 @@ namespace hpx::threads::detail {
             std::int64_t reset_idle_rate_time_;
             std::int64_t reset_idle_rate_time_total_;
 
+            // the worker's idle rate; it keeps its last value while no time
+            // moves
+            threads::idle_rate_tracker idle_rate_;
+
 #if defined(HPX_HAVE_THREAD_CREATION_AND_CLEANUP_RATES)
             std::int64_t reset_creation_idle_rate_time_;
             std::int64_t reset_creation_idle_rate_time_total_;
@@ -378,48 +396,56 @@ namespace hpx::threads::detail {
 #endif
 #endif
             // tfunc_impl timers
-            std::int64_t exec_times_;
-            std::int64_t tfunc_times_;
+            detail::single_writer_counter exec_times_;
+            detail::single_writer_counter tfunc_times_;
             std::int64_t reset_tfunc_times_;
 
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
             // overall counters for background work
-            std::int64_t background_duration_;
+            detail::single_writer_counter background_duration_;
             std::int64_t reset_background_duration_;
             std::int64_t reset_background_tfunc_times_;
             std::int64_t reset_background_overhead_;
 
             // counters for background work related to sending parcels
-            std::int64_t background_send_duration_;
+            detail::single_writer_counter background_send_duration_;
             std::int64_t reset_background_send_duration_;
             std::int64_t reset_background_send_tfunc_times_;
             std::int64_t reset_background_send_overhead_;
 
             // counters for background work related to receiving parcels
-            std::int64_t background_receive_duration_;
+            detail::single_writer_counter background_receive_duration_;
             std::int64_t reset_background_receive_duration_;
             std::int64_t reset_background_receive_tfunc_times_;
             std::int64_t reset_background_receive_overhead_;
 #endif    // HPX_HAVE_BACKGROUND_THREAD_COUNTERS
 
-            std::int64_t idle_loop_counts_;
-            std::int64_t busy_loop_counts_;
+            detail::single_writer_counter idle_loop_counts_;
+            detail::single_writer_counter busy_loop_counts_;
 
             // the runs of fast idle rounds measured (see fast_idle_runs)
-            std::int64_t fast_idle_runs_;
-            std::int64_t fast_idle_rounds_;
-            std::int64_t fast_idle_run_time_;
+            detail::fast_idle_counters fast_idle_runs_;
 
             // scheduler utilization data
-            bool tasks_active_;
+            std::atomic<bool> tasks_active_{false};
         };
 
         std::vector<scheduling_counter_data> counter_data_;
 
+#if defined(HPX_HAVE_THREAD_IDLE_RATES)
+        // the pool's idle rate (see avg_idle_rate_all); it keeps its last
+        // value while no time moves
+        threads::idle_rate_tracker idle_rate_all_;
+#endif
+
+        // Any thread may query and reset the counters. A counter has to be read
+        // together with its reset value, otherwise two concurrent resets report
+        // the same work twice or a negative value.
+        mutable std::mutex reset_values_mtx_;
+
         // support detail::manage_executor interface
         std::atomic<long> thread_count_;
-        std::atomic<std::int64_t> tasks_scheduled_;
         network_background_callback_type network_background_callback_;
 
         std::size_t max_background_threads_;

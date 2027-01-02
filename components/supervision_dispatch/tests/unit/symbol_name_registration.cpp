@@ -9,7 +9,8 @@
 // server component, and unregister that name again, with no compile/link
 // errors and no leftover AGAS state. This test only exercises the
 // registration plumbing itself with explicit, manually-supplied peers; it
-// deliberately never exercises name-based discovery/fan-out.
+// deliberately never exercises name-based discovery/fan-out, init() is only
+// run without discovery.
 
 #include <hpx/hpx.hpp>
 
@@ -28,8 +29,9 @@
 // Test Cases
 // ============================================================================
 
-// register_name() must succeed and register the registry's id under a name
-// pinned to the locality derived from the registry's own id.
+// register_name() must succeed and register the registry's id under the name
+// for the locality derived from the registry's own id. All of these names are
+// kept by locality 0 (see hpx::supervision::registry_name()).
 void test_registry_register_name()
 {
     hpx::id_type const target = hpx::find_here();
@@ -44,8 +46,13 @@ void test_registry_register_name()
     HPX_TEST_EQ(locality_id, hpx::naming::get_locality_id_from_id(target));
 
     std::string const expected_name =
-        "/" + std::to_string(locality_id) + "/supervision_dispatch/registry";
+        "/0/supervision_dispatch/registry/" + std::to_string(locality_id);
     HPX_TEST_EQ(r.registered_name(), expected_name);
+    HPX_TEST_EQ(hpx::supervision::registry_name(locality_id), expected_name);
+
+    // the name resolves to this very registry
+    HPX_TEST_EQ(
+        hpx::agas::resolve_name(hpx::launch::sync, expected_name), r.get_id());
 
     r.unregister_name(hpx::launch::sync);
 }
@@ -83,6 +90,42 @@ void test_registry_register_name_async()
     unreg_f.get();
 }
 
+// init() must publish its own registry under this locality's name even if a
+// registry of an earlier cycle is still bound to it, as happens when that
+// cycle's finalize() couldn't reach locality 0 to unregister the name. The
+// stale binding is replaced rather than left in place, which would make the
+// cycle active with a registry the published name doesn't identify.
+void test_init_replaces_stale_name()
+{
+    hpx::id_type const here = hpx::find_here();
+    std::string const name =
+        hpx::supervision::registry_name(hpx::get_locality_id());
+
+    // Bound directly, not with register_name(), so that nothing unregisters
+    // the name when the client goes away: the binding outlives it, as one
+    // left over by a finalize() that couldn't unregister it does.
+    hpx::id_type stale_id;
+    {
+        hpx::supervision::registry stale(here);
+        stale_id = stale.get_id();
+        HPX_TEST(hpx::agas::register_name(hpx::launch::sync, name, stale_id));
+    }
+
+    hpx::supervision::registry const active =
+        hpx::supervision::init(hpx::launch::sync,
+            hpx::supervision::init_params{
+                .discovery = hpx::supervision::discovery_policy::none()});
+
+    hpx::id_type const bound = hpx::agas::resolve_name(hpx::launch::sync, name);
+    HPX_TEST_EQ(bound, active.get_id());
+    HPX_TEST_NEQ(bound, stale_id);
+
+    hpx::supervision::finalize();
+
+    // finalize() unregistered the name of the registry it published
+    HPX_TEST(!hpx::agas::resolve_name(hpx::launch::sync, name));
+}
+
 // ============================================================================
 // Main Test Entry Point
 // ============================================================================
@@ -91,6 +134,7 @@ int hpx_main()
     test_registry_register_name();
     test_registry_register_unregister_cycle();
     test_registry_register_name_async();
+    test_init_replaces_stale_name();
 
     return hpx::finalize();
 }

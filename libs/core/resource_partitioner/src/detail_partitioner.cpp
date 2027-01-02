@@ -1050,6 +1050,10 @@ namespace hpx::resource::detail {
                                       "not a number",
                         default_scheduler_mode_str));
             }
+            // This bit was delay_exit, which was part of the default mode:
+            // accept configurations made from that one.
+            mode &= ~std::uint64_t(0x4);
+
             if ((mode &
                     ~static_cast<std::uint64_t>(
                         threads::policies::scheduler_mode::all_flags)) != 0)

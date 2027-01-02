@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     /// Moves the elements in the range, defined by [first, last), to an
@@ -208,18 +210,21 @@ namespace hpx {
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/clear_container.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
+#include <hpx/parallel/util/detail/transfer_task_size.hpp>
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner_with_cleanup.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 #include <hpx/parallel/util/transfer.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -268,22 +273,30 @@ namespace hpx::parallel {
             using zip_iterator = hpx::util::zip_iterator<Iter, FwdIter2>;
             using partition_result_type = std::pair<FwdIter2, FwdIter2>;
 
-            return util::partitioner_with_cleanup<ExPolicy,
+            constexpr bool needs_cleanup =
+                util::constructing_needs_cleanup_v<FwdIter2,
+                    noexcept(std::iter_value_t<FwdIter2>(
+                        std::ranges::iter_move(std::declval<Iter&>())))>;
+
+            return util::construct_partitioner<needs_cleanup, ExPolicy,
                 util::in_out_result<Iter, FwdIter2>, partition_result_type>::
                 call(
                     HPX_FORWARD(ExPolicy, policy), zip_iterator(first, dest),
                     count,
-                    [policy](zip_iterator t, std::size_t part_size) mutable
-                        -> partition_result_type {
-                        using hpx::get;
-                        auto iters = t.get_iterator_tuple();
-                        FwdIter2 dst = get<1>(iters);
-                        return std::make_pair(dst,
-                            util::get_second_element(
-                                hpx::parallel::util::uninit_move_n(
-                                    HPX_FORWARD(ExPolicy, policy),
-                                    get<0>(iters), part_size, dst)));
-                    },
+                    hpx::threads::detail::with_task_size(
+                        [policy](zip_iterator t, std::size_t part_size) mutable
+                            -> partition_result_type {
+                            using hpx::get;
+                            auto iters = t.get_iterator_tuple();
+                            FwdIter2 dst = get<1>(iters);
+                            return std::make_pair(dst,
+                                util::get_second_element(
+                                    hpx::parallel::util::uninit_move_n(policy,
+                                        get<0>(iters), part_size, dst)));
+                        },
+                        util::detail::get_transfer_task_size<
+                            util::detail::pointer_category_t<Iter, FwdIter2>,
+                            Iter, FwdIter2>()),
                     // finalize, called once if no error occurred
                     [first, dest, count](auto&&... data) mutable
                         -> util::in_out_result<Iter, FwdIter2> {

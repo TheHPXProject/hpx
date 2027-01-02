@@ -63,6 +63,14 @@ namespace {
 int run_worker(std::chrono::milliseconds idle_timeout,
     std::chrono::milliseconds poll_interval)
 {
+    // This worker notices a lost root itself (see check_admission() in the
+    // loop below) and then leaves in an orderly way. Without a handler of its
+    // own, supervision would end the process as soon as it fences the root
+    // (see default_root_locality_failed_handler), before the loop sees it.
+    // A handler that returns leaves the reaction to this worker.
+    hpx::supervision::set_root_locality_failed_handler(
+        [](hpx::supervision::lifecycle_state const&) {});
+
     // Registers this locality as a supervised participant and returns the
     // handle used for every subsequent supervision_dispatch call below.
     hpx::supervision::registry const handle =

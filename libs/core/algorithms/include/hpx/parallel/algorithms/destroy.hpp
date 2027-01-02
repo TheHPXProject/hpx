@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     // clang-format off
@@ -163,14 +165,15 @@ namespace hpx {
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/transfer_task_size.hpp>
 #include <hpx/parallel/util/foreach_partitioner.hpp>
-#include <hpx/parallel/util/loop.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -191,7 +194,32 @@ namespace hpx::parallel {
             return first;
         }
 
+        HPX_CXX_CORE_EXPORT template <typename Iter>
+        Iter sequential_destroy_n(Iter first, std::size_t count)
+        {
+            for (/* */; count != 0; (void) ++first, --count)
+            {
+                std::destroy_at(std::addressof(*first));
+            }
+            return first;
+        }
+
         ///////////////////////////////////////////////////////////////////////
+        // The chunk function of hpx::destroy and hpx::destroy_n: destroys the
+        // objects of a part, one by one for all policies (there is nothing to
+        // do for packs). A named type, so that executors can recognize the
+        // chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter>
+        struct destroy_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            auto operator()(Iter first, std::size_t count, std::size_t) const
+            {
+                return sequential_destroy_n(first, count);
+            }
+        };
+
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter>
         decltype(auto) parallel_sequential_destroy_n(
             ExPolicy&& policy, Iter first, std::size_t count)
@@ -211,12 +239,7 @@ namespace hpx::parallel {
             return util::foreach_partitioner<ExPolicy>::call(
                 HPX_FORWARD(ExPolicy, policy), first, count,
                 hpx::threads::detail::with_task_size(
-                    [](Iter first, std::size_t count, std::size_t) {
-                        return util::const_loop_n<std::decay_t<ExPolicy>>(
-                            first, count, [](Iter it) -> void {
-                                std::destroy_at(std::addressof(*it));
-                            });
-                    },
+                    destroy_iteration<std::decay_t<ExPolicy>, Iter>{},
                     util::detail::element_operation_size<Iter>()),
                 hpx::identity_v);
         }
@@ -252,18 +275,6 @@ namespace hpx::parallel {
     // destroy_n
     namespace detail {
         /// \cond NOINTERNAL
-
-        // provide our own implementation of std::destroy as some versions of
-        // MSVC horribly fail at compiling it for some types T
-        HPX_CXX_CORE_EXPORT template <typename Iter>
-        Iter sequential_destroy_n(Iter first, std::size_t count)
-        {
-            for (/* */; count != 0; (void) ++first, --count)
-            {
-                std::destroy_at(std::addressof(*first));
-            }
-            return first;
-        }
 
         HPX_CXX_CORE_EXPORT template <typename FwdIter>
         struct destroy_n : public algorithm<destroy_n<FwdIter>, FwdIter>

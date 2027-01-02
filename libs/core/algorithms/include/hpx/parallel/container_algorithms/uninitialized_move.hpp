@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx { namespace ranges {
@@ -324,17 +326,20 @@ namespace hpx { namespace ranges {
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/iterator_support.hpp>
+#include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/uninitialized_move.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::ranges {
 
@@ -417,8 +422,9 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::uninitialized_move_sent<
                 parallel::util::in_out_result<iterator_type1, iterator_type2>>()
-                .call(hpx::execution::seq, std::begin(rng1), std::end(rng1),
-                    std::begin(rng2), std::end(rng2));
+                .call(hpx::execution::seq, std::ranges::begin(rng1),
+                    std::ranges::end(rng1), std::ranges::begin(rng2),
+                    std::ranges::end(rng2));
         }
 
         template <typename ExPolicy, typename Rng1, typename Rng2>
@@ -448,8 +454,9 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::uninitialized_move_sent<
                 parallel::util::in_out_result<iterator_type1, iterator_type2>>()
-                .call(HPX_FORWARD(ExPolicy, policy), std::begin(rng1),
-                    std::end(rng1), std::begin(rng2), std::end(rng2));
+                .call(HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng1),
+                    std::ranges::end(rng1), std::ranges::begin(rng2),
+                    std::ranges::end(rng2));
         }
     } uninitialized_move{};
 
@@ -475,11 +482,11 @@ namespace hpx::ranges {
             static_assert(std::forward_iterator<FwdIter>,
                 "Requires at least forward iterator.");
 
-            std::size_t d = parallel::detail::distance(first2, last2);
+            auto const size =
+                parallel::detail::bounded_distance(first2, last2, count);
             return hpx::parallel::detail::uninitialized_move_n<
                 parallel::util::in_out_result<InIter, FwdIter>>()
-                .call(hpx::execution::seq, first1, count <= d ? count : d,
-                    first2);
+                .call(hpx::execution::seq, first1, size, first2);
         }
 
         template <typename ExPolicy, typename FwdIter1, typename Size,
@@ -503,11 +510,11 @@ namespace hpx::ranges {
             static_assert(std::forward_iterator<FwdIter2>,
                 "Requires at least forward iterator.");
 
-            std::size_t d = parallel::detail::distance(first2, last2);
+            auto const size =
+                parallel::detail::bounded_distance(first2, last2, count);
             return hpx::parallel::detail::uninitialized_move_n<
                 parallel::util::in_out_result<FwdIter1, FwdIter2>>()
-                .call(HPX_FORWARD(ExPolicy, policy), first1,
-                    count <= d ? count : d, first2);
+                .call(HPX_FORWARD(ExPolicy, policy), first1, size, first2);
         }
     } uninitialized_move_n{};
 }    // namespace hpx::ranges

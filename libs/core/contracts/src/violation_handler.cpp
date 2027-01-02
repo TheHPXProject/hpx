@@ -121,6 +121,25 @@ namespace hpx::contracts {
             std::abort();
 #endif
         }
+
+        struct scoped_flag
+        {
+            scoped_flag(bool& flag, bool const value) noexcept
+              : flag_{flag}
+              , prev_{flag}
+            {
+                flag_ = value;
+            }
+
+            ~scoped_flag()
+            {
+                flag_ = prev_;
+            }
+
+        private:
+            bool& flag_;
+            bool prev_;
+        };
     }    // namespace
 
     ///////////////////////////////////////////////////////////////////////////
@@ -139,7 +158,7 @@ namespace hpx::contracts {
                         "another contracts violation!\n";
             }
 
-            handling_violation = true;
+            scoped_flag const guard{handling_violation, true};
 
             char const* kind_str = get_contract_violation_kind_name(kind());
             char const* semantic_str =

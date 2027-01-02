@@ -1,5 +1,5 @@
 //  Copyright (c) 2017 Shoshana Jakobovits
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -83,7 +83,6 @@ namespace hpx::threads::detail {
       : thread_pool_base(init)
       , sched_(HPX_MOVE(sched))
       , thread_count_(0)
-      , tasks_scheduled_(0)
       , network_background_callback_(init.network_background_callback_)
       , max_background_threads_(init.max_background_threads_)
       , max_idle_loop_count_(init.max_idle_loop_count_)
@@ -166,17 +165,22 @@ namespace hpx::threads::detail {
         // os executors
         if (thread_count_ != 0)
         {
-            std::size_t const num_thread = detail::get_local_thread_num_tss();
+            detail::thread_nums const nums = detail::get_thread_nums_tss();
 
             // Local thread number may be valid, but the thread may not yet be
-            // up.
-            if (num_thread != static_cast<std::size_t>(-1) &&
-                num_thread < static_cast<std::size_t>(thread_count_))
+            // up. The number may also be that of a worker of another pool.
+            if (nums.local_thread_num != static_cast<std::size_t>(-1) &&
+                nums.local_thread_num <
+                    static_cast<std::size_t>(thread_count_) &&
+                nums.thread_pool_num == id_.index())
             {
-                return get_state(num_thread);
+                return get_state(nums.local_thread_num);
             }
         }
-        return sched_->Scheduler::get_minmax_state().second;
+
+        // Acquire, as whoever sees the pool running creates new HPX threads
+        return sched_->Scheduler::get_minmax_state(std::memory_order_acquire)
+            .second;
     }
 
     template <typename Scheduler>
@@ -385,8 +389,16 @@ namespace hpx::threads::detail {
             // wait for all threads to have started up
             startup->ready.wait();
 
-            HPX_ASSERT(
-                pool_threads == static_cast<std::size_t>(thread_count_.load()));
+            // All workers have created their queues, and wait. From here on the
+            // pool is running, for all workers at once: other threads (such as
+            // those of the parcelports) create HPX threads as soon as they see
+            // that, and those may go to any of the queues.
+            HPX_ASSERT(thread_count_.load(std::memory_order_relaxed) == 0 &&
+                sched_->Scheduler::has_reached_state(
+                    hpx::state::starting, std::memory_order_acquire));
+            thread_count_.store(
+                static_cast<long>(pool_threads), std::memory_order_release);
+            sched_->Scheduler::set_all_states_at_least(hpx::state::running);
             startup->release.count_down();
         }
         catch (std::exception const& e)
@@ -507,9 +519,9 @@ namespace hpx::threads::detail {
     {
         topology const& topo = create_topology();
 
-        // Set the affinity for the current thread.
-        threads::mask_cref_type mask =
-            affinity_data_.get_pu_mask(topo, global_thread_num);
+        // Set the affinity for the current thread, unless it is not bound.
+        threads::mask_type const mask =
+            affinity_data_.get_binding_mask(topo, global_thread_num);
 
         if (LHPX_ENABLED(debug))
             topo.write_to_log();
@@ -550,20 +562,17 @@ namespace hpx::threads::detail {
         init_tss_helper<Scheduler> tss_helper(
             *this, thread_num, global_thread_num);
 
-        ++thread_count_;
-
-        // set state to running
+        // This worker is ready, run() sets the state to running once all are
         std::atomic<hpx::state>& state =
             sched_->Scheduler::get_state(thread_num);
         [[maybe_unused]] hpx::state const oldstate =
-            state.exchange(hpx::state::running);
-        HPX_ASSERT(oldstate <= hpx::state::running);
+            state.exchange(hpx::state::starting);
+        HPX_ASSERT(oldstate <= hpx::state::starting);
 
         startup->ready.count_down();
         startup->release.wait();
         if (startup->cancelled)
         {
-            --thread_count_;
             state.store(hpx::state::stopped);
             return;
         }
@@ -608,24 +617,31 @@ namespace hpx::threads::detail {
                     nullptr, nullptr, max_background_threads_,
                     max_idle_loop_count_, max_busy_loop_count_);
                 callbacks.fast_idle_runs_ = &counter_data.fast_idle_runs_;
-                callbacks.fast_idle_rounds_ = &counter_data.fast_idle_rounds_;
-                callbacks.fast_idle_run_time_ =
-                    &counter_data.fast_idle_run_time_;
 
                 if (get_scheduler()->has_scheduler_mode(
                         policies::scheduler_mode::do_background_work,
                         thread_num) &&
                     network_background_callback_)
                 {
+                    // whether the worker may poll the network is asked
+                    // anew for each call (see
+                    // policies::scheduler_base::may_poll_network)
 #if defined(HPX_HAVE_BACKGROUND_THREAD_COUNTERS) &&                            \
     defined(HPX_HAVE_THREAD_IDLE_RATES)
-                    callbacks.background_ = util::deferred_call(    //-V107
-                        network_background_callback_, global_thread_num,
-                        std::ref(counter_data.background_send_duration_),
-                        std::ref(counter_data.background_receive_duration_));
+                    callbacks.background_ = [this, thread_num,
+                                                global_thread_num,
+                                                &counter_data]() {
+                        return network_background_callback_(global_thread_num,
+                            sched_->may_poll_network(thread_num),
+                            counter_data.background_send_duration_,
+                            counter_data.background_receive_duration_);
+                    };
 #else
-                    callbacks.background_ = util::deferred_call(    //-V107
-                        network_background_callback_, global_thread_num);
+                    callbacks.background_ = [this, thread_num,
+                                                global_thread_num]() {
+                        return network_background_callback_(global_thread_num,
+                            sched_->may_poll_network(thread_num));
+                    };
 #endif
                 }
 
@@ -681,7 +697,7 @@ namespace hpx::threads::detail {
         LTM_(info).format("thread_func: {} thread_num: {}, ending OS thread, "
                           "executed {} HPX threads",
             id_.name(), global_thread_num,
-            counter_data_[thread_num].executed_threads_);
+            counter_data_[thread_num].executed_threads_.load());
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -702,7 +718,8 @@ namespace hpx::threads::detail {
                 return;
             }
 
-            if (!sched_->Scheduler::is_state(hpx::state::running))
+            if (!sched_->Scheduler::is_state(
+                    hpx::state::running, std::memory_order_acquire))
             {
                 // thread-manager is not currently running
                 HPX_THROWS_IF(ec, hpx::error::invalid_status,
@@ -713,7 +730,7 @@ namespace hpx::threads::detail {
         }
 
         // A thread created from outside the workers of this pool can arrive
-        // while the last worker leaves (see begin_outside_creation); an HPX
+        // while the workers leave (see begin_outside_creation); an HPX
         // thread of this pool keeps its worker in the scheduling loop
         bool const from_outside =
             !(threads::get_self_ptr() && hpx::this_thread::get_pool() == this);
@@ -738,9 +755,6 @@ namespace hpx::threads::detail {
         }
 
         detail::create_thread(sched_.get(), data, id, ec);    //-V601
-
-        // update statistics
-        ++tasks_scheduled_;
     }
 
     template <typename Scheduler>
@@ -760,7 +774,8 @@ namespace hpx::threads::detail {
                 return invalid_thread_id;
             }
 
-            if (!sched_->Scheduler::is_state(hpx::state::running))
+            if (!sched_->Scheduler::is_state(
+                    hpx::state::running, std::memory_order_acquire))
             {
                 // thread-manager is not currently running
                 HPX_THROWS_IF(ec, hpx::error::invalid_status,
@@ -771,7 +786,7 @@ namespace hpx::threads::detail {
         }
 
         // A thread created from outside the workers of this pool can arrive
-        // while the last worker leaves (see begin_outside_creation); an HPX
+        // while the workers leave (see begin_outside_creation); an HPX
         // thread of this pool keeps its worker in the scheduling loop
         bool const from_outside =
             !(threads::get_self_ptr() && hpx::this_thread::get_pool() == this);
@@ -797,9 +812,6 @@ namespace hpx::threads::detail {
 
         thread_id_ref_type id =
             detail::create_work(sched_.get(), data, ec);    //-V601
-
-        // update statistics
-        ++tasks_scheduled_;
 
         return id;
     }
@@ -834,16 +846,22 @@ namespace hpx::threads::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // performance counters
-    template <typename InIter, typename OutIter, typename ProjSrc,
-        typename ProjDest>
-    OutIter copy_projected(InIter first, InIter last, OutIter dest,
-        ProjSrc&& srcproj, ProjDest&& destproj)
+
+    // the value of a worker's counter, or of a plain reset value
+    constexpr std::int64_t counter_value(std::int64_t const value) noexcept
     {
-        while (first != last)
-        {
-            HPX_INVOKE(destproj, *dest++) = HPX_INVOKE(srcproj, *first++);
-        }
-        return dest;
+        return value;
+    }
+
+    inline std::int64_t counter_value(
+        detail::single_writer_counter const& counter) noexcept
+    {
+        return counter.load();
+    }
+
+    inline std::int64_t counter_value(std::atomic<bool> const& flag) noexcept
+    {
+        return flag.load(std::memory_order_relaxed) ? 1 : 0;
     }
 
     template <typename InIter, typename T, typename Proj>
@@ -851,9 +869,28 @@ namespace hpx::threads::detail {
     {
         while (first != last)
         {
-            init = HPX_MOVE(init) + HPX_INVOKE(proj, *first++);
+            init = HPX_MOVE(init) + counter_value(HPX_INVOKE(proj, *first++));
         }
         return init;
+    }
+
+    // Adds up a counter over all workers. A reset stores the same values that
+    // were added up: reading the counters again would lose what the workers
+    // counted in between.
+    template <typename InIter, typename ProjCounter, typename ProjReset>
+    std::int64_t accumulate_and_reset(InIter first, InIter last,
+        ProjCounter&& counter, ProjReset&& reset_value, bool const reset)
+    {
+        std::int64_t result = 0;
+        for (/**/; first != last; ++first)
+        {
+            std::int64_t const value =
+                counter_value(HPX_INVOKE(counter, *first));
+            if (reset)
+                HPX_INVOKE(reset_value, *first) = value;
+            result += value;
+        }
+        return result;
     }
 
 #if defined(HPX_HAVE_THREAD_CUMULATIVE_COUNTS)
@@ -861,12 +898,14 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::get_executed_threads(
         std::size_t num, bool reset)
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t executed_threads;
         std::int64_t reset_executed_threads;
 
         if (num != static_cast<std::size_t>(-1))
         {
-            executed_threads = counter_data_[num].executed_threads_;
+            executed_threads = counter_data_[num].executed_threads_.load();
             reset_executed_threads = counter_data_[num].reset_executed_threads_;
 
             if (reset)    //-V1051
@@ -874,20 +913,13 @@ namespace hpx::threads::detail {
         }
         else
         {
-            executed_threads = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::executed_threads_);
             reset_executed_threads = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_executed_threads_);
-
-            if (reset)    //-V1051
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
+            executed_threads =
+                accumulate_and_reset(counter_data_.begin(), counter_data_.end(),
                     &scheduling_counter_data::executed_threads_,
-                    &scheduling_counter_data::reset_executed_threads_);
-            }
+                    &scheduling_counter_data::reset_executed_threads_, reset);
         }
 
         HPX_ASSERT(executed_threads >= reset_executed_threads);
@@ -899,6 +931,8 @@ namespace hpx::threads::detail {
     template <typename Scheduler>
     std::int64_t scheduled_thread_pool<Scheduler>::get_executed_threads() const
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t const executed_threads =
             accumulate_projected(counter_data_.begin(), counter_data_.end(),
                 static_cast<std::int64_t>(0),
@@ -922,12 +956,14 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::get_executed_thread_phases(
         std::size_t num, bool reset)
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t executed_phases;
         std::int64_t reset_executed_phases;
 
         if (num != static_cast<std::size_t>(-1))
         {
-            executed_phases = counter_data_[num].executed_thread_phases_;
+            executed_phases = counter_data_[num].executed_thread_phases_.load();
             reset_executed_phases =
                 counter_data_[num].reset_executed_thread_phases_;
 
@@ -937,20 +973,13 @@ namespace hpx::threads::detail {
         }
         else
         {
-            executed_phases = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::executed_thread_phases_);
             reset_executed_phases = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_executed_thread_phases_);
-
-            if (reset)    //-V1051
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::executed_thread_phases_,
-                    &scheduling_counter_data::reset_executed_thread_phases_);
-            }
+            executed_phases = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(),
+                &scheduling_counter_data::executed_thread_phases_,
+                &scheduling_counter_data::reset_executed_thread_phases_, reset);
         }
 
         HPX_ASSERT(executed_phases >= reset_executed_phases);
@@ -966,8 +995,8 @@ namespace hpx::threads::detail {
     {
         HPX_ASSERT(num < counter_data_.size());
 
-        ++counter_data_[num].executed_threads_;
-        ++counter_data_[num].executed_thread_phases_;
+        counter_data_[num].executed_threads_.add(1);
+        counter_data_[num].executed_thread_phases_.add(1);
     }
 
 #if defined(HPX_HAVE_THREAD_IDLE_RATES)
@@ -975,6 +1004,8 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::get_thread_phase_duration(
         std::size_t num, bool reset)
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t exec_total;
         std::int64_t num_phases;
         std::int64_t reset_exec_total;
@@ -982,8 +1013,8 @@ namespace hpx::threads::detail {
 
         if (num != static_cast<std::size_t>(-1))
         {
-            exec_total = counter_data_[num].exec_times_;
-            num_phases = counter_data_[num].executed_thread_phases_;
+            exec_total = counter_data_[num].exec_times_.load();
+            num_phases = counter_data_[num].executed_thread_phases_.load();
 
             reset_exec_total =
                 counter_data_[num].reset_thread_phase_duration_times_;
@@ -998,13 +1029,6 @@ namespace hpx::threads::detail {
         }
         else
         {
-            exec_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::exec_times_);
-            num_phases = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::executed_thread_phases_);
-
             reset_exec_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_phase_duration_times_);
@@ -1012,18 +1036,14 @@ namespace hpx::threads::detail {
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_phase_duration_);
 
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::exec_times_,
-                    &scheduling_counter_data::
-                        reset_thread_phase_duration_times_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::executed_thread_phases_,
-                    &scheduling_counter_data::reset_thread_phase_duration_);
-            }
+            exec_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::exec_times_,
+                &scheduling_counter_data::reset_thread_phase_duration_times_,
+                reset);
+            num_phases = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(),
+                &scheduling_counter_data::executed_thread_phases_,
+                &scheduling_counter_data::reset_thread_phase_duration_, reset);
         }
 
         HPX_ASSERT(exec_total >= reset_exec_total);
@@ -1031,6 +1051,9 @@ namespace hpx::threads::detail {
 
         exec_total -= reset_exec_total;
         num_phases -= reset_num_phases;
+
+        if (num_phases == 0)    // avoid division by zero
+            return 0;
 
         return static_cast<std::int64_t>(
             (static_cast<double>(exec_total) * timestamp_scale_) /
@@ -1041,6 +1064,8 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::get_thread_duration(
         std::size_t num, bool reset)
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t exec_total;
         std::int64_t num_threads;
         std::int64_t reset_exec_total;
@@ -1048,8 +1073,8 @@ namespace hpx::threads::detail {
 
         if (num != static_cast<std::size_t>(-1))
         {
-            exec_total = counter_data_[num].exec_times_;
-            num_threads = counter_data_[num].executed_threads_;
+            exec_total = counter_data_[num].exec_times_.load();
+            num_threads = counter_data_[num].executed_threads_.load();
 
             reset_exec_total = counter_data_[num].reset_thread_duration_times_;
             reset_num_threads = counter_data_[num].reset_thread_duration_;
@@ -1062,13 +1087,6 @@ namespace hpx::threads::detail {
         }
         else
         {
-            exec_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::exec_times_);
-            num_threads = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::executed_threads_);
-
             reset_exec_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_duration_times_);
@@ -1076,17 +1094,13 @@ namespace hpx::threads::detail {
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_duration_);
 
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::exec_times_,
-                    &scheduling_counter_data::reset_thread_duration_times_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
+            exec_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::exec_times_,
+                &scheduling_counter_data::reset_thread_duration_times_, reset);
+            num_threads =
+                accumulate_and_reset(counter_data_.begin(), counter_data_.end(),
                     &scheduling_counter_data::executed_threads_,
-                    &scheduling_counter_data::reset_thread_duration_);
-            }
+                    &scheduling_counter_data::reset_thread_duration_, reset);
         }
 
         HPX_ASSERT(exec_total >= reset_exec_total);
@@ -1094,6 +1108,9 @@ namespace hpx::threads::detail {
 
         exec_total -= reset_exec_total;
         num_threads -= reset_num_threads;
+
+        if (num_threads == 0)    // avoid division by zero
+            return 0;
 
         return static_cast<std::int64_t>(
             (static_cast<double>(exec_total) * timestamp_scale_) /
@@ -1104,6 +1121,8 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::get_thread_phase_overhead(
         std::size_t num, bool reset)
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t exec_total;
         std::int64_t tfunc_total;
         std::int64_t num_phases;
@@ -1114,9 +1133,9 @@ namespace hpx::threads::detail {
 
         if (num != static_cast<std::size_t>(-1))
         {
-            exec_total = counter_data_[num].exec_times_;
-            tfunc_total = counter_data_[num].tfunc_times_;
-            num_phases = counter_data_[num].executed_thread_phases_;
+            exec_total = counter_data_[num].exec_times_.load();
+            tfunc_total = counter_data_[num].tfunc_times_.load();
+            num_phases = counter_data_[num].executed_thread_phases_.load();
 
             reset_exec_total =
                 counter_data_[num].reset_thread_phase_overhead_times_;
@@ -1135,16 +1154,6 @@ namespace hpx::threads::detail {
         }
         else
         {
-            exec_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::exec_times_);
-            tfunc_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::tfunc_times_);
-            num_phases = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::executed_thread_phases_);
-
             reset_exec_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_phase_overhead_times_);
@@ -1156,23 +1165,19 @@ namespace hpx::threads::detail {
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_phase_overhead_);
 
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::exec_times_,
-                    &scheduling_counter_data::
-                        reset_thread_phase_overhead_times_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::tfunc_times_,
-                    &scheduling_counter_data::
-                        reset_thread_phase_overhead_times_total_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::executed_thread_phases_,
-                    &scheduling_counter_data::reset_thread_phase_overhead_);
-            }
+            exec_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::exec_times_,
+                &scheduling_counter_data::reset_thread_phase_overhead_times_,
+                reset);
+            tfunc_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::
+                    reset_thread_phase_overhead_times_total_,
+                reset);
+            num_phases = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(),
+                &scheduling_counter_data::executed_thread_phases_,
+                &scheduling_counter_data::reset_thread_phase_overhead_, reset);
         }
 
         HPX_ASSERT(exec_total >= reset_exec_total);
@@ -1186,7 +1191,9 @@ namespace hpx::threads::detail {
         if (num_phases == 0)    // avoid division by zero
             return 0;
 
-        HPX_ASSERT(tfunc_total >= exec_total);
+        // The two times are read separately while the workers update them,
+        // so exec can be a little larger than tfunc. The result is then zero.
+        exec_total = (std::min) (exec_total, tfunc_total);
 
         return static_cast<std::int64_t>(
             static_cast<double>(tfunc_total - exec_total) * timestamp_scale_ /
@@ -1197,6 +1204,8 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::get_thread_overhead(
         std::size_t num, bool reset)
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t exec_total;
         std::int64_t tfunc_total;
         std::int64_t num_threads;
@@ -1207,9 +1216,9 @@ namespace hpx::threads::detail {
 
         if (num != static_cast<std::size_t>(-1))
         {
-            exec_total = counter_data_[num].exec_times_;
-            tfunc_total = counter_data_[num].tfunc_times_;
-            num_threads = counter_data_[num].executed_threads_;
+            exec_total = counter_data_[num].exec_times_.load();
+            tfunc_total = counter_data_[num].tfunc_times_.load();
+            num_threads = counter_data_[num].executed_threads_.load();
 
             reset_exec_total = counter_data_[num].reset_thread_overhead_times_;
             reset_tfunc_total =
@@ -1226,16 +1235,6 @@ namespace hpx::threads::detail {
         }
         else
         {
-            exec_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::exec_times_);
-            tfunc_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::tfunc_times_);
-            num_threads = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::executed_threads_);
-
             reset_exec_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_overhead_times_);
@@ -1246,22 +1245,17 @@ namespace hpx::threads::detail {
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_thread_overhead_);
 
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::exec_times_,
-                    &scheduling_counter_data::reset_thread_overhead_times_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::tfunc_times_,
-                    &scheduling_counter_data::
-                        reset_thread_overhead_times_total_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::executed_thread_phases_,
-                    &scheduling_counter_data::reset_thread_overhead_);
-            }
+            exec_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::exec_times_,
+                &scheduling_counter_data::reset_thread_overhead_times_, reset);
+            tfunc_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::reset_thread_overhead_times_total_,
+                reset);
+            num_threads =
+                accumulate_and_reset(counter_data_.begin(), counter_data_.end(),
+                    &scheduling_counter_data::executed_threads_,
+                    &scheduling_counter_data::reset_thread_overhead_, reset);
         }
 
         HPX_ASSERT(exec_total >= reset_exec_total);
@@ -1275,7 +1269,9 @@ namespace hpx::threads::detail {
         if (num_threads == 0)    // avoid division by zero
             return 0;
 
-        HPX_ASSERT(tfunc_total >= exec_total);
+        // The two times are read separately while the workers update them,
+        // so exec can be a little larger than tfunc. The result is then zero.
+        exec_total = (std::min) (exec_total, tfunc_total);
 
         return static_cast<std::int64_t>(
             static_cast<double>(tfunc_total - exec_total) * timestamp_scale_ /
@@ -1287,12 +1283,14 @@ namespace hpx::threads::detail {
     scheduled_thread_pool<Scheduler>::get_cumulative_thread_duration(
         std::size_t num, bool reset)
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t exec_total;
         std::int64_t reset_exec_total;
 
         if (num != static_cast<std::size_t>(-1))
         {
-            exec_total = counter_data_[num].exec_times_;
+            exec_total = counter_data_[num].exec_times_.load();
             reset_exec_total =
                 counter_data_[num].reset_cumulative_thread_duration_;
 
@@ -1304,21 +1302,13 @@ namespace hpx::threads::detail {
         }
         else
         {
-            exec_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::exec_times_);
             reset_exec_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_cumulative_thread_duration_);
-
-            if (reset)    //-V1051
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::exec_times_,
-                    &scheduling_counter_data::
-                        reset_cumulative_thread_duration_);
-            }
+            exec_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::exec_times_,
+                &scheduling_counter_data::reset_cumulative_thread_duration_,
+                reset);
         }
 
         HPX_ASSERT(exec_total >= reset_exec_total);
@@ -1334,6 +1324,8 @@ namespace hpx::threads::detail {
     scheduled_thread_pool<Scheduler>::get_cumulative_thread_overhead(
         std::size_t num, bool reset)
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t exec_total;
         std::int64_t reset_exec_total;
         std::int64_t tfunc_total;
@@ -1341,8 +1333,8 @@ namespace hpx::threads::detail {
 
         if (num != static_cast<std::size_t>(-1))
         {
-            exec_total = counter_data_[num].exec_times_;
-            tfunc_total = counter_data_[num].tfunc_times_;
+            exec_total = counter_data_[num].exec_times_.load();
+            tfunc_total = counter_data_[num].tfunc_times_.load();
 
             reset_exec_total =
                 counter_data_[num].reset_cumulative_thread_overhead_;
@@ -1359,34 +1351,22 @@ namespace hpx::threads::detail {
         }
         else
         {
-            exec_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::exec_times_);
             reset_exec_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_cumulative_thread_overhead_);
-
-            tfunc_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::tfunc_times_);
             reset_tfunc_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::
                     reset_cumulative_thread_overhead_total_);
-
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::exec_times_,
-                    &scheduling_counter_data::
-                        reset_cumulative_thread_overhead_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::tfunc_times_,
-                    &scheduling_counter_data::
-                        reset_cumulative_thread_overhead_total_);
-            }
+            exec_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::exec_times_,
+                &scheduling_counter_data::reset_cumulative_thread_overhead_,
+                reset);
+            tfunc_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::
+                    reset_cumulative_thread_overhead_total_,
+                reset);
         }
 
         HPX_ASSERT(exec_total >= reset_exec_total);
@@ -1394,6 +1374,10 @@ namespace hpx::threads::detail {
 
         exec_total -= reset_exec_total;
         tfunc_total -= reset_tfunc_total;
+
+        // The two times are read separately while the workers update them,
+        // so exec can be a little larger than tfunc. The result is then zero.
+        exec_total = (std::min) (exec_total, tfunc_total);
 
         return static_cast<std::int64_t>((static_cast<double>(tfunc_total) -
                                              static_cast<double>(exec_total)) *
@@ -1409,6 +1393,8 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::get_background_overhead(
         std::size_t num, bool reset)
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t bg_total;
         std::int64_t reset_bg_total;
         std::int64_t tfunc_total;
@@ -1416,11 +1402,11 @@ namespace hpx::threads::detail {
 
         if (num != std::size_t(-1))
         {
-            tfunc_total = counter_data_[num].tfunc_times_;
+            tfunc_total = counter_data_[num].tfunc_times_.load();
             reset_tfunc_total =
                 counter_data_[num].reset_background_tfunc_times_;
 
-            bg_total = counter_data_[num].background_duration_;
+            bg_total = counter_data_[num].background_duration_.load();
             reset_bg_total = counter_data_[num].reset_background_overhead_;
 
             if (reset)
@@ -1431,41 +1417,31 @@ namespace hpx::threads::detail {
         }
         else
         {
-            tfunc_total =
-                accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                    std::int64_t(0), &scheduling_counter_data::tfunc_times_);
             reset_tfunc_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), std::int64_t(0),
                 &scheduling_counter_data::reset_background_tfunc_times_);
 
-            bg_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), std::int64_t(0),
-                &scheduling_counter_data::background_duration_);
             reset_bg_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), std::int64_t(0),
                 &scheduling_counter_data::reset_background_overhead_);
 
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::tfunc_times_,
-                    &scheduling_counter_data::reset_background_tfunc_times_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::background_duration_,
-                    &scheduling_counter_data::reset_background_overhead_);
-            }
+            tfunc_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::reset_background_tfunc_times_, reset);
+            bg_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(),
+                &scheduling_counter_data::background_duration_,
+                &scheduling_counter_data::reset_background_overhead_, reset);
         }
 
         HPX_ASSERT(bg_total >= reset_bg_total);
         HPX_ASSERT(tfunc_total >= reset_tfunc_total);
 
-        if (tfunc_total == 0)    // avoid division by zero
-            return 1000LL;
-
         tfunc_total -= reset_tfunc_total;
         bg_total -= reset_bg_total;
+
+        if (tfunc_total == 0)    // avoid division by zero
+            return 1000LL;
 
         // this is now a 0.1 %
         return std::int64_t((double(bg_total) / tfunc_total) * 1000);
@@ -1475,12 +1451,14 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::get_background_work_duration(
         std::size_t num, bool reset)
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t bg_total;
         std::int64_t reset_bg_total;
 
         if (num != std::size_t(-1))
         {
-            bg_total = counter_data_[num].background_duration_;
+            bg_total = counter_data_[num].background_duration_.load();
             reset_bg_total = counter_data_[num].reset_background_duration_;
 
             if (reset)
@@ -1490,20 +1468,13 @@ namespace hpx::threads::detail {
         }
         else
         {
-            bg_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), std::int64_t(0),
-                &scheduling_counter_data::background_duration_);
             reset_bg_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), std::int64_t(0),
+                counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_background_duration_);
-
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::background_duration_,
-                    &scheduling_counter_data::reset_background_duration_);
-            }
+            bg_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(),
+                &scheduling_counter_data::background_duration_,
+                &scheduling_counter_data::reset_background_duration_, reset);
         }
 
         HPX_ASSERT(bg_total >= reset_bg_total);
@@ -1516,6 +1487,8 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::get_background_send_overhead(
         std::size_t num, bool reset)
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t bg_total;
         std::int64_t reset_bg_total;
         std::int64_t tfunc_total;
@@ -1523,11 +1496,11 @@ namespace hpx::threads::detail {
 
         if (num != std::size_t(-1))
         {
-            tfunc_total = counter_data_[num].tfunc_times_;
+            tfunc_total = counter_data_[num].tfunc_times_.load();
             reset_tfunc_total =
                 counter_data_[num].reset_background_send_tfunc_times_;
 
-            bg_total = counter_data_[num].background_send_duration_;
+            bg_total = counter_data_[num].background_send_duration_.load();
             reset_bg_total = counter_data_[num].reset_background_send_overhead_;
 
             if (reset)
@@ -1539,42 +1512,33 @@ namespace hpx::threads::detail {
         }
         else
         {
-            tfunc_total =
-                accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                    std::int64_t(0), &scheduling_counter_data::tfunc_times_);
             reset_tfunc_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), std::int64_t(0),
                 &scheduling_counter_data::reset_background_send_tfunc_times_);
 
-            bg_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), std::int64_t(0),
-                &scheduling_counter_data::background_send_duration_);
             reset_bg_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), std::int64_t(0),
                 &scheduling_counter_data::reset_background_send_overhead_);
 
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::tfunc_times_,
-                    &scheduling_counter_data::
-                        reset_background_send_tfunc_times_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
+            tfunc_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::reset_background_send_tfunc_times_,
+                reset);
+            bg_total =
+                accumulate_and_reset(counter_data_.begin(), counter_data_.end(),
                     &scheduling_counter_data::background_send_duration_,
-                    &scheduling_counter_data::reset_background_send_overhead_);
-            }
+                    &scheduling_counter_data::reset_background_send_overhead_,
+                    reset);
         }
 
         HPX_ASSERT(bg_total >= reset_bg_total);
         HPX_ASSERT(tfunc_total >= reset_tfunc_total);
 
-        if (tfunc_total == 0)    // avoid division by zero
-            return 1000LL;
-
         tfunc_total -= reset_tfunc_total;
         bg_total -= reset_bg_total;
+
+        if (tfunc_total == 0)    // avoid division by zero
+            return 1000LL;
 
         // this is now a 0.1 %
         return std::int64_t((double(bg_total) / tfunc_total) * 1000);
@@ -1584,12 +1548,14 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::get_background_send_duration(
         std::size_t num, bool reset)
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t bg_total;
         std::int64_t reset_bg_total;
 
         if (num != std::size_t(-1))
         {
-            bg_total = counter_data_[num].background_send_duration_;
+            bg_total = counter_data_[num].background_send_duration_.load();
             reset_bg_total = counter_data_[num].reset_background_send_duration_;
 
             if (reset)
@@ -1599,20 +1565,14 @@ namespace hpx::threads::detail {
         }
         else
         {
-            bg_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), std::int64_t(0),
-                &scheduling_counter_data::background_send_duration_);
             reset_bg_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), std::int64_t(0),
+                counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_background_send_duration_);
-
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
+            bg_total =
+                accumulate_and_reset(counter_data_.begin(), counter_data_.end(),
                     &scheduling_counter_data::background_send_duration_,
-                    &scheduling_counter_data::reset_background_send_duration_);
-            }
+                    &scheduling_counter_data::reset_background_send_duration_,
+                    reset);
         }
 
         HPX_ASSERT(bg_total >= reset_bg_total);
@@ -1626,6 +1586,8 @@ namespace hpx::threads::detail {
     scheduled_thread_pool<Scheduler>::get_background_receive_overhead(
         std::size_t num, bool reset)
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t bg_total;
         std::int64_t reset_bg_total;
         std::int64_t tfunc_total;
@@ -1633,11 +1595,11 @@ namespace hpx::threads::detail {
 
         if (num != std::size_t(-1))
         {
-            tfunc_total = counter_data_[num].tfunc_times_;
+            tfunc_total = counter_data_[num].tfunc_times_.load();
             reset_tfunc_total =
                 counter_data_[num].reset_background_receive_tfunc_times_;
 
-            bg_total = counter_data_[num].background_receive_duration_;
+            bg_total = counter_data_[num].background_receive_duration_.load();
             reset_bg_total =
                 counter_data_[num].reset_background_receive_overhead_;
 
@@ -1651,44 +1613,34 @@ namespace hpx::threads::detail {
         }
         else
         {
-            tfunc_total =
-                accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                    std::int64_t(0), &scheduling_counter_data::tfunc_times_);
             reset_tfunc_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), std::int64_t(0),
                 &scheduling_counter_data::
                     reset_background_receive_tfunc_times_);
 
-            bg_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), std::int64_t(0),
-                &scheduling_counter_data::background_receive_duration_);
             reset_bg_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), std::int64_t(0),
                 &scheduling_counter_data::reset_background_receive_overhead_);
 
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::tfunc_times_,
-                    &scheduling_counter_data::
-                        reset_background_receive_tfunc_times_);
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::background_receive_duration_,
-                    &scheduling_counter_data::
-                        reset_background_receive_overhead_);
-            }
+            tfunc_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::reset_background_receive_tfunc_times_,
+                reset);
+            bg_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(),
+                &scheduling_counter_data::background_receive_duration_,
+                &scheduling_counter_data::reset_background_receive_overhead_,
+                reset);
         }
 
         HPX_ASSERT(bg_total >= reset_bg_total);
         HPX_ASSERT(tfunc_total >= reset_tfunc_total);
 
-        if (tfunc_total == 0)    // avoid division by zero
-            return 1000LL;
-
         tfunc_total -= reset_tfunc_total;
         bg_total -= reset_bg_total;
+
+        if (tfunc_total == 0)    // avoid division by zero
+            return 1000LL;
 
         // this is now a 0.1 %
         return std::int64_t((double(bg_total) / tfunc_total) * 1000);
@@ -1699,12 +1651,14 @@ namespace hpx::threads::detail {
     scheduled_thread_pool<Scheduler>::get_background_receive_duration(
         std::size_t num, bool reset)
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t bg_total;
         std::int64_t reset_bg_total;
 
         if (num != std::size_t(-1))
         {
-            bg_total = counter_data_[num].background_receive_duration_;
+            bg_total = counter_data_[num].background_receive_duration_.load();
             reset_bg_total =
                 counter_data_[num].reset_background_receive_duration_;
 
@@ -1716,21 +1670,14 @@ namespace hpx::threads::detail {
         }
         else
         {
-            bg_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), std::int64_t(0),
-                &scheduling_counter_data::background_receive_duration_);
             reset_bg_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), std::int64_t(0),
+                counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_background_receive_duration_);
-
-            if (reset)
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::background_receive_duration_,
-                    &scheduling_counter_data::
-                        reset_background_receive_duration_);
-            }
+            bg_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(),
+                &scheduling_counter_data::background_receive_duration_,
+                &scheduling_counter_data::reset_background_receive_duration_,
+                reset);
         }
 
         HPX_ASSERT(bg_total >= reset_bg_total);
@@ -1744,12 +1691,14 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::get_cumulative_duration(
         std::size_t num, bool reset)
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         std::int64_t tfunc_total;
         std::int64_t reset_tfunc_total;
 
         if (num != static_cast<std::size_t>(-1))
         {
-            tfunc_total = counter_data_[num].tfunc_times_;
+            tfunc_total = counter_data_[num].tfunc_times_.load();
             reset_tfunc_total = counter_data_[num].reset_tfunc_times_;
 
             if (reset)    //-V1051
@@ -1757,20 +1706,12 @@ namespace hpx::threads::detail {
         }
         else
         {
-            tfunc_total = accumulate_projected(counter_data_.begin(),
-                counter_data_.end(), static_cast<std::int64_t>(0),
-                &scheduling_counter_data::tfunc_times_);
             reset_tfunc_total = accumulate_projected(counter_data_.begin(),
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_tfunc_times_);
-
-            if (reset)    //-V1051
-            {
-                copy_projected(counter_data_.begin(), counter_data_.end(),
-                    counter_data_.begin(),
-                    &scheduling_counter_data::tfunc_times_,
-                    &scheduling_counter_data::reset_tfunc_times_);
-            }
+            tfunc_total = accumulate_and_reset(counter_data_.begin(),
+                counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+                &scheduling_counter_data::reset_tfunc_times_, reset);
         }
 
         HPX_ASSERT(tfunc_total >= reset_tfunc_total);
@@ -1787,15 +1728,10 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::avg_creation_idle_rate(
         std::size_t, bool reset) noexcept
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         double const creation_total =
             static_cast<double>(sched_->Scheduler::get_creation_time(reset));
-
-        std::int64_t exec_total =
-            accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                std::int64_t(0), &scheduling_counter_data::exec_times_);
-        std::int64_t tfunc_total =
-            accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                std::int64_t(0), &scheduling_counter_data::tfunc_times_);
 
         std::int64_t reset_exec_total = accumulate_projected(
             counter_data_.begin(), counter_data_.end(), std::int64_t(0),
@@ -1804,15 +1740,16 @@ namespace hpx::threads::detail {
             counter_data_.begin(), counter_data_.end(), std::int64_t(0),
             &scheduling_counter_data::reset_creation_idle_rate_time_total_);
 
-        if (reset)
-        {
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::exec_times_,
-                &scheduling_counter_data::reset_creation_idle_rate_time_);
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::tfunc_times_,
-                &scheduling_counter_data::reset_creation_idle_rate_time_);
-        }
+        // Read tfunc first: a worker adds a phase to exec before it
+        // updates tfunc, so a phase that ends between the two reads
+        // can then only make the next idle time larger, not negative.
+        std::int64_t tfunc_total = accumulate_and_reset(counter_data_.begin(),
+            counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+            &scheduling_counter_data::reset_creation_idle_rate_time_total_,
+            reset);
+        std::int64_t exec_total = accumulate_and_reset(counter_data_.begin(),
+            counter_data_.end(), &scheduling_counter_data::exec_times_,
+            &scheduling_counter_data::reset_creation_idle_rate_time_, reset);
 
         HPX_ASSERT(exec_total >= reset_exec_total);
         HPX_ASSERT(tfunc_total >= reset_tfunc_total);
@@ -1820,10 +1757,11 @@ namespace hpx::threads::detail {
         exec_total -= reset_exec_total;
         tfunc_total -= reset_tfunc_total;
 
-        if (tfunc_total == exec_total)    // avoid division by zero
+        // The two times are read separately while the workers update them,
+        // so exec can be a little larger than tfunc. Treat that like no idle
+        // time, which also avoids a division by zero.
+        if (tfunc_total <= exec_total)
             return 10000LL;
-
-        HPX_ASSERT(tfunc_total > exec_total);
 
         double const percent =
             (creation_total / double(tfunc_total - exec_total));
@@ -1834,15 +1772,10 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::avg_cleanup_idle_rate(
         std::size_t, bool reset) noexcept
     {
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
         double const cleanup_total =
             static_cast<double>(sched_->Scheduler::get_cleanup_time(reset));
-
-        std::int64_t exec_total =
-            accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                std::int64_t(0), &scheduling_counter_data::exec_times_);
-        std::int64_t tfunc_total =
-            accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                std::int64_t(0), &scheduling_counter_data::tfunc_times_);
 
         std::int64_t reset_exec_total = accumulate_projected(
             counter_data_.begin(), counter_data_.end(), std::int64_t(0),
@@ -1851,15 +1784,16 @@ namespace hpx::threads::detail {
             counter_data_.begin(), counter_data_.end(), std::int64_t(0),
             &scheduling_counter_data::reset_cleanup_idle_rate_time_total_);
 
-        if (reset)
-        {
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::exec_times_,
-                &scheduling_counter_data::reset_cleanup_idle_rate_time_);
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::tfunc_times_,
-                &scheduling_counter_data::reset_cleanup_idle_rate_time_);
-        }
+        // Read tfunc first: a worker adds a phase to exec before it
+        // updates tfunc, so a phase that ends between the two reads
+        // can then only make the next idle time larger, not negative.
+        std::int64_t tfunc_total = accumulate_and_reset(counter_data_.begin(),
+            counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+            &scheduling_counter_data::reset_cleanup_idle_rate_time_total_,
+            reset);
+        std::int64_t exec_total = accumulate_and_reset(counter_data_.begin(),
+            counter_data_.end(), &scheduling_counter_data::exec_times_,
+            &scheduling_counter_data::reset_cleanup_idle_rate_time_, reset);
 
         HPX_ASSERT(exec_total >= reset_exec_total);
         HPX_ASSERT(tfunc_total >= reset_tfunc_total);
@@ -1867,10 +1801,11 @@ namespace hpx::threads::detail {
         exec_total -= reset_exec_total;
         tfunc_total -= reset_tfunc_total;
 
-        if (tfunc_total == exec_total)    // avoid division by zero
+        // The two times are read separately while the workers update them,
+        // so exec can be a little larger than tfunc. Treat that like no idle
+        // time, which also avoids a division by zero.
+        if (tfunc_total <= exec_total)
             return 10000LL;
-
-        HPX_ASSERT(tfunc_total > exec_total);
 
         double const percent =
             (cleanup_total / double(tfunc_total - exec_total));
@@ -1882,12 +1817,7 @@ namespace hpx::threads::detail {
     std::int64_t scheduled_thread_pool<Scheduler>::avg_idle_rate_all(
         bool reset) noexcept
     {
-        std::int64_t exec_total = accumulate_projected(counter_data_.begin(),
-            counter_data_.end(), static_cast<std::int64_t>(0),
-            &scheduling_counter_data::exec_times_);
-        std::int64_t tfunc_total = accumulate_projected(counter_data_.begin(),
-            counter_data_.end(), static_cast<std::int64_t>(0),
-            &scheduling_counter_data::tfunc_times_);
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
 
         std::int64_t const reset_exec_total =
             accumulate_projected(counter_data_.begin(), counter_data_.end(),
@@ -1898,15 +1828,12 @@ namespace hpx::threads::detail {
                 static_cast<std::int64_t>(0),
                 &scheduling_counter_data::reset_idle_rate_time_total_);
 
-        if (reset)
-        {
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::exec_times_,
-                &scheduling_counter_data::reset_idle_rate_time_);
-            copy_projected(counter_data_.begin(), counter_data_.end(),
-                counter_data_.begin(), &scheduling_counter_data::tfunc_times_,
-                &scheduling_counter_data::reset_idle_rate_time_total_);
-        }
+        std::int64_t exec_total = accumulate_and_reset(counter_data_.begin(),
+            counter_data_.end(), &scheduling_counter_data::exec_times_,
+            &scheduling_counter_data::reset_idle_rate_time_, reset);
+        std::int64_t tfunc_total = accumulate_and_reset(counter_data_.begin(),
+            counter_data_.end(), &scheduling_counter_data::tfunc_times_,
+            &scheduling_counter_data::reset_idle_rate_time_total_, reset);
 
         HPX_ASSERT(exec_total >= reset_exec_total);
         HPX_ASSERT(tfunc_total >= reset_tfunc_total);
@@ -1914,15 +1841,8 @@ namespace hpx::threads::detail {
         exec_total -= reset_exec_total;
         tfunc_total -= reset_tfunc_total;
 
-        if (tfunc_total == 0)    // avoid division by zero
-            return 10000LL;
-
-        HPX_ASSERT(tfunc_total >= exec_total);
-
-        double const percent = 1. -
-            (static_cast<double>(exec_total) /
-                static_cast<double>(tfunc_total));
-        return static_cast<std::int64_t>(10000. * percent);    // 0.01 percent
+        // the ratio of the summed times; the last value if no time moved
+        return idle_rate_all_.update(exec_total, tfunc_total);
     }
 
     template <typename Scheduler>
@@ -1932,8 +1852,10 @@ namespace hpx::threads::detail {
         if (num == static_cast<std::size_t>(-1))
             return avg_idle_rate_all(reset);
 
-        std::int64_t exec_time = counter_data_[num].exec_times_;
-        std::int64_t tfunc_time = counter_data_[num].tfunc_times_;
+        std::lock_guard<std::mutex> const l(reset_values_mtx_);
+
+        std::int64_t exec_time = counter_data_[num].exec_times_.load();
+        std::int64_t tfunc_time = counter_data_[num].tfunc_times_.load();
         std::int64_t const reset_exec_time =
             counter_data_[num].reset_idle_rate_time_;
         std::int64_t const reset_tfunc_time =
@@ -1951,14 +1873,8 @@ namespace hpx::threads::detail {
         exec_time -= reset_exec_time;
         tfunc_time -= reset_tfunc_time;
 
-        if (tfunc_time == 0)    // avoid division by zero
-            return 10000LL;
-
-        HPX_ASSERT(tfunc_time > exec_time);
-
-        double const percent = 1. -
-            (static_cast<double>(exec_time) / static_cast<double>(tfunc_time));
-        return static_cast<std::int64_t>(10000. * percent);    // 0.01 percent
+        // the last value if no time moved
+        return counter_data_[num].idle_rate_.update(exec_time, tfunc_time);
     }
 #endif    // HPX_HAVE_THREAD_IDLE_RATES
 
@@ -1972,7 +1888,7 @@ namespace hpx::threads::detail {
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::idle_loop_counts_);
         }
-        return counter_data_[num].idle_loop_counts_;
+        return counter_data_[num].idle_loop_counts_.load();
     }
 
     template <typename Scheduler>
@@ -1981,20 +1897,17 @@ namespace hpx::threads::detail {
     {
         if (num_thread == static_cast<std::size_t>(-1))
         {
-            return fast_idle_runs{
-                accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                    static_cast<std::int64_t>(0),
-                    &scheduling_counter_data::fast_idle_runs_),
-                accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                    static_cast<std::int64_t>(0),
-                    &scheduling_counter_data::fast_idle_rounds_),
-                accumulate_projected(counter_data_.begin(), counter_data_.end(),
-                    static_cast<std::int64_t>(0),
-                    &scheduling_counter_data::fast_idle_run_time_)};
+            fast_idle_runs result;
+            for (auto const& data : counter_data_)
+            {
+                fast_idle_runs const runs = data.fast_idle_runs_.snapshot();
+                result.count += runs.count;
+                result.rounds += runs.rounds;
+                result.time_ns += runs.time_ns;
+            }
+            return result;
         }
-        return fast_idle_runs{counter_data_[num_thread].fast_idle_runs_,
-            counter_data_[num_thread].fast_idle_rounds_,
-            counter_data_[num_thread].fast_idle_run_time_};
+        return counter_data_[num_thread].fast_idle_runs_.snapshot();
     }
 
     template <typename Scheduler>
@@ -2007,7 +1920,7 @@ namespace hpx::threads::detail {
                 counter_data_.end(), static_cast<std::int64_t>(0),
                 &scheduling_counter_data::busy_loop_counts_);
         }
-        return counter_data_[num].busy_loop_counts_;
+        return counter_data_[num].busy_loop_counts_.load();
     }
 
     template <typename Scheduler>
@@ -2035,7 +1948,8 @@ namespace hpx::threads::detail {
         std::size_t i = 0;
         for (auto const& data : counter_data_)
         {
-            if (!data.tasks_active_ && sched_->Scheduler::is_core_idle(i))
+            if (!data.tasks_active_.load(std::memory_order_relaxed) &&
+                sched_->Scheduler::is_core_idle(i))
             {
                 ++count;
             }
@@ -2051,7 +1965,8 @@ namespace hpx::threads::detail {
         std::size_t i = 0;
         for (auto const& data : counter_data_)
         {
-            if (!data.tasks_active_ && sched_->Scheduler::is_core_idle(i))
+            if (!data.tasks_active_.load(std::memory_order_relaxed) &&
+                sched_->Scheduler::is_core_idle(i))
             {
                 set(mask, i);
             }
@@ -2064,7 +1979,12 @@ namespace hpx::threads::detail {
     void scheduled_thread_pool<Scheduler>::init_perf_counter_data(
         std::size_t pool_threads)
     {
-        counter_data_.resize(pool_threads);
+        // the counters are atomics, which can't be moved, so the storage is
+        // replaced (before the workers start) only when its size changes
+        if (counter_data_.size() != pool_threads)
+        {
+            counter_data_ = std::vector<scheduling_counter_data>(pool_threads);
+        }
     }
 
     ///////////////////////////////////////////////////////////////////////////

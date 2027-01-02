@@ -15,19 +15,28 @@
 #include <hpx/parcelset/parcelset_fwd.hpp>
 
 #include <cstddef>
+#include <memory>
 #include <vector>
 
 namespace hpx::parcelset {
 
-    policies::message_handler* get_message_handler(char const* action,
-        char const* type, std::size_t num, std::size_t interval,
-        locality const& loc, error_code& ec)
+    std::shared_ptr<policies::message_handler> get_message_handler(
+        char const* action, char const* type, std::size_t num,
+        std::size_t interval, locality const& loc, error_code& ec)
     {
         return detail::get_message_handler(
             action, type, num, interval, loc, ec);
     }
 
-    void put_parcel(parcelset::parcel&& p, write_handler_type&& f)
+    void put_parcel(parcelset::parcel&& p) noexcept
+    {
+        // The write handler is made here, in the module that compares it with
+        // default_write_handler (parcelhandler::invoke_if_not_default_handler)
+        detail::put_parcel(
+            HPX_MOVE(p), write_handler_type(&default_write_handler));
+    }
+
+    void put_parcel(parcelset::parcel&& p, write_handler_type&& f) noexcept
     {
         detail::put_parcel(HPX_MOVE(p), HPX_MOVE(f));
     }

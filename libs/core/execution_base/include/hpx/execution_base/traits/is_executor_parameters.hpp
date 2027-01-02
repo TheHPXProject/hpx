@@ -29,8 +29,8 @@ namespace hpx::execution::experimental {
     {
     };
 
-    // If an executor exposes 'executor_parameter_type' this type is assumed to
-    // represent the default parameters for the given executor type.
+    /// Selects the default executor parameters when none are provided by the
+    /// executor type.
     HPX_CXX_CORE_EXPORT template <typename Executor, typename Enable = void>
     struct extract_executor_parameters
     {
@@ -38,6 +38,7 @@ namespace hpx::execution::experimental {
         using type = sequential_executor_parameters;
     };
 
+    /// Selects the parameters type exposed by an executor.
     template <typename Executor>
     struct extract_executor_parameters<Executor,
         std::void_t<typename Executor::executor_parameters_type>>

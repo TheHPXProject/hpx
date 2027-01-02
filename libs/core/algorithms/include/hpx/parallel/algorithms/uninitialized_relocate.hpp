@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
 
@@ -414,18 +416,21 @@ namespace hpx {
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/clear_container.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
+#include <hpx/parallel/util/detail/transfer_task_size.hpp>
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner_with_cleanup.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstring>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -433,6 +438,32 @@ namespace hpx::parallel {
     // uninitialized_relocate
     namespace detail {
         /// \cond NOINTERNAL
+
+        ///////////////////////////////////////////////////////////////////////
+        // Whether the elements that one part has relocated have to be
+        // destroyed if another part fails.
+        HPX_CXX_CORE_EXPORT template <typename InIter, typename FwdIter>
+        inline constexpr bool relocating_needs_cleanup_v =
+            util::constructing_needs_cleanup_v<FwdIter,
+                hpx::experimental::util::detail::relocation_traits<InIter,
+                    FwdIter>::is_noexcept_relocatable_v>;
+
+        // The size of relocating an element: that of its bytes if they are
+        // copied, that of moving it otherwise (see get_transfer_task_size).
+        HPX_CXX_CORE_EXPORT template <typename InIter, typename FwdIter>
+        [[nodiscard]] hpx::threads::task_size_and_time
+        get_relocate_task_size() noexcept
+        {
+            using category = std::conditional_t<
+                hpx::traits::is_contiguous_iterator_v<InIter> &&
+                    hpx::traits::is_contiguous_iterator_v<FwdIter> &&
+                    hpx::experimental::util::detail::relocation_traits<InIter,
+                        FwdIter>::is_memcpyable,
+                hpx::traits::trivially_copyable_pointer_tag,
+                hpx::traits::general_pointer_tag>;
+            return util::detail::get_transfer_task_size<category, InIter,
+                FwdIter>();
+        }
 
         ///////////////////////////////////////////////////////////////////////
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
@@ -458,27 +489,31 @@ namespace hpx::parallel {
             using zip_iter = ::hpx::util::zip_iterator<InIter, FwdIter>;
             using partition_result_type = std::pair<FwdIter, FwdIter>;
 
-            return util::partitioner_with_cleanup<ExPolicy,
+            return util::construct_partitioner<
+                relocating_needs_cleanup_v<InIter, FwdIter>, ExPolicy,
                 util::in_out_result<InIter, FwdIter>, partition_result_type>::
                 call(
                     HPX_FORWARD(ExPolicy, policy), zip_iter(first, dest), count,
-                    [](zip_iter t, std::size_t part_size) mutable
-                        -> partition_result_type {
-                        using hpx::get;
+                    hpx::threads::detail::with_task_size(
+                        [](zip_iter t, std::size_t part_size) mutable
+                            -> partition_result_type {
+                            using hpx::get;
 
-                        auto iters = t.get_iterator_tuple();
+                            auto iters = t.get_iterator_tuple();
 
-                        InIter part_source = get<0>(iters);
-                        FwdIter part_dest = get<1>(iters);
+                            InIter part_source = get<0>(iters);
+                            FwdIter part_dest = get<1>(iters);
 
-                        auto [part_source_advanced, part_dest_advanced] =
-                            hpx::experimental::util::
-                                uninitialized_relocate_n_primitive(
-                                    part_source, part_size, part_dest);
+                            auto [part_source_advanced, part_dest_advanced] =
+                                hpx::experimental::util::
+                                    uninitialized_relocate_n_primitive(
+                                        part_source, part_size, part_dest);
 
-                        // returns (dest begin, dest end)
-                        return std::make_pair(part_dest, part_dest_advanced);
-                    },
+                            // returns (dest begin, dest end)
+                            return std::make_pair(
+                                part_dest, part_dest_advanced);
+                        },
+                        get_relocate_task_size<InIter, FwdIter>()),
                     // finalize, called once if no error occurred
                     [first, dest, count](auto&&... data) mutable
                         -> util::in_out_result<InIter, FwdIter> {
@@ -488,8 +523,13 @@ namespace hpx::parallel {
                         // attached to futures are invalidated
                         util::detail::clear_container(data...);
 
-                        std::advance(first, count);
-                        std::advance(dest, count);
+                        // (a scheduler executor gets here for an empty
+                        // range too, whose iterators may be value-initialized)
+                        if (count != 0)
+                        {
+                            std::advance(first, count);
+                            std::advance(dest, count);
+                        }
                         return util::in_out_result<InIter, FwdIter>{
                             first, dest};
                     },
@@ -621,7 +661,8 @@ namespace hpx::parallel {
                 }
             };
 
-            return util::partitioner_with_cleanup<ExPolicy,
+            return util::construct_partitioner<
+                relocating_needs_cleanup_v<InIter, FwdIter>, ExPolicy,
                 util::in_out_result<InIter, FwdIter>,
                 chain_group_result>::call(HPX_FORWARD(ExPolicy, policy),
                 counting_iter(0), d, processor, finalizer, cleanup);
@@ -662,10 +703,9 @@ namespace hpx::parallel {
             {
                 if (n == 0)
                 {
-                    auto dest_first = std::prev(dest_last, n);
                     return util::detail::algorithm_result<ExPolicy,
                         util::in_out_result<BiIter1, BiIter2>>::get(util::
-                            in_out_result<BiIter1, BiIter2>{first, dest_first});
+                            in_out_result<BiIter1, BiIter2>{first, dest_last});
                 }
             }
 
@@ -756,7 +796,8 @@ namespace hpx::parallel {
                 }
             };
 
-            return util::partitioner_with_cleanup<ExPolicy,
+            return util::construct_partitioner<
+                relocating_needs_cleanup_v<BiIter1, BiIter2>, ExPolicy,
                 util::in_out_result<BiIter1, BiIter2>,
                 chain_group_result>::call(HPX_FORWARD(ExPolicy, policy),
                 counting_iter(0), d, processor, finalizer, cleanup);
@@ -775,7 +816,10 @@ namespace hpx::parallel {
             constexpr bool has_scheduler_executor =
                 hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
 
-            auto dest_first = std::prev(dest_last, count);
+            // (advance only for a non-empty range, whose iterators may be
+            // value-initialized)
+            auto dest_first =
+                count != 0 ? std::prev(dest_last, count) : dest_last;
 
             if constexpr (!has_scheduler_executor)
             {
@@ -790,27 +834,31 @@ namespace hpx::parallel {
             using zip_iter = ::hpx::util::zip_iterator<BiIter, FwdIter>;
             using partition_result_type = std::pair<FwdIter, FwdIter>;
 
-            return util::partitioner_with_cleanup<ExPolicy,
+            return util::construct_partitioner<
+                relocating_needs_cleanup_v<BiIter, FwdIter>, ExPolicy,
                 util::in_out_result<BiIter, FwdIter>, partition_result_type>::
                 call(
                     HPX_FORWARD(ExPolicy, policy), zip_iter(first, dest_first),
                     count,
-                    [](zip_iter t, std::size_t part_size) mutable
-                        -> partition_result_type {
-                        using hpx::get;
+                    hpx::threads::detail::with_task_size(
+                        [](zip_iter t, std::size_t part_size) mutable
+                            -> partition_result_type {
+                            using hpx::get;
 
-                        auto iters = t.get_iterator_tuple();
+                            auto iters = t.get_iterator_tuple();
 
-                        BiIter part_source = get<0>(iters);
-                        FwdIter part_dest = get<1>(iters);
+                            BiIter part_source = get<0>(iters);
+                            FwdIter part_dest = get<1>(iters);
 
-                        auto [part_source_advanced, part_dest_advanced] =
-                            hpx::experimental::util::
-                                uninitialized_relocate_n_primitive(
-                                    part_source, part_size, part_dest);
+                            auto [part_source_advanced, part_dest_advanced] =
+                                hpx::experimental::util::
+                                    uninitialized_relocate_n_primitive(
+                                        part_source, part_size, part_dest);
 
-                        return std::make_pair(part_dest, part_dest_advanced);
-                    },
+                            return std::make_pair(
+                                part_dest, part_dest_advanced);
+                        },
+                        get_relocate_task_size<BiIter, FwdIter>()),
                     [first, dest_first](auto&&... data) mutable
                         -> util::in_out_result<BiIter, FwdIter> {
                         static_assert(sizeof...(data) < 2);
@@ -997,6 +1045,27 @@ namespace hpx::parallel {
             }
         };
         /// \endcond
+
+        // Whether the element it points to lies inside [first, last), with
+        // first < it: compares the addresses of the elements, as the
+        // iterators of two contiguous ranges may be of different types or
+        // belong to different containers. An empty range holds no element,
+        // and its iterators need not have an address (a value-initialized
+        // checked iterator may reject std::to_address).
+        HPX_CXX_CORE_EXPORT template <typename Iter1, typename Iter2>
+        [[nodiscard]] bool address_inside(
+            Iter1 first, Iter1 last, Iter2 it) noexcept
+        {
+            if (first == last)
+            {
+                return false;
+            }
+
+            constexpr std::less<> less{};
+            auto const* const address = std::to_address(it);
+            return less(std::to_address(first), address) &&
+                less(address, std::to_address(last));
+        }
     }    // namespace detail
 }    // namespace hpx::parallel
 
@@ -1096,8 +1165,11 @@ namespace hpx::experimental {
                         FwdIter>::is_memcpyable;
                 if constexpr (is_trivially_relocatable)
                 {
-                    auto last = std::next(first, count);
-                    if (first < dest && dest < last)
+                    // (advance only a non-empty range, whose iterators may be
+                    // value-initialized)
+                    if (count != 0 &&
+                        hpx::parallel::detail::address_inside(
+                            first, std::next(first, count), dest))
                     {
                         using value_type = std::iter_value_t<InIter>;
                         // NOLINTNEXTLINE(bugprone-undefined-memory-manipulation)
@@ -1127,9 +1199,9 @@ namespace hpx::experimental {
                 if constexpr (hpx::traits::is_contiguous_iterator_v<InIter> &&
                     hpx::traits::is_contiguous_iterator_v<FwdIter>)
                 {
-                    auto last = std::next(first, count);
-                    auto dest_last = std::next(dest, count);
-                    has_overlap = (first < dest_last) && (dest_last < last);
+                    has_overlap = count != 0 &&
+                        hpx::parallel::detail::address_inside(first,
+                            std::next(first, count), std::next(dest, count));
 
                     if (has_overlap)
                     {
@@ -1301,8 +1373,11 @@ namespace hpx::experimental {
                         FwdIter>::is_memcpyable;
                 if constexpr (is_trivially_relocatable)
                 {
-                    auto src_last = std::next(first, count);
-                    if (first < dest && dest < src_last)
+                    // (advance only a non-empty range, whose iterators may be
+                    // value-initialized)
+                    if (count != 0 &&
+                        hpx::parallel::detail::address_inside(
+                            first, std::next(first, count), dest))
                     {
                         using value_type = std::iter_value_t<InIter1>;
                         // NOLINTNEXTLINE(bugprone-undefined-memory-manipulation)
@@ -1333,9 +1408,9 @@ namespace hpx::experimental {
                     hpx::traits::is_contiguous_iterator_v<InIter2> &&
                     hpx::traits::is_contiguous_iterator_v<FwdIter>)
                 {
-                    auto src_last = std::next(first, count);
-                    auto dest_last = std::next(dest, count);
-                    has_overlap = (first < dest_last) && (dest_last < src_last);
+                    has_overlap = count != 0 &&
+                        hpx::parallel::detail::address_inside(first,
+                            std::next(first, count), std::next(dest, count));
 
                     if (has_overlap)
                     {
@@ -1498,8 +1573,15 @@ namespace hpx::experimental {
                 if constexpr (hpx::traits::is_contiguous_iterator_v<BiIter1> &&
                     hpx::traits::is_contiguous_iterator_v<BiIter2>)
                 {
-                    auto dest_first = std::prev(dest_last, count);
-                    has_overlap = (first < dest_first) && (dest_first < last);
+                    // (move only the end of a non-empty range, whose
+                    // iterators may be value-initialized)
+                    auto dest_first = dest_last;
+                    if (count != 0)
+                    {
+                        dest_first = std::prev(dest_last, count);
+                        has_overlap = hpx::parallel::detail::address_inside(
+                            first, last, dest_first);
+                    }
 
                     if (has_overlap)
                     {

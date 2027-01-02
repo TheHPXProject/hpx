@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2027 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -51,6 +51,14 @@ namespace hpx::util::detail {
     bool interval_timer::start(bool evaluate_)
     {
         std::unique_lock<mutex_type> l(mtx_);
+        return start_locked(l, evaluate_);
+    }
+
+    bool interval_timer::start_locked(
+        std::unique_lock<mutex_type>& l, bool evaluate_)
+    {
+        HPX_ASSERT_OWNS_LOCK(l);
+
         if (is_terminated_)
             return false;
 
@@ -78,7 +86,7 @@ namespace hpx::util::detail {
             if (evaluate_)
             {
                 l.unlock();
-                evaluate(threads::thread_restart_state::signaled);
+                evaluate(false);
             }
             else
             {
@@ -92,10 +100,9 @@ namespace hpx::util::detail {
 
     bool interval_timer::restart(bool evaluate_)
     {
-        if (!is_started_)
-            return start(evaluate_);
-
         std::unique_lock<mutex_type> l(mtx_);
+        if (!is_started_)
+            return start_locked(l, evaluate_);
 
         if (is_terminated_)
             return false;
@@ -107,7 +114,7 @@ namespace hpx::util::detail {
         if (evaluate_)
         {
             l.unlock();
-            evaluate(threads::thread_restart_state::signaled);
+            evaluate(false);
         }
         else
         {
@@ -196,6 +203,12 @@ namespace hpx::util::detail {
         return is_started_;
     }
 
+    bool interval_timer::is_terminated() const
+    {
+        std::lock_guard<mutex_type> l(mtx_);
+        return is_terminated_;
+    }
+
     void interval_timer::change_interval(std::int64_t new_interval)
     {
         HPX_ASSERT(new_interval > 0);
@@ -204,27 +217,25 @@ namespace hpx::util::detail {
         microsecs_ = new_interval;
     }
 
-    threads::thread_result_type interval_timer::evaluate(
-        threads::thread_restart_state statex)
+    void interval_timer::evaluate(bool const scheduled)
     {
         try
         {
             std::unique_lock<mutex_type> l(mtx_);
 
-            if (is_stopped_ || is_terminated_ ||
-                statex == threads::thread_restart_state::abort ||
-                0 == microsecs_)
+            if (is_stopped_ || is_terminated_ || 0 == microsecs_)
             {
                 // object has been finalized, exit
-                return {threads::thread_schedule_state::terminated,
-                    threads::invalid_thread_id};
+                return;
             }
 
-            if (id_ != nullptr && id_ != threads::get_self_id())
+            // A timer thread is obsolete if the timer was stopped or started
+            // again since. Only id_ shows that: an aborted thread that hasn't
+            // run before starts like any other, and the function may be running
+            // now, called by restart().
+            if (scheduled ? id_ != threads::get_self_id() : id_ != nullptr)
             {
-                // obsolete timer thread
-                return {threads::thread_schedule_state::terminated,
-                    threads::invalid_thread_id};
+                return;
             }
 
             id_.reset();
@@ -247,7 +258,11 @@ namespace hpx::util::detail {
                 schedule_thread(l);    // wait and repeat
             }
 
-            if (!result)
+            // The function doesn't want to be called again, which ends the timer.
+            // If it was started again while the function ran, and not stopped
+            // since, that start stays valid: its caller was told that the
+            // function will be called.
+            if (!result && !is_started_)
                 is_terminated_ = true;
         }
         catch (hpx::exception const& e)
@@ -256,10 +271,6 @@ namespace hpx::util::detail {
             if (e.get_error() != hpx::error::yield_aborted)
                 throw;
         }
-
-        // do not re-schedule this thread
-        return {threads::thread_schedule_state::terminated,
-            threads::invalid_thread_id};
     }
 
     // schedule a high priority task after a given time interval. It uses
@@ -284,8 +295,8 @@ namespace hpx::util::detail {
             // be the right thing but leads to crashes and hangs at shutdown.
             // unlock_guard<std::unique_lock<mutex_type> > ul(l);
             hpx::threads::thread_init_data data(
-                hpx::threads::make_thread_function(hpx::bind_front(
-                    &interval_timer::evaluate, this->shared_from_this())),
+                hpx::threads::make_thread_function_nullary(hpx::bind_front(
+                    &interval_timer::evaluate, this->shared_from_this(), true)),
                 description_.c_str(), threads::thread_priority::high_recursive,
                 threads::thread_schedule_hint(),
                 threads::thread_stacksize::default_,

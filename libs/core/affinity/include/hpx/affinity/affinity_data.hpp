@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -58,6 +58,13 @@ namespace hpx::threads::policies::detail {
         }
 
         mask_type get_pu_mask(
+            threads::topology const& topo, std::size_t global_thread_num) const;
+
+        // The mask to bind the OS thread of the given worker thread to. It is
+        // empty if the thread is not bound (--hpx:bind=none): get_pu_mask
+        // still names the processing unit the thread stands for then, which
+        // is used to place work, but the thread may run anywhere.
+        mask_type get_binding_mask(
             threads::topology const& topo, std::size_t global_thread_num) const;
 
         mask_type get_used_pus_mask(threads::topology const& topo,

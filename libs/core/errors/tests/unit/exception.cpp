@@ -10,6 +10,9 @@
 #include <hpx/modules/testing.hpp>
 
 #include <exception>
+#include <stdexcept>
+#include <string>
+#include <system_error>
 #include <thread>
 
 void throw_always()
@@ -147,6 +150,64 @@ int main()
                 "HPX(no_success)");
         }
         HPX_TEST(exception_caught);
+    }
+
+    {
+        // HPX_GET_EXCEPTION records the function, file and line as
+        // HPX_THROW_EXCEPTION does
+        // (compilers differ in which line of a macro call that spans
+        // several lines __LINE__ names)
+        long const first = __LINE__ + 1;
+        std::exception_ptr const e = HPX_GET_EXCEPTION(
+            hpx::error::no_success, "get_exception_function", "made");
+        long const last = __LINE__ - 1;
+        HPX_TEST_EQ(hpx::get_error_function_name(e),
+            std::string("get_exception_function"));
+        HPX_TEST_LTE(first, hpx::get_error_line_number(e));
+        HPX_TEST_LTE(hpx::get_error_line_number(e), last);
+        HPX_TEST(hpx::get_error_file_name(e).find("exception.cpp") !=
+            std::string::npos);
+    }
+
+    {
+        // the std::error_code overload of get_exception forwards its
+        // message instead of dropping it
+        std::error_code const ec = hpx::make_error_code(hpx::error::no_success);
+
+        hpx::exception const ex(ec, "simulated error_code error");
+        HPX_TEST_EQ(ex.code(), ec);
+        HPX_TEST_EQ(std::string(ex.what()),
+            std::string("simulated error_code error: HPX(no_success)"));
+
+        std::exception_ptr const ptr = hpx::detail::get_exception(ec,
+            "simulated error_code error", hpx::throwmode::plain,
+            "get_exception_error_code", __FILE__, __LINE__);
+        HPX_TEST_EQ(hpx::get_error_what(ptr),
+            std::string("simulated error_code error: HPX(no_success)"));
+        HPX_TEST_EQ(
+            hpx::get_error_function_name(ptr), "get_exception_error_code");
+
+        // an empty message keeps the previous behavior: what() is just
+        // the message of the error code
+        std::exception_ptr const empty_ptr =
+            hpx::detail::get_exception(ec, "", hpx::throwmode::plain,
+                "get_exception_empty_msg", __FILE__, __LINE__);
+        HPX_TEST_EQ(
+            hpx::get_error_what(empty_ptr), std::string("HPX(no_success)"));
+        HPX_TEST_EQ(hpx::get_error_function_name(empty_ptr),
+            std::string("get_exception_empty_msg"));
+    }
+
+    // The last line of the multi-line exception must be indented
+    // even if we have no trailing new-line
+    {
+        hpx::exception_list errors;
+        errors.add(std::make_exception_ptr(
+            std::runtime_error("first\nsecond\nthird")));
+        errors.add(std::make_exception_ptr(std::runtime_error("fourth")));
+
+        HPX_TEST_EQ(
+            errors.get_message(), "\n  first\n  second\n  third\n  fourth\n");
     }
 
     return hpx::util::report_errors();

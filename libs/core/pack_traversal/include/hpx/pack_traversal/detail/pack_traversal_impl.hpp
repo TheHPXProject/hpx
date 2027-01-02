@@ -461,18 +461,12 @@ namespace hpx::util::detail {
         using is_empty_mapped = spreading::is_empty_spread<
             std::decay_t<hpx::util::invoke_result_t<M, element_of_t<T>>>>;
 
-        template <typename T, typename M>
-        inline constexpr bool is_empty_mapped_v = is_empty_mapped<T, M>::value;
-
         /// We are allowed to reuse the container if we map to the same type we
         /// are accepting and when we have the full ownership of the container.
         template <typename T, typename M>
         using can_reuse = std::integral_constant<bool,
             std::is_same_v<element_of_t<T>, mapped_type_from_t<T, M>> &&
                 std::is_rvalue_reference_v<T&&>>;
-
-        template <typename T, typename M>
-        inline constexpr bool can_reuse_v = can_reuse<T, M>::value;
 
         /// Categorizes a mapping of a homogeneous container
         ///
@@ -486,9 +480,18 @@ namespace hpx::util::detail {
         };
 
         /// Categorizes the given container through a container_mapping_tag
+        ///
+        /// This is used in the return type of remap, which some compilers
+        /// (AppleClang 17) substitute before checking its constraint. Repeat
+        /// the constraint here, so that the return type fails right away if
+        /// it isn't satisfied, and use the aliases rather than variable
+        /// templates, so that this is a substitution failure and not a hard
+        /// error.
         template <typename T, typename M>
         using container_mapping_tag_of_t =
-            container_mapping_tag<is_empty_mapped_v<T, M>, can_reuse_v<T, M>>;
+            std::enable_if_t<is_effective_v<M, element_of_t<T>>,
+                container_mapping_tag<is_empty_mapped<T, M>::value,
+                    can_reuse<T, M>::value>>;
 
         /// We create a new container, which may hold the resulting type
         template <typename M, typename T>

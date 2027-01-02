@@ -350,6 +350,9 @@ namespace hpx::parcelset::policies::lcw {
             // handle the received zero-copy parcels.
             HPX_ASSERT(buffer.num_chunks_.first != 0 &&
                 pp_->allow_zero_copy_receive_optimizations());
+#if defined(HPX_HAVE_PARCELPORT_COUNTERS)
+            pp_->add_received_data(buffer.data_point_);
+#endif
             handle_received_parcels(HPX_MOVE(parcels_));
         }
         util::lcw_environment::pcounter_add(

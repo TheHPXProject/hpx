@@ -133,7 +133,7 @@ namespace hpx_tune {
             // this process's end of the pipe, closed on every way out
             file_descriptor_source const output_end(
                 out.source, file_descriptor::flags::close_handle);
-            std::optional<hpx::process::child> child;
+            std::optional<hpx::process::process_handle> child;
             {
                 // the child's end of the pipe, closed here once it has it
                 file_descriptor_sink const child_out(

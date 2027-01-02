@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //  Copyright (c)      2017 Shoshana Jakobovits
 //  Copyright (c) 2010-2011 Phillip LeBlanc, Dylan Stark
 //  Copyright (c)      2011 Bryce Lelbach
@@ -12,6 +12,7 @@
 #include <hpx/init_runtime_local/init_runtime_local.hpp>
 #include <hpx/modules/algorithms.hpp>
 #include <hpx/modules/command_line_handling_local.hpp>
+#include <hpx/modules/coroutines.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/executors.hpp>
@@ -250,6 +251,8 @@ namespace hpx {
                     cmdline.rtcfg_.use_stack_guard_pages();
                 threads::coroutines::detail::posix::unbind_on_reset =
                     cmdline.rtcfg_.stack_unbind_on_reset();
+                threads::coroutines::detail::posix::keep_resident =
+                    cmdline.rtcfg_.stack_keep_resident();
 #endif
 #ifdef HPX_HAVE_VERIFY_LOCKS
                 if (cmdline.rtcfg_.enable_lock_detection())
@@ -410,6 +413,11 @@ namespace hpx {
 #endif
 #if !defined(HPX_HAVE_DISABLED_SIGNAL_EXCEPTION_HANDLERS)
                 set_error_handlers(cfg);
+#endif
+#if !defined(HPX_WINDOWS)
+                // this runtime is local only, its locality is 0: the
+                // handlers of fatal signals print it, but can't ask for it
+                hpx::threads::coroutines::set_locality_id_on_terminate(0);
 #endif
                 hpx::threads::detail::set_get_default_pool(
                     &hpx::detail::get_default_pool);
