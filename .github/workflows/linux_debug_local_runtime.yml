@@ -58,5 +58,4 @@ jobs:
           cd build
           ctest \
             --output-on-failure \
-            --tests-regex tests.examples \
-            --exclude-regex tests.examples.transpose.transpose_block_numa
+            --tests-regex tests.examples

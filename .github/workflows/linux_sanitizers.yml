@@ -62,7 +62,6 @@ jobs:
           ctest \
             --output-on-failure \
             --tests-regex 'tests.examples|tests.(unit|regressions).modules.coroutines' \
-            --exclude-regex tests.examples.transpose.transpose_block_numa \
             --exclude-regex tests.examples.quickstart.1d_wave_equation
           for use_after_return in 0 1; do
             export ASAN_OPTIONS=fast_unwind_on_malloc=0
