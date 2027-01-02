@@ -20,6 +20,14 @@ Their ``hpx::ranges`` counterparts accept iterator/sentinel pairs or ranges,
 with optional comparators and projections. The range overloads return a
 ``std::ranges::dangling`` result for non-borrowed temporary ranges.
 
+Scans by key
+============
+
+The new algorithms ``hpx::experimental::inclusive_scan_by_key`` and
+``hpx::experimental::exclusive_scan_by_key`` scan each group of consecutive
+equal keys on its own. They take the same arguments as the algorithms of the
+same names in Thrust, and execution policies as all algorithms of |hpx|.
+
 Modules in other repositories
 =============================
 

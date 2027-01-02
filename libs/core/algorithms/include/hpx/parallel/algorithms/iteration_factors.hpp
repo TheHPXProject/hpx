@@ -310,6 +310,16 @@ namespace hpx::experimental::iteration_factors {
         .integer_time = {1, 2},
         .float_time = {1, 1},
         .core_cost = std::chrono::nanoseconds(700)};
+
+    // A scan by key compares each key with the one before it as well, and
+    // selects between the sum and the start of a new group. Measured on one
+    // core (1- to 8-byte integers, float and double): mostly 0.6 to 1.3 ns on
+    // two x86-64 machines and an Arm one, and up to 3 ns where the ends of the
+    // groups mispredict: one nano call. Its parallel form takes the steps of a
+    // scan.
+    HPX_CXX_CORE_EXPORT inline constexpr iteration_cost scan_by_key_chain{
+        .calls = {1, 1},
+        .core_cost = scan_chain.core_cost};
 }    // namespace hpx::experimental::iteration_factors
 
 namespace hpx::parallel::detail {

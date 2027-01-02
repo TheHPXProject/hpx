@@ -143,6 +143,7 @@ set(tests
     shift_parts
     shift_right
     sort
+    scan_by_key
     sort_by_key
     sort_paths
     sort_exceptions

@@ -629,6 +629,20 @@ namespace {
         HPX_TEST_EQ(scan.cores, (std::min) (std::size_t(2), available));
         HPX_TEST_EQ(c[size - 1], static_cast<double>(size - 1));
 
+        // a scan by key as well
+        std::vector<int> const keys(size, 1);
+        scan = recorded();
+        hpx::experimental::inclusive_scan_by_key(
+            scan_policy, keys.begin(), keys.end(), a.begin(), c.begin());
+        HPX_TEST_EQ(scan.cores, (std::min) (std::size_t(2), available));
+        HPX_TEST_EQ(c[size - 1], static_cast<double>(size));
+
+        scan = recorded();
+        hpx::experimental::exclusive_scan_by_key(
+            scan_policy, keys.begin(), keys.end(), a.begin(), c.begin(), 0.0);
+        HPX_TEST_EQ(scan.cores, (std::min) (std::size_t(2), available));
+        HPX_TEST_EQ(c[size - 1], static_cast<double>(size - 1));
+
         // a loop body with that cost, through the wrappers of for_each and
         // for_loop
         hpx::threads::task_size_and_time timing{
