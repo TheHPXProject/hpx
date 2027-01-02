@@ -93,27 +93,26 @@ namespace hpx::compute {
           : size_(static_cast<size_type>(std::distance(first, last)))
           , capacity_(size_)
           , alloc_(alloc)
-          , data_(alloc_traits::allocate(alloc_, size_))
+          , data_(allocate_copies(alloc_, size_, first, last))
         {
-            hpx::parallel::util::copy(first, last, begin());
         }
 
         vector(vector const& other)
           : size_(other.size_)
           , capacity_(other.capacity_)
           , alloc_(other.alloc_)
-          , data_(alloc_traits::allocate(alloc_, capacity_))
+          , data_(
+                allocate_copies(alloc_, capacity_, other.begin(), other.end()))
         {
-            hpx::parallel::util::copy(other.begin(), other.end(), begin());
         }
 
         vector(vector const& other, Allocator const& alloc)
           : size_(other.size_)
           , capacity_(other.capacity_)
           , alloc_(alloc)
-          , data_(alloc_traits::allocate(alloc_, capacity_))
+          , data_(
+                allocate_copies(alloc_, capacity_, other.begin(), other.end()))
         {
-            hpx::parallel::util::copy(other.begin(), other.end(), begin());
         }
 
         vector(vector&& other) noexcept
@@ -142,9 +141,8 @@ namespace hpx::compute {
           : size_(init.size())
           , capacity_(init.size())
           , alloc_(alloc)
-          , data_(alloc_traits::allocate(alloc_, capacity_))
+          , data_(allocate_copies(alloc_, capacity_, init.begin(), init.end()))
         {
-            hpx::parallel::util::copy(init.begin(), init.end(), begin());
         }
 
         ~vector()
@@ -180,9 +178,8 @@ namespace hpx::compute {
 
             allocator_type tmp_alloc = other.alloc_;
 
-            pointer data = alloc_traits::allocate(tmp_alloc, other.capacity_);
-            hpx::parallel::util::copy(other.begin(), other.end(),
-                iterator(data, 0, alloc_traits::target(tmp_alloc)));
+            pointer data = allocate_copies(
+                tmp_alloc, other.capacity_, other.begin(), other.end());
 
             if (data_ != nullptr)
             {
@@ -235,8 +232,8 @@ namespace hpx::compute {
                 data_ = new_data;
                 capacity_ = count;
             }
+            alloc_traits::bulk_construct(alloc_, data_, count, value);
             size_ = count;
-            alloc_traits::bulk_construct(alloc_, data_, size_, value);
         }
 
         template <typename InIter>
@@ -257,8 +254,8 @@ namespace hpx::compute {
                 data_ = new_data;
                 capacity_ = count;
             }
+            construct_copies(alloc_, data_, first, last);
             size_ = count;
-            hpx::parallel::util::copy(first, last, begin());
         }
 
         void assign(std::initializer_list<T> ilist)
@@ -513,6 +510,48 @@ namespace hpx::compute {
         }
 
     private:
+        // Copy-constructs the elements of [first, last) in the uninitialized
+        // storage at p. If a copy throws, the ones already constructed are
+        // destroyed.
+        template <typename InIter>
+        static void construct_copies(
+            allocator_type& alloc, pointer p, InIter first, InIter last)
+        {
+            pointer it = p;
+            try
+            {
+                for (/**/; first != last; ++first, ++it)
+                {
+                    alloc_traits::construct(alloc, it, *first);
+                }
+            }
+            catch (...)
+            {
+                alloc_traits::bulk_destroy(
+                    alloc, p, static_cast<size_type>(it - p));
+                throw;
+            }
+        }
+
+        // Allocates storage for count elements and copies [first, last) into
+        // it. The storage is released again if a copy throws.
+        template <typename InIter>
+        static pointer allocate_copies(
+            allocator_type& alloc, size_type count, InIter first, InIter last)
+        {
+            pointer p = alloc_traits::allocate(alloc, count);
+            try
+            {
+                construct_copies(alloc, p, first, last);
+            }
+            catch (...)
+            {
+                alloc_traits::deallocate(alloc, p, count);
+                throw;
+            }
+            return p;
+        }
+
         // vs is empty (default-inserted elements) or the value to copy
         template <typename... Ts>
         void resize_impl(size_type count, Ts const&... vs)
