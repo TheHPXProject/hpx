@@ -193,6 +193,19 @@ Breaking changes
   is measured. Before, it could hold the original exception in these cases. Code
   that catches the original exception has to catch ``hpx::exception_list``
   instead, as for ``par``. ``std::bad_alloc`` is still passed on as it is.
+- An exception thrown by a function that a parallel algorithm calls with vector
+  packs now terminates the program, as it does for
+  ``hpx::execution::unseq`` and ``hpx::execution::par_unseq``: it can't be told
+  which of the elements has caused it. With the vectorizing policies
+  (``hpx::execution::simd``, ``hpx::execution::par_simd``) any exception does so.
+  With the other policies it depends on the types: an exception terminates the
+  program if the algorithm has a vectorized implementation for these types that
+  calls a function marked with ``hpx::simd_safe``, even if a particular call
+  gets by without packs. Marking an operation that HPX knows, for instance
+  ``std::equal_to<>``, makes no difference. Before, the algorithms reported an
+  ``hpx::exception_list``, as they still do in all other cases. Algorithms that
+  run on a scheduler executor report errors through their sender, as before,
+  except for the scans, which terminate the program in these cases as well.
 - The task size facilities (``hpx::threads::task_size``,
   ``hpx::task_size_duration``, ``hpx::bulk_task_size``,
   ``hpx::traits::get_task_size`` and ``hpx::traits::get_task_size_for``) moved

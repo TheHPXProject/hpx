@@ -773,4 +773,13 @@ namespace hpx::parallel::util::detail {
       : terminate_on_local_exceptions
     {
     };
+
+    // The handler for the parts of an algorithm: an exception terminates the
+    // program if the parts call functions with packs (see
+    // hpx::parallel::detail::parts_call_with_packs), otherwise the policy
+    // decides.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, bool CallsWithPacks>
+    using handle_part_exceptions_t =
+        std::conditional_t<CallsWithPacks, terminate_on_local_exceptions,
+            handle_local_exceptions<std::decay_t<ExPolicy>>>;
 }    // namespace hpx::parallel::util::detail

@@ -164,6 +164,14 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT struct starts_with
           : public algorithm<starts_with, bool>
         {
+            // (the parallel algorithm runs equal)
+            template <typename ExPolicy, typename Iter1, typename Sent1,
+                typename Iter2, typename Sent2, typename Pred, typename Proj1,
+                typename Proj2>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_mismatch_binary_t<policy_kind_t<ExPolicy>>, Iter1,
+                Iter2, Pred, Proj1, Proj2>;
+
             constexpr starts_with() noexcept
               : algorithm("starts_with")
             {

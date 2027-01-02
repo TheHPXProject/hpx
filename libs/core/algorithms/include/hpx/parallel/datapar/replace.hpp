@@ -561,6 +561,24 @@ namespace hpx { namespace parallel { namespace detail {
         }
     }
 
+    // (see parts_call_with_packs)
+    template <typename ExPolicy, typename Iter, typename F, typename T,
+        typename Proj>
+        requires(datapar_replace_applies<ExPolicy, Iter, Iter, F, T, Proj>())
+    struct parts_call_with_packs<sequential_replace_if_t<ExPolicy>, Iter, F, T,
+        Proj> : std::true_type
+    {
+    };
+
+    template <typename ExPolicy, typename Iter, typename OutIter, typename F,
+        typename T, typename Proj>
+        requires(datapar_replace_copy_applies<ExPolicy, Iter, Iter, OutIter, F,
+            T, Proj>())
+    struct parts_call_with_packs<sequential_replace_copy_if_t<ExPolicy>, Iter,
+        OutIter, F, T, Proj> : std::true_type
+    {
+    };
+
     ///////////////////////////////////////////////////////////////////////////
     // Whether the parts of the parallel replace_if and replace_copy_if with
     // ExPolicy on a range of Iter (the input iterator, or a zip_iterator of

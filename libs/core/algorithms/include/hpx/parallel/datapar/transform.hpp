@@ -190,6 +190,23 @@ namespace hpx::parallel::detail {
         hpx::util::zip_iterator<Iter1, Iter2, OutIter>,
         transform_binary_iteration<P, F, hpx::identity, hpx::identity>> =
         datapar_transform_applies<ExPolicy, F, OutIter, Iter1, Iter2>();
+
+    // (see parts_call_with_packs)
+    template <typename ExPolicy, typename Iter, typename OutIter, typename F>
+        requires(datapar_transform_applies<ExPolicy, F, OutIter, Iter>())
+    struct parts_call_with_packs<util::transform_loop_n_ind_t<ExPolicy>, Iter,
+        OutIter, F, hpx::identity> : std::true_type
+    {
+    };
+
+    template <typename ExPolicy, typename Iter1, typename Iter2,
+        typename OutIter, typename F>
+        requires(
+            datapar_transform_applies<ExPolicy, F, OutIter, Iter1, Iter2>())
+    struct parts_call_with_packs<util::transform_binary_loop_ind_n_t<ExPolicy>,
+        Iter1, Iter2, OutIter, F, hpx::identity, hpx::identity> : std::true_type
+    {
+    };
 }    // namespace hpx::parallel::detail
 
 namespace hpx::parallel::util {

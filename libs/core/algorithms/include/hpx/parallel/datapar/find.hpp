@@ -1535,6 +1535,53 @@ namespace hpx::parallel::detail {
             datapar_find_last_test<false, FwdIter, std::decay_t<Pred>,
                 std::decay_t<Proj>>(pred, proj));
     }
+
+    // (see parts_call_with_packs)
+    template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
+        requires(datapar_find_if_applies<ExPolicy, Iter, Pred, Proj>())
+    struct parts_call_with_packs<sequential_find_if_t<ExPolicy>, Iter, Pred,
+        Proj> : std::true_type
+    {
+    };
+
+    template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
+        requires(datapar_find_if_applies<ExPolicy, Iter, Pred, Proj>())
+    struct parts_call_with_packs<sequential_find_if_not_t<ExPolicy>, Iter, Pred,
+        Proj> : std::true_type
+    {
+    };
+
+    template <typename ExPolicy, typename Iter1, typename Iter2, typename Pred,
+        typename Proj1, typename Proj2>
+        requires(datapar_equality_applies<ExPolicy, Iter1, Iter2, Pred, Proj1,
+            Proj2>())
+    struct parts_call_with_packs<sequential_find_end_t<ExPolicy>, Iter1, Iter2,
+        Pred, Proj1, Proj2> : std::true_type
+    {
+    };
+
+    template <typename ExPolicy, typename Iter1, typename Iter2, typename Pred,
+        typename Proj1, typename Proj2>
+        requires(datapar_equality_applies<ExPolicy, Iter1, Iter2, Pred, Proj1,
+            Proj2>())
+    struct parts_call_with_packs<sequential_find_first_of_t<ExPolicy>, Iter1,
+        Iter2, Pred, Proj1, Proj2> : std::true_type
+    {
+    };
+
+    template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
+        requires(datapar_find_last_if_applies<ExPolicy, Iter, Pred, Proj>())
+    struct parts_call_with_packs<sequential_find_last_if_t<ExPolicy>, Iter,
+        Pred, Proj> : std::true_type
+    {
+    };
+
+    template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
+        requires(datapar_find_last_if_applies<ExPolicy, Iter, Pred, Proj>())
+    struct parts_call_with_packs<sequential_find_last_if_not_t<ExPolicy>, Iter,
+        Pred, Proj> : std::true_type
+    {
+    };
 }    // namespace hpx::parallel::detail
 
 #endif

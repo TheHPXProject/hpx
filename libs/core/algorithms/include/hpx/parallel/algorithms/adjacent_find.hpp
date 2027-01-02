@@ -187,6 +187,13 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename Iter, typename Sent>
         struct adjacent_find : public algorithm<adjacent_find<Iter, Sent>, Iter>
         {
+            template <typename ExPolicy, typename Iter_, typename Sent_,
+                typename Pred, typename Proj>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_adjacent_find_t<policy_kind_t<ExPolicy>>,
+                hpx::util::zip_iterator<Iter_, Iter_>,
+                util::invoke_projected<Pred, Proj>>;
+
             constexpr adjacent_find() noexcept
               : algorithm<adjacent_find, Iter>("adjacent_find")
             {
@@ -276,8 +283,11 @@ namespace hpx::parallel {
                         ++count;
                 }
 
+                using handler =
+                    util::detail::handle_part_exceptions_t<policy_type,
+                        calls_with_packs<ExPolicy, FwdIter, Sent_, Pred, Proj>>;
                 using partitioner_type =
-                    util::partitioner<policy_type, FwdIter, void>;
+                    util::partitioner<policy_type, FwdIter, void, handler>;
                 return partitioner_type::call_with_index(
                     HPX_FORWARD(decltype(policy), policy),
                     hpx::util::zip_iterator(first, next), count - 1, 1,

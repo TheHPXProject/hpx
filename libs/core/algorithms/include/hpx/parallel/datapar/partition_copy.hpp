@@ -370,6 +370,24 @@ namespace hpx::parallel::detail {
                 part_begin, part_size, results, pred, proj);
         }
     }
+
+    // (see parts_call_with_packs) The first is for the copy, the second for
+    // counting the elements of a part.
+    template <typename ExPolicy, typename Iter, typename OutIter1,
+        typename OutIter2, typename Pred, typename Proj>
+        requires(datapar_partition_copy_writes<ExPolicy, Iter, OutIter1,
+            OutIter2, Pred, Proj>())
+    struct parts_call_with_packs<sequential_partition_copy_t<ExPolicy>, Iter,
+        OutIter1, OutIter2, Pred, Proj> : std::true_type
+    {
+    };
+
+    template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
+        requires(datapar_partition_copy_applies<ExPolicy, Iter, Pred, Proj>())
+    struct parts_call_with_packs<sequential_partition_copy_t<ExPolicy>, Iter,
+        Pred, Proj> : std::true_type
+    {
+    };
 }    // namespace hpx::parallel::detail
 
 #endif

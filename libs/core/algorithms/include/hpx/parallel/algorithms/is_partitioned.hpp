@@ -277,6 +277,12 @@ namespace hpx::parallel {
         struct is_partitioned
           : public algorithm<is_partitioned<Iter, Sent>, bool>
         {
+            template <typename ExPolicy, typename Iter_, typename Sent_,
+                typename Pred, typename Proj>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                is_partitioned_part_t<policy_kind_t<ExPolicy>>, Iter_, Pred,
+                Proj>;
+
             constexpr is_partitioned() noexcept
               : algorithm<is_partitioned, bool>("is_partitioned")
             {
@@ -348,9 +354,10 @@ namespace hpx::parallel {
                         });
                 };
 
-                return util::partitioner<ExPolicy, bool,
-                    intermediate_result_t>::call(HPX_FORWARD(ExPolicy, policy),
-                    first, count,
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, Iter_, Sent_, Pred, Proj>>;
+                return util::partitioner<ExPolicy, bool, intermediate_result_t,
+                    handler>::call(HPX_FORWARD(ExPolicy, policy), first, count,
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                     HPX_MOVE(f2));
             }

@@ -389,6 +389,11 @@ namespace hpx::parallel {
 
         HPX_CXX_CORE_EXPORT struct none_of : public algorithm<none_of, bool>
         {
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename F, typename Proj>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_find_if_t<policy_kind_t<ExPolicy>>, Iter, F, Proj>;
+
             constexpr none_of() noexcept
               : algorithm<none_of, bool>("none_of")
             {
@@ -446,10 +451,13 @@ namespace hpx::parallel {
                         hpx::util::end(results);
                 };
 
+                using handler =
+                    util::detail::handle_part_exceptions_t<policy_type,
+                        calls_with_packs<ExPolicy, FwdIter, Sent, F, Proj>>;
                 return util::partitioner<policy_type, bool,
-                    intermediate_result_t>::call(HPX_FORWARD(decltype(policy),
-                                                     policy),
-                    first, detail::distance(first, last),
+                    intermediate_result_t,
+                    handler>::call(HPX_FORWARD(decltype(policy), policy), first,
+                    detail::distance(first, last),
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                     HPX_MOVE(f2));
             }
@@ -487,6 +495,11 @@ namespace hpx::parallel {
 
         HPX_CXX_CORE_EXPORT struct any_of : public algorithm<any_of, bool>
         {
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename F, typename Proj>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_find_if_t<policy_kind_t<ExPolicy>>, Iter, F, Proj>;
+
             constexpr any_of() noexcept
               : algorithm<any_of, bool>("any_of")
             {
@@ -545,10 +558,13 @@ namespace hpx::parallel {
                         hpx::util::end(results);
                 };
 
+                using handler =
+                    util::detail::handle_part_exceptions_t<policy_type,
+                        calls_with_packs<ExPolicy, FwdIter, Sent, F, Proj>>;
                 return util::partitioner<policy_type, bool,
-                    intermediate_result_t>::call(HPX_FORWARD(decltype(policy),
-                                                     policy),
-                    first, detail::distance(first, last),
+                    intermediate_result_t,
+                    handler>::call(HPX_FORWARD(decltype(policy), policy), first,
+                    detail::distance(first, last),
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                     HPX_MOVE(f2));
             }
@@ -587,6 +603,12 @@ namespace hpx::parallel {
 
         HPX_CXX_CORE_EXPORT struct all_of : public algorithm<all_of, bool>
         {
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename F, typename Proj>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_find_if_not_t<policy_kind_t<ExPolicy>>, Iter, F,
+                Proj>;
+
             constexpr all_of() noexcept
               : algorithm("all_of")
             {
@@ -644,10 +666,13 @@ namespace hpx::parallel {
                         hpx::util::end(results);
                 };
 
+                using handler =
+                    util::detail::handle_part_exceptions_t<policy_type,
+                        calls_with_packs<ExPolicy, FwdIter, Sent, F, Proj>>;
                 return util::partitioner<policy_type, bool,
-                    intermediate_result_t>::call(HPX_FORWARD(decltype(policy),
-                                                     policy),
-                    first, detail::distance(first, last),
+                    intermediate_result_t,
+                    handler>::call(HPX_FORWARD(decltype(policy), policy), first,
+                    detail::distance(first, last),
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                     HPX_MOVE(f2));
             }

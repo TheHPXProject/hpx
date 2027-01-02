@@ -214,6 +214,16 @@ namespace hpx::parallel::detail {
                 part_begin, part_count, tok, pred_projected);
         }
     }
+
+    // (see parts_call_with_packs) For the whole range as well, which passes the
+    // predicate and the projection by reference.
+    template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
+        requires(datapar_find_if_applies<ExPolicy, Iter,
+            std::reference_wrapper<Pred>, std::reference_wrapper<Proj>>())
+    struct parts_call_with_packs<is_partitioned_part_t<ExPolicy>, Iter, Pred,
+        Proj> : std::true_type
+    {
+    };
 }    // namespace hpx::parallel::detail
 
 #endif

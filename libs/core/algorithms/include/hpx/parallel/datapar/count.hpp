@@ -301,6 +301,14 @@ namespace hpx::parallel::detail {
         }
     }
 
+    // (see parts_call_with_packs)
+    template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
+        requires(datapar_count_auto_applies<ExPolicy, Iter, Pred, Proj>())
+    struct parts_call_with_packs<sequential_count_t<ExPolicy>, Iter, Pred, Proj>
+      : std::true_type
+    {
+    };
+
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Sent, typename Pred, typename Proj>
         requires(std::sized_sentinel_for<Sent, Iter> &&

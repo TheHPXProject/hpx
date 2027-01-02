@@ -468,6 +468,12 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT template <typename IterPair>
         struct transform : public algorithm<transform<IterPair>, IterPair>
         {
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename OutIter, typename F, typename Proj>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                util::transform_loop_n_ind_t<policy_kind_t<ExPolicy>>, Iter,
+                OutIter, F, Proj>;
+
             constexpr transform() noexcept
               : algorithm<transform, IterPair>("transform")
             {
@@ -537,8 +543,11 @@ namespace hpx::parallel {
                 auto f1 = hpx::threads::detail::with_task_size(
                     HPX_MOVE(iteration), size);
 
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, FwdIter1B, FwdIter1E, FwdIter2,
+                        F, Proj>>;
                 return util::detail::get_in_out_result(
-                    util::foreach_partitioner<ExPolicy>::call(
+                    util::foreach_partitioner<ExPolicy, void, handler>::call(
                         HPX_FORWARD(ExPolicy, policy),
                         hpx::util::zip_iterator(first, dest),
                         detail::distance(first, last), HPX_MOVE(f1),
@@ -722,6 +731,13 @@ namespace hpx::parallel {
         struct transform_binary
           : public algorithm<transform_binary<IterTuple>, IterTuple>
         {
+            template <typename ExPolicy, typename Iter1, typename Sent1,
+                typename Iter2, typename OutIter, typename F, typename Proj1,
+                typename Proj2>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                util::transform_binary_loop_ind_n_t<policy_kind_t<ExPolicy>>,
+                Iter1, Iter2, OutIter, F, Proj1, Proj2>;
+
             constexpr transform_binary() noexcept
               : algorithm<transform_binary, IterTuple>("transform_binary")
             {
@@ -796,8 +812,11 @@ namespace hpx::parallel {
                 auto f1 = hpx::threads::detail::with_task_size(
                     HPX_MOVE(iteration), size);
 
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, FwdIter1B, FwdIter1E, FwdIter2,
+                        FwdIter3, F, Proj1, Proj2>>;
                 return util::detail::get_in_in_out_result(
-                    util::foreach_partitioner<ExPolicy>::call(
+                    util::foreach_partitioner<ExPolicy, void, handler>::call(
                         HPX_FORWARD(ExPolicy, policy),
                         hpx::util::zip_iterator(first1, first2, dest),
                         detail::distance(first1, last1), HPX_MOVE(f1),
@@ -816,6 +835,13 @@ namespace hpx::parallel {
         struct transform_binary2
           : public algorithm<transform_binary2<IterTuple>, IterTuple>
         {
+            template <typename ExPolicy, typename Iter1, typename Sent1,
+                typename Iter2, typename Sent2, typename OutIter, typename F,
+                typename Proj1, typename Proj2>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                util::transform_binary_loop_ind_n_t<policy_kind_t<ExPolicy>>,
+                Iter1, Iter2, OutIter, F, Proj1, Proj2>;
+
             constexpr transform_binary2() noexcept
               : algorithm<transform_binary2, IterTuple>("transform_binary")
             {
@@ -889,10 +915,13 @@ namespace hpx::parallel {
                 auto f1 = hpx::threads::detail::with_task_size(
                     HPX_MOVE(iteration), size);
 
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, FwdIter1B, FwdIter1E, FwdIter2B,
+                        FwdIter2E, FwdIter3, F, Proj1, Proj2>>;
                 // different versions of clang-format do different things
                 // clang-format off
                 return util::detail::get_in_in_out_result(
-                    util::foreach_partitioner<ExPolicy>::call(
+                    util::foreach_partitioner<ExPolicy, void, handler>::call(
                         HPX_FORWARD(ExPolicy, policy),
                         hpx::util::zip_iterator(first1, first2, dest),
                         (std::min) (detail::distance(first1, last1),

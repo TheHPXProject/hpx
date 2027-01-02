@@ -554,14 +554,14 @@ namespace hpx::parallel::util::detail {
     // The static partitioner simply spawns one chunk of iterations for
     // each available core.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename R,
-        typename Result>
+        typename Result,
+        typename Handler = detail::handle_local_exceptions<ExPolicy>>
     struct static_partitioner
     {
         using parameters_type = typename ExPolicy::executor_parameters_type;
         using executor_type = typename ExPolicy::executor_type;
 
-        using handle_local_exceptions =
-            detail::handle_local_exceptions<ExPolicy>;
+        using handle_local_exceptions = Handler;
 
         template <typename ExPolicy_, typename FwdIter, typename F1,
             typename F2>
@@ -810,7 +810,8 @@ namespace hpx::parallel::util::detail {
 
     ///////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename R,
-        typename Result>
+        typename Result,
+        typename Handler = detail::handle_local_exceptions<ExPolicy>>
     struct task_static_partitioner
     {
         using parameters_type = typename ExPolicy::executor_parameters_type;
@@ -819,8 +820,7 @@ namespace hpx::parallel::util::detail {
         using scoped_executor_parameters =
             detail::scoped_executor_parameters<parameters_type, executor_type>;
 
-        using handle_local_exceptions =
-            detail::handle_local_exceptions<ExPolicy>;
+        using handle_local_exceptions = Handler;
 
         template <typename ExPolicy_, typename FwdIter, typename F1,
             typename F2>
@@ -936,6 +936,25 @@ namespace hpx::parallel::util::detail {
                 combine_partition_items(HPX_MOVE(items)), HPX_FORWARD(F, f));
         }
 
+        // Calls f with the results of the parts. An exception thrown by it is
+        // handled as those of the parts: f may call the functions of the
+        // algorithm as well. (Not inlined, as it runs only once for a call of an
+        // algorithm.)
+        template <typename F, typename Items>
+        HPX_NOINLINE static R finish(F& f, Items&& items)
+        {
+            handle_local_exceptions::call(items);
+            try
+            {
+                return hpx::util::void_guard<R>(),
+                       invoke_with_results(f, HPX_FORWARD(Items, items));
+            }
+            catch (...)
+            {
+                handle_local_exceptions::call(std::current_exception());
+            }
+        }
+
         template <typename Items, typename F,
             typename Enable =
                 std::enable_if_t<!hpx::traits::is_pair_v<std::decay_t<Items>>>>
@@ -955,20 +974,7 @@ namespace hpx::parallel::util::detail {
                     f = HPX_FORWARD(F, f)](auto&& r) mutable -> R {
                     HPX_UNUSED(scoped_params);
 
-                    handle_local_exceptions::call(r);
-
-                    // combining the results of the tasks may call functions
-                    // of the user as well
-                    try
-                    {
-                        return hpx::util::void_guard<R>(),
-                               invoke_with_results(
-                                   f, HPX_FORWARD(decltype(r), r));
-                    }
-                    catch (...)
-                    {
-                        handle_local_exceptions::call(std::current_exception());
-                    }
+                    return finish(f, HPX_FORWARD(decltype(r), r));
                 },
                 HPX_FORWARD(Items, workitems));
 #endif
@@ -982,12 +988,15 @@ namespace hpx::parallel::util {
     // ExPolicy: execution policy
     // R:        overall result type
     // Result:   intermediate result type of first step
+    // Handler:  what happens to the exceptions thrown by the parts
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename R = void,
-        typename Result = R>
+        typename Result = R,
+        typename Handler =
+            detail::handle_local_exceptions<std::decay_t<ExPolicy>>>
     struct partitioner
       : detail::select_partitioner<std::decay_t<ExPolicy>,
             detail::static_partitioner,
-            detail::task_static_partitioner>::template apply<R, Result>
+            detail::task_static_partitioner>::template apply<R, Result, Handler>
     {
     };
 

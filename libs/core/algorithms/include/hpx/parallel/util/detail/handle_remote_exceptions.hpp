@@ -23,7 +23,7 @@
 namespace hpx::parallel::util::detail {
 
     ///////////////////////////////////////////////////////////////////////
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Enable = void>
     struct handle_remote_exceptions
     {
         // std::bad_alloc has to be handled separately
@@ -78,40 +78,11 @@ namespace hpx::parallel::util::detail {
         }
     };
 
-    template <>
-    struct handle_remote_exceptions<hpx::execution::parallel_unsequenced_policy>
-    {
-        [[noreturn]] static void call(
-            std::exception_ptr const&, std::list<std::exception_ptr>&)
-        {
-            parallel_exception_termination_handler();
-        }
-
-        template <typename T>
-        static void call(std::vector<hpx::future<T>> const& workitems,
-            std::list<std::exception_ptr>&)
-        {
-            for (hpx::future<T> const& f : workitems)
-            {
-                if (f.has_exception())
-                    parallel_exception_termination_handler();
-            }
-        }
-
-        template <typename T>
-        static void call(std::vector<hpx::shared_future<T>> const& workitems,
-            std::list<std::exception_ptr>&)
-        {
-            for (hpx::shared_future<T> const& f : workitems)
-            {
-                if (f.has_exception())
-                    parallel_exception_termination_handler();
-            }
-        }
-    };
-
-    template <>
-    struct handle_remote_exceptions<hpx::execution::unsequenced_policy>
+    // unseq, simd et.al. need to terminate on exceptions
+    template <typename ExPolicy>
+    struct handle_remote_exceptions<ExPolicy,
+        std::enable_if_t<
+            hpx::parallel::detail::terminates_on_exceptions_v<ExPolicy>>>
     {
         [[noreturn]] static void call(
             std::exception_ptr const&, std::list<std::exception_ptr>&)

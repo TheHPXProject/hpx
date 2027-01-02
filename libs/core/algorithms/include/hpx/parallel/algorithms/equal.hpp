@@ -512,6 +512,13 @@ namespace hpx::parallel {
         HPX_CXX_CORE_EXPORT struct equal_binary
           : public algorithm<equal_binary, bool>
         {
+            template <typename ExPolicy, typename Iter1, typename Sent1,
+                typename Iter2, typename Sent2, typename F, typename Proj1,
+                typename Proj2>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_equal_binary_t<policy_kind_t<ExPolicy>>, Iter1,
+                Iter2, F, Proj1, Proj2>;
+
             constexpr equal_binary() noexcept
               : algorithm("equal_binary")
             {
@@ -626,9 +633,13 @@ namespace hpx::parallel {
                 auto const partition_count =
                     different_lengths ? difference_type1(0) : count1;
 
+                using handler =
+                    util::detail::handle_part_exceptions_t<policy_type,
+                        calls_with_packs<ExPolicy, Iter1, Sent1, Iter2, Sent2,
+                            F, Proj1, Proj2>>;
                 return util::partitioner<policy_type, bool,
-                    intermediate_result_t>::call(HPX_FORWARD(decltype(policy),
-                                                     policy),
+                    intermediate_result_t,
+                    handler>::call(HPX_FORWARD(decltype(policy), policy),
                     zip_iterator(first1, first2), partition_count,
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                     [different_lengths](auto&& results) -> bool {
@@ -677,6 +688,11 @@ namespace hpx::parallel {
 
         HPX_CXX_CORE_EXPORT struct equal : public algorithm<equal, bool>
         {
+            template <typename ExPolicy, typename Iter1, typename Sent1,
+                typename Iter2, typename F>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_equal_t<policy_kind_t<ExPolicy>>, Iter1, Iter2, F>;
+
             constexpr equal() noexcept
               : algorithm("equal")
             {
@@ -735,9 +751,13 @@ namespace hpx::parallel {
                     f, first1, first2);
                 auto f1 = equal_iteration<policy_type, std::decay_t<F>>{f, tok};
 
+                using handler =
+                    util::detail::handle_part_exceptions_t<policy_type,
+                        calls_with_packs<ExPolicy, FwdIter1, FwdIter1, FwdIter2,
+                            F>>;
                 return util::partitioner<policy_type, bool,
-                    intermediate_result_t>::call(HPX_FORWARD(decltype(policy),
-                                                     policy),
+                    intermediate_result_t,
+                    handler>::call(HPX_FORWARD(decltype(policy), policy),
                     zip_iterator(first1, first2), count,
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
                     [](auto&& results) {
