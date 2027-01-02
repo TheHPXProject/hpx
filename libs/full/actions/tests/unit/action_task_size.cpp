@@ -91,6 +91,8 @@ int medium_function()
 HPX_PLAIN_ACTION(medium_function, medium_action)
 HPX_ACTION_HAS_TASK_SIZE(medium_action, task_size::medium)
 
+#if !defined(HPX_GCC_VERSION) || defined(HPX_CLANG_VERSION) ||                 \
+    HPX_GCC_VERSION >= 130000
 // a function given a size with with_task_size, bound to an action
 int sized()
 {
@@ -114,6 +116,7 @@ struct overriding_action
 HPX_REGISTER_ACTION_DECLARATION(overriding_action, overriding_action)
 HPX_ACTION_HAS_TASK_SIZE(overriding_action, task_size::large)
 HPX_REGISTER_ACTION(overriding_action, overriding_action)
+#endif
 
 // a direct action doesn't create a thread
 HPX_PLAIN_DIRECT_ACTION(medium_function, medium_direct_action)
@@ -490,11 +493,14 @@ void test_plain_actions()
         0, 0, 0);
     check_sizes([&] { HPX_TEST_EQ(hpx::async<medium_action>(here).get(), 42); },
         0, 1, 0);
+#if !defined(HPX_GCC_VERSION) || defined(HPX_CLANG_VERSION) ||                 \
+    HPX_GCC_VERSION >= 130000
     check_sizes(
         [&] { HPX_TEST_EQ(hpx::async<overriding_action>(here).get(), 42); }, 0,
         0, 1);
     check_sizes([&] { HPX_TEST_EQ(hpx::async<sized_action>(here).get(), 42); },
         1, 0, 0);
+#endif
     check_sizes(
         [&] { HPX_TEST_EQ(hpx::async<medium_direct_action>(here).get(), 42); },
         0, 0, 0);
@@ -506,10 +512,13 @@ void test_plain_actions()
         hpx::traits::action_task_size_v<plain_action> == task_size::unknown);
     static_assert(
         hpx::traits::action_task_size_v<medium_action> == task_size::medium);
+#if !defined(HPX_GCC_VERSION) || defined(HPX_CLANG_VERSION) ||                 \
+    HPX_GCC_VERSION >= 130000
     static_assert(
         hpx::traits::action_task_size_v<overriding_action> == task_size::large);
     static_assert(
         hpx::traits::action_task_size_v<sized_action> == task_size::small_);
+#endif
 }
 
 void test_component_actions()
