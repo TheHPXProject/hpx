@@ -95,6 +95,6 @@ int main()
         HPX_TEST_EQ(test_server::alive, 1);
     }
 
-    return 0;
+    return hpx::util::report_errors();
 }
 #endif

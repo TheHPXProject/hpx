@@ -174,6 +174,6 @@ int main()
     test_create_single_instance();
     test_create_multiple_instances();
 
-    return 0;
+    return hpx::util::report_errors();
 }
 #endif

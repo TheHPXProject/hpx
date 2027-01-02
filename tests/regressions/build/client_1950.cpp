@@ -38,5 +38,7 @@ int main(int argc, char** argv)
 
     HPX_TEST_EQ_MSG(hpx::init(argc, argv, init_args), 0,
         "HPX exited with exit status != 0");
+
+    return hpx::util::report_errors();
 }
 #endif

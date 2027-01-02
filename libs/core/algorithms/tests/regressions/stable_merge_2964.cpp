@@ -164,5 +164,6 @@ int main(int argc, char* argv[])
     hpx::local::init_params init_args;
     init_args.cfg = cfg;
 
-    return hpx::local::init(hpx_main, argc, argv, init_args);
+    HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, init_args), 0);
+    return hpx::util::report_errors();
 }

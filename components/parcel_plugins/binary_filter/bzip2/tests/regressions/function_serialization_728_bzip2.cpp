@@ -92,7 +92,7 @@ int main(int argc, char* argv[])
     init_args.desc_cmdline = cmdline;
 
     HPX_TEST_EQ(hpx::init(argc, argv, init_args), 0);
-    return 0;
+    return hpx::util::report_errors();
 }
 
 #endif

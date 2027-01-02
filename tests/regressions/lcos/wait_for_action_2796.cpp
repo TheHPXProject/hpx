@@ -43,6 +43,6 @@ int main()
         HPX_TEST(called.load());
     }
 
-    return 0;
+    return hpx::util::report_errors();
 }
 #endif

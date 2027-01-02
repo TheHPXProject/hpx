@@ -128,6 +128,7 @@ int main(int argc, char* argv[])
     hpx::start(argc, argv);
 
     // wait for hpx::finalize being called.
-    return hpx::stop();
+    HPX_TEST_EQ(hpx::stop(), 0);
+    return hpx::util::report_errors();
 }
 #endif

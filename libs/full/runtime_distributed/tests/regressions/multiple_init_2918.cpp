@@ -38,5 +38,5 @@ int main(int argc, char* argv[])
         hpx::bind(&hpx_init_test, expected, _1, _2);
     hpx::init(callback3, argc, argv);
 
-    return 0;
+    return hpx::util::report_errors();
 }
