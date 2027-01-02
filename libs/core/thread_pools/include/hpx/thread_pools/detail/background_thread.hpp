@@ -1,4 +1,4 @@
-//  Copyright (c) 2023-2026 Hartmut Kaiser
+//  Copyright (c) 2023-2027 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -45,12 +45,24 @@ namespace hpx::threads::detail {
 #endif
 
     ///////////////////////////////////////////////////////////////////////////
+    // Shared by a background thread and the worker that runs it
+    HPX_CXX_CORE_EXPORT struct background_thread_flags
+    {
+        // reset by the worker: the thread exits after the round it is in
+        bool running = true;
+
+        // set by the thread while it is in the middle of a round of its work,
+        // also while it has yielded there
+        bool in_round = false;
+    };
+
+    ///////////////////////////////////////////////////////////////////////////
     // Create a new background thread
     HPX_CXX_CORE_EXPORT HPX_CORE_EXPORT void create_background_thread(
         thread_id_ref_type& background_thread,
         threads::policies::scheduler_base& scheduler_base,
         std::size_t num_thread, scheduling_callbacks const& callbacks,
-        std::shared_ptr<bool>& background_running,
+        std::shared_ptr<background_thread_flags>& background_running,
         std::int64_t& idle_loop_count);
 
     ///////////////////////////////////////////////////////////////////////////
@@ -74,7 +86,8 @@ namespace hpx::threads::detail {
         std::size_t num_thread, background_work_exec_time& exec_time,
         hpx::execution_base::this_thread::detail::agent_storage*
             context_storage,
-        scheduling_callbacks const& callbacks, std::shared_ptr<bool>& running,
+        scheduling_callbacks const& callbacks,
+        std::shared_ptr<background_thread_flags>& running,
         std::int64_t& idle_loop_count);
 
     ///////////////////////////////////////////////////////////////////////////
@@ -87,7 +100,7 @@ namespace hpx::threads::detail {
         std::size_t num_thread, background_work_exec_time& exec_time,
         hpx::execution_base::this_thread::detail::agent_storage*
             context_storage,
-        std::shared_ptr<bool>& running);
+        std::shared_ptr<background_thread_flags>& running);
 
     ///////////////////////////////////////////////////////////////////////////
     // The background thread of one worker's scheduling loop, which runs the
@@ -124,16 +137,16 @@ namespace hpx::threads::detail {
         background_work& operator=(background_work const&) = delete;
         background_work& operator=(background_work&&) = delete;
 
-        // whether the background thread exists: it is stopped before the
-        // worker leaves its scheduling loop
-        [[nodiscard]] bool has_thread() const noexcept
+        // Whether the background thread is in the middle of a round of its
+        // work, where it has yielded (for instance to wait for a spinlock).
+        // Otherwise it does nothing until the next step, and stop only makes
+        // it exit.
+        [[nodiscard]] bool in_round() const noexcept
         {
-            return thread_ != nullptr;
+            return thread_ != nullptr && running_->in_round;
         }
 
-        // Creates the background thread. A step doesn't create it if it
-        // doesn't exist: a worker that stopped it waits for leaving, and calls
-        // this again if there are threads again.
+        // Creates the background thread, before the first step
         void start()
         {
             if (enabled_)
@@ -191,6 +204,17 @@ namespace hpx::threads::detail {
             }
         }
 
+        // Leaves a background thread that is in the middle of its work to the
+        // scheduler, as a regular thread, and creates a new one. Runs the old
+        // one once more first, if its work is done then it only exits.
+        void replace(thread_id_ref_type& next_thrd,
+            hpx::execution_base::this_thread::detail::agent_storage*
+                context_storage)
+        {
+            stop(next_thrd, context_storage);
+            start();
+        }
+
     private:
         threads::policies::scheduler_base& scheduler_;
         std::size_t const num_thread_;
@@ -199,7 +223,7 @@ namespace hpx::threads::detail {
         std::int64_t& idle_loop_count_;
         bool const enabled_;
 
-        std::shared_ptr<bool> running_;
+        std::shared_ptr<background_thread_flags> running_;
         thread_id_ref_type thread_;
     };
 }    // namespace hpx::threads::detail

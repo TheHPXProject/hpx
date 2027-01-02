@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2026 Hartmut Kaiser
+//  Copyright (c) 2007-2027 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -266,17 +266,20 @@ namespace hpx::threads::detail {
         // again. Returns true if the worker is to exit its scheduling loop.
         HPX_NOINLINE bool wait(std::atomic<hpx::state>& this_state,
             scheduling_callbacks& params, std::int64_t& idle_loop_count,
-            std::int64_t const busy_loop_count,
+            std::int64_t const busy_loop_count, background_work& background,
+            thread_id_ref_type& next_thrd,
             hpx::execution_base::this_thread::detail::agent_storage*&
                 context_storage)
         {
             if (scheduler_.SchedulingPolicy::may_leave())
             {
+                end_background_thread(background, next_thrd, context_storage);
+
                 // Another worker may have ended threads of this one's queues
-                // after this one had started to wait. No worker runs threads
-                // anymore. What something outside the pool adds later, as it
-                // held the last reference to a thread, is left to the
-                // destructor of the queue.
+                // after this one had started to wait. From here on the workers
+                // only end their background threads. What that or something
+                // outside the pool (if it held the last reference to a thread)
+                // adds later is left to the destructor of the queue.
                 scheduler_.SchedulingPolicy::cleanup_terminated(
                     num_thread_, true);
 
@@ -286,6 +289,7 @@ namespace hpx::threads::detail {
             if (this_state.load(std::memory_order_relaxed) ==
                 hpx::state::terminating)
             {
+                end_background_thread(background, next_thrd, context_storage);
                 return true;
             }
 
@@ -295,8 +299,7 @@ namespace hpx::threads::detail {
                         num_thread_)))
             {
                 // before this worker touches any queue
-                scheduler_.SchedulingPolicy::resume_work();
-                waiting_ = false;
+                waiting_ = !scheduler_.SchedulingPolicy::resume_work();
                 return false;
             }
 
@@ -320,8 +323,7 @@ namespace hpx::threads::detail {
             // see try_to_wait.
             if (has_threads())
             {
-                scheduler_.SchedulingPolicy::resume_work();
-                waiting_ = false;
+                waiting_ = !scheduler_.SchedulingPolicy::resume_work();
             }
             // normally the last worker to wait has done this
             else if (!scheduler_.SchedulingPolicy::check_waiting_workers())
@@ -338,6 +340,15 @@ namespace hpx::threads::detail {
         // sent, as some parcelports give each worker a network device or a
         // completion queue of its own. Returns true if the rest of the round is
         // to be skipped.
+        //
+        // The background thread of a waiting worker stays, but doesn't run. So
+        // starting to wait and going on neither creates nor ends a thread. That
+        // matters, as has_threads adds up counters that other workers change
+        // meanwhile: a background thread that is just being created, ended or
+        // cleaned up may be taken for a thread that is left, and the worker
+        // goes on for nothing. If that made it create a background thread again
+        // and end it a little later, others would take this one for a thread
+        // that is left, and with enough workers that never ended.
         HPX_NOINLINE bool try_to_wait(background_work& background,
             thread_id_ref_type& next_thrd,
             hpx::execution_base::this_thread::detail::agent_storage*
@@ -349,16 +360,24 @@ namespace hpx::threads::detail {
                 scheduler_.has_work_for(num_thread_, enable_stealing) ||
                 has_threads())
             {
-                restart(background);
                 return false;
             }
 
-            if (background.has_thread())
+            if (background.in_round())
             {
-                // it may create threads
-                background.stop(next_thrd, context_storage);
+                // This round has yielded, normally for a moment: the next steps
+                // go on with it.
+                if (++unfinished_rounds_ <= max_unfinished_rounds)
+                    return false;
+
+                // It may need the background work of another worker to go on.
+                // As a regular thread it keeps all workers from waiting until
+                // it is done.
+                unfinished_rounds_ = 0;
+                background.replace(next_thrd, context_storage);
                 return true;
             }
+            unfinished_rounds_ = 0;
 
             // a waiting worker doesn't poll
             background.release_polling_role();
@@ -366,15 +385,19 @@ namespace hpx::threads::detail {
             return true;
         }
 
-        // Start the background work again if this worker has stopped it to wait,
-        // but there were threads again.
-        HPX_NOINLINE static void restart(background_work& background)
+    private:
+        // The background thread of a waiting worker is between two rounds of
+        // its work (see try_to_wait), so it only exits and creates no threads.
+        static void end_background_thread(background_work& background,
+            thread_id_ref_type& next_thrd,
+            hpx::execution_base::this_thread::detail::agent_storage*
+                context_storage)
         {
-            if (!background.has_thread())
-                background.start();
+            HPX_ASSERT(!background.in_round());
+            background.stop(next_thrd, context_storage);
+            HPX_ASSERT(!next_thrd);
         }
 
-    private:
         // whether any worker has threads, apart from the background threads
         [[nodiscard]] bool has_threads() const
         {
@@ -382,8 +405,13 @@ namespace hpx::threads::detail {
                 scheduler_.SchedulingPolicy::get_background_thread_count();
         }
 
+        // how often in a row a worker that could wait goes on with a round of
+        // its background work before it leaves the round to the scheduler
+        static constexpr int max_unfinished_rounds = 16;
+
         SchedulingPolicy& scheduler_;
         std::size_t const num_thread_;
+        int unfinished_rounds_ = 0;
         bool waiting_ = false;
     };
 
@@ -449,7 +477,8 @@ namespace hpx::threads::detail {
                 leaving.is_waiting())
             {
                 if (leaving.wait(this_state, params, idle_loop_count,
-                        busy_loop_count, context_storage))
+                        busy_loop_count, background, next_thrd,
+                        context_storage))
                 {
                     break;
                 }
@@ -846,12 +875,6 @@ namespace hpx::threads::detail {
                 // last busy step hands the polling role on (if it holds it);
                 // finding work alone doesn't
                 background.release_polling_role();
-
-                if (HPX_UNLIKELY(this_state.load(std::memory_order_relaxed) ==
-                        hpx::state::stopping))
-                {
-                    leaving.restart(background);
-                }
 
                 background.step(next_thrd, context_storage,
                     policies::background_phase::busy);
