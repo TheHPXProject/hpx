@@ -95,6 +95,7 @@ if(HPX_WITH_DATAPAR)
       search_datapar
       search_kernel_datapar
       search_n_datapar
+      set_intersection_datapar
       swap_ranges_datapar
       simd_safe_comparisons_datapar
       transform_binary_datapar
