@@ -19,7 +19,9 @@
 //
 // No action type. No registration macro. No boilerplate.
 // The reflection operator ^^factorial extracts the function signature
-// at compile time and handles registration automatically.
+// at compile time. The action is registered because this program also sends
+// it. An executable that only receives the action needs HPX_REGISTER_ACTION,
+// or HPX_REGISTER_ACTION_ID instead, but never both.
 #include <hpx/config.hpp>
 #if !defined(HPX_COMPUTE_DEVICE_CODE) && defined(HPX_HAVE_CXX26_REFLECTION)
 #include <hpx/hpx_init.hpp>

@@ -8,6 +8,7 @@
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/async_base.hpp>
+#include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/thread.hpp>
@@ -16,6 +17,8 @@
 #include <cstddef>
 #include <iostream>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "test_utils.hpp"
@@ -74,8 +77,15 @@ void test_for_each_explicit_sender_direct_async(
 
     auto exec = ex::explicit_scheduler_executor(scheduler_t(l));
 
-    auto snd_result = tt::sync_wait(hpx::for_each(
-        policy.on(exec), iterator(std::begin(c)), iterator(std::end(c)), f));
+    auto snd = hpx::for_each(
+        policy.on(exec), iterator(std::begin(c)), iterator(std::end(c)), f);
+
+    // the iterator is sent as a value, not as a reference to what snd holds
+    static_assert(std::is_same_v<ex::value_types_of_t<decltype(snd),
+                                     ex::empty_env, hpx::tuple, hpx::variant>,
+        hpx::variant<hpx::tuple<iterator>>>);
+
+    auto snd_result = tt::sync_wait(std::move(snd));
     auto result = hpx::get<0>(snd_result.value());
 
     HPX_TEST(result == iterator(std::end(c)));

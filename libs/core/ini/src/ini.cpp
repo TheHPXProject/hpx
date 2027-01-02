@@ -293,6 +293,8 @@ namespace hpx::util {
                 if (!force_entry(key) && verify_existing &&
                     !current->has_entry(l, key))
                 {
+                    // The exception handlers may read the configuration.
+                    l.unlock();
                     line_msg("Attempt to initialize unknown entry: ",
                         sourcename, linenum, line);
                 }
@@ -363,6 +365,11 @@ namespace hpx::util {
         return sections_.find(sec_name) != sections_.end();
     }
 
+    // 26110: Caller failing to hold lock 'l' before calling function
+#if defined(HPX_MSVC)
+#pragma warning(push)
+#pragma warning(disable : 26110)
+#endif
     section* section::get_section(
         std::unique_lock<mutex_type>& l, std::string const& sec_name)
     {
@@ -382,6 +389,8 @@ namespace hpx::util {
             if (name.empty())
                 name = "<root>";
 
+            // The exception handlers may read the configuration.
+            l.unlock();
             HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                 "section::get_section", "No such section ({}) in section: {}",
                 sec_name, name);
@@ -391,8 +400,12 @@ namespace hpx::util {
         if (it != sections_.end())
             return &((*it).second);
 
+        std::string const name(get_name());
+
+        // The exception handlers may read the configuration.
+        l.unlock();
         HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "section::get_section",
-            "No such section ({}) in section: {}", sec_name, get_name());
+            "No such section ({}) in section: {}", sec_name, name);
     }
 
     section const* section::get_section(
@@ -414,6 +427,8 @@ namespace hpx::util {
             if (name.empty())
                 name = "<root>";
 
+            // The exception handlers may read the configuration.
+            l.unlock();
             HPX_THROW_EXCEPTION(hpx::error::bad_parameter,
                 "section::get_section", "No such section ({}) in section: {}",
                 sec_name, name);
@@ -423,9 +438,16 @@ namespace hpx::util {
         if (it != sections_.end())
             return &((*it).second);
 
+        std::string const name(get_name());
+
+        // The exception handlers may read the configuration.
+        l.unlock();
         HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "section::get_section",
-            "No such section ({}) in section: {}", sec_name, get_name());
+            "No such section ({}) in section: {}", sec_name, name);
     }
+#if defined(HPX_MSVC)
+#pragma warning(pop)
+#endif
 
     void section::add_entry(std::unique_lock<mutex_type>& l,
         std::string const& fullkey, std::string const& key, std::string val)
@@ -643,6 +665,11 @@ namespace hpx::util {
         return entries_.find(key) != entries_.end();
     }
 
+    // 26110: Caller failing to hold lock 'l' before calling function
+#if defined(HPX_MSVC)
+#pragma warning(push)
+#pragma warning(disable : 26110)
+#endif
     std::string section::get_entry(
         std::unique_lock<mutex_type>& l, std::string const& key) const
     {
@@ -659,8 +686,12 @@ namespace hpx::util {
                 return (*cit).second.get_entry(sub_key);    //-V783
             }
 
+            std::string const name(get_name());
+
+            // The exception handlers may read the configuration.
+            l.unlock();
             HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "section::get_entry",
-                "No such key ({}) in section: {}", key, get_name());
+                "No such key ({}) in section: {}", key, name);
         }
 
         if (entries_.find(key) != entries_.end())
@@ -670,9 +701,16 @@ namespace hpx::util {
             return expand(l, (*cit).second.first);    //-V783
         }
 
+        std::string const name(get_name());
+
+        // The exception handlers may read the configuration.
+        l.unlock();
         HPX_THROW_EXCEPTION(hpx::error::bad_parameter, "section::get_entry",
-            "No such section ({}) in section: {}", key, get_name());
+            "No such section ({}) in section: {}", key, name);
     }
+#if defined(HPX_MSVC)
+#pragma warning(pop)
+#endif
 
     std::string section::get_entry(std::unique_lock<mutex_type>& l,
         std::string const& key, std::string const& default_val) const
