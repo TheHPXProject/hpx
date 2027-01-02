@@ -32,6 +32,8 @@
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/naming_base.hpp>
+#include <hpx/modules/parcelset.hpp>
+#include <hpx/modules/parcelset_base.hpp>
 #include <hpx/modules/prefix.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/runtime_local.hpp>
@@ -42,7 +44,9 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <string>
+#include <system_error>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -85,6 +89,102 @@ bool worker_is_running()
     return hpx::is_running();
 }
 HPX_PLAIN_ACTION(worker_is_running, worker_is_running_action)
+
+int read_forwarded(int value)
+{
+    return value;
+}
+HPX_PLAIN_ACTION(read_forwarded, read_forwarded_action)
+
+// Fail one outgoing parcel after dispatch. Its destination remains live and
+// the parcel layer runs the same write handler as it would for a TCP error.
+struct fail_forwarded_write : hpx::parcelset::policies::message_handler
+{
+    static inline std::atomic<bool> armed{false};
+    static inline std::atomic<int> failures{0};
+
+    void put_parcel(hpx::parcelset::locality const&, hpx::parcelset::parcel p,
+        write_handler_type f) noexcept override
+    {
+        hpx::post([p = std::move(p), f = std::move(f)] {
+            ++failures;
+            f(std::make_error_code(std::errc::io_error), p);
+        });
+    }
+
+    bool flush(flush_mode, bool) override
+    {
+        return false;
+    }
+};
+
+template <>
+struct hpx::traits::action_message_handler<read_forwarded_action>
+{
+    static std::shared_ptr<hpx::parcelset::policies::message_handler> call(
+        hpx::parcelset::locality const&)
+    {
+        if (fail_forwarded_write::armed.exchange(false))
+            return std::make_shared<fail_forwarded_write>();
+        return nullptr;
+    }
+};
+
+// Colocation may forward a wrapper carrying the action and its reply.
+template <template <typename> class Forward>
+struct hpx::traits::action_message_handler<Forward<read_forwarded_action>>
+  : hpx::traits::action_message_handler<read_forwarded_action>
+{
+};
+
+void test_forwarded_write_error(hpx::id_type const& anchor)
+{
+    struct callback_state
+    {
+        hpx::promise<std::error_code> result;
+        std::atomic<int> calls{0};
+    };
+    auto callback = std::make_shared<callback_state>();
+    auto invoked = callback->result.get_future();
+    fail_forwarded_write::armed = true;
+    auto result = hpx::async_cb<read_forwarded_action>(
+        hpx::colocated(anchor),
+        [callback](std::error_code const& ec, auto const&) {
+            if (++callback->calls == 1)
+            {
+                callback->result.set_value(ec);
+            }
+        },
+        -1);
+
+    HPX_TEST(invoked.wait_for(step_timeout) == hpx::future_status::ready);
+    if (invoked.is_ready())
+    {
+        HPX_TEST(!invoked.get());
+    }
+    HPX_TEST(result.wait_for(step_timeout) == hpx::future_status::ready);
+    if (result.is_ready())
+    {
+        try
+        {
+            result.get();
+            HPX_TEST_MSG(false, "the failed write produced a value");
+        }
+        catch (hpx::exception const& e)
+        {
+            HPX_TEST(e.code() == std::errc::io_error);
+        }
+    }
+
+    // The worker is still connected and can run the same action.
+    auto follow_up =
+        hpx::async<read_forwarded_action>(hpx::colocated(anchor), 42);
+    HPX_TEST(follow_up.wait_for(step_timeout) == hpx::future_status::ready);
+    if (follow_up.is_ready())
+        HPX_TEST_EQ(follow_up.get(), 42);
+    HPX_TEST_EQ(callback->calls.load(), 1);
+    HPX_TEST_EQ(fail_forwarded_write::failures.load(), 1);
+}
 
 // Makes the calls to test_server::wait_until_released return.
 std::atomic<bool> released(false);
@@ -235,6 +335,7 @@ void test_lost_calls(process::child& worker, hpx::id_type const& target)
         hpx::new_<test_server>(here, 42).get();    // NOLINT
     HPX_TEST(
         hpx::components::migrate<test_server>(remote, target).get() == remote);
+    test_forwarded_write_error(remote);
 
     hpx::id_type const local =
         hpx::new_<test_server>(here, 43).get();    // NOLINT
@@ -309,7 +410,8 @@ int main(int argc, char* argv[])
         return hpx::init(&worker_main, argc, argv, init_args);
     }
 
-    init_args.cfg = {"hpx.expect_connecting_localities!=1"};
+    init_args.cfg = {"hpx.expect_connecting_localities!=1",
+        "hpx.parcel.message_handlers!=1"};
     HPX_TEST_EQ_MSG(hpx::init(&test_main, argc, argv, init_args), 0,
         "HPX main exited with non-zero status");
 
