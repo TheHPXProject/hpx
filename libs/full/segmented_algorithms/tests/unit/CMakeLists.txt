@@ -69,6 +69,8 @@ set(tests
     partitioned_vector_reduce
     partitioned_vector_replace
     partitioned_vector_replace_copy
+    partitioned_vector_reverse
+    partitioned_vector_rotate
     partitioned_vector_sort
 )
 
@@ -100,7 +102,7 @@ if(HPX_WITH_PARCELPORT_LCI)
   endforeach()
 endif()
 
-# These merge tests require multiple localities.
+# These tests require multiple localities.
 if(NOT HPX_WITH_NETWORKING)
   list(
     REMOVE_ITEM
@@ -112,6 +114,8 @@ if(NOT HPX_WITH_NETWORKING)
     partitioned_vector_merge_regressions_int
     partitioned_vector_merge_regressions_projected
     partitioned_vector_merge_regressions_records
+    partitioned_vector_reverse
+    partitioned_vector_rotate
   )
 endif()
 
