@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <utility>
 
 // Fixture: a plain action whose invocation count is observable, used as the
 // Action wrapped by fenced_action<Action>.
@@ -75,6 +76,12 @@ struct migratable_counter
     }
     HPX_DEFINE_COMPONENT_ACTION(migratable_counter, count)
 
+    hpx::shared_future<int> pending_value(hpx::shared_future<int> value)
+    {
+        return value;
+    }
+    HPX_DEFINE_COMPONENT_ACTION(migratable_counter, pending_value)
+
     template <typename Archive>
     void serialize(Archive& ar, unsigned)
     {
@@ -94,6 +101,9 @@ HPX_REGISTER_COMPONENT(migratable_counter_component, migratable_counter)
 using migratable_counter_count_action = migratable_counter::count_action;
 HPX_REGISTER_ACTION_AND_FENCED_DECLARATION(migratable_counter_count_action)
 HPX_REGISTER_ACTION_AND_FENCED(migratable_counter_count_action)
+
+using pending_value_action = migratable_counter::pending_value_action;
+HPX_REGISTER_ACTION(pending_value_action)
 
 // ============================================================================
 // Test Cases: Fenced Dispatch
@@ -345,8 +355,8 @@ void test_dispatch_migratable_not_fenced_by_home(
         hpx::named_target(remote_locality, hpx::find_here()))
                                      .get();
     HPX_TEST_EQ(hpx::naming::get_locality_from_id(counter), hpx::find_here());
-    HPX_TEST_EQ(hpx::get_colocation_id(hpx::launch::sync, counter),
-        remote_locality);
+    HPX_TEST_EQ(
+        hpx::get_colocation_id(hpx::launch::sync, counter), remote_locality);
 
     constexpr std::uint64_t epoch = 0;
     hpx::id_type const home = hpx::find_here();
@@ -467,6 +477,27 @@ void test_dispatch_migratable_follows_migration(
 // Main Test Entry Point
 // ============================================================================
 
+// Observe the pin after the fenced invocation returns and before the result
+// is ready. Starting migration cannot move the component out from under it.
+void test_pending_result(hpx::id_type const& remote)
+{
+    auto const target = hpx::new_<migratable_counter>(hpx::find_here()).get();
+    namespace detail = hpx::supervision::detail;
+    auto [addr, pin] = detail::pin_if_here<migratable_counter>(target);
+    auto* component = hpx::get_lva<migratable_counter>::call(addr.address_);
+    hpx::promise<int> value;
+    auto result = detail::invoke_pinned<pending_value_action>(
+        std::uint64_t{0}, addr, std::move(pin), value.get_future().share());
+    HPX_TEST(!result.is_ready());
+    HPX_TEST(component->pin_count() > 0);
+    auto migration =
+        hpx::components::migrate<migratable_counter>(target, remote);
+    value.set_value(42);
+    HPX_TEST_EQ(result.get(), 42);
+    HPX_TEST(migration.get() == target);
+    HPX_TEST(hpx::get_colocation_id(hpx::launch::sync, target) == remote);
+}
+
 int hpx_main()
 {
     for (auto const& locality : hpx::find_all_localities())
@@ -490,6 +521,7 @@ int hpx_main()
 
     for (auto const& locality : hpx::find_remote_localities())
     {
+        test_pending_result(locality);
         test_dispatch_migratable_not_fenced_by_home(locality);
         test_dispatch_migratable_fenced_where_it_lives(locality);
         test_dispatch_migratable_follows_migration(locality);

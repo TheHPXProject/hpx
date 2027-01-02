@@ -417,9 +417,9 @@ namespace hpx::lcos {
 
                     hpx::id_type id(ids_next[0]);
                     broadcast_futures.push_back(
-                        hpx::detail::async_colocated<broadcast_impl_action>(id,
-                            act, HPX_MOVE(ids_next), global_idx + applied,
-                            std::true_type(), vs...));
+                        hpx::detail::async_colocated_impl<broadcast_impl_action,
+                            false>(id, act, HPX_MOVE(ids_next),
+                            global_idx + applied, std::true_type(), vs...));
 
                     applied += next_fan;
                     it += static_cast<std::ptrdiff_t>(next_fan);
@@ -478,9 +478,9 @@ namespace hpx::lcos {
 
                     hpx::id_type id(ids_next[0]);
                     broadcast_futures.push_back(
-                        hpx::detail::async_colocated<broadcast_impl_action>(id,
-                            act, HPX_MOVE(ids_next), global_idx + applied,
-                            std::false_type(), vs...));
+                        hpx::detail::async_colocated_impl<broadcast_impl_action,
+                            false>(id, act, HPX_MOVE(ids_next),
+                            global_idx + applied, std::false_type(), vs...));
 
                     applied += next_fan;
                     it += static_cast<std::ptrdiff_t>(next_fan);
@@ -559,8 +559,8 @@ namespace hpx::lcos {
                 "empty list of targets for broadcast operation"));
         }
 
-        return hpx::detail::async_colocated<broadcast_impl_action>(ids[0],
-            Action(), ids, static_cast<std::size_t>(0),
+        return hpx::detail::async_colocated_impl<broadcast_impl_action, false>(
+            ids[0], Action(), ids, static_cast<std::size_t>(0),
             std::is_void<action_result>(), vs...);
     }
 

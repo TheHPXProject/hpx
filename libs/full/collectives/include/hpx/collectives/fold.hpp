@@ -339,7 +339,7 @@ namespace hpx::lcos {
 
                 std::vector<id_type> ids_next(ids.begin() + 1, ids.end());
                 fold_futures.push_back(
-                    hpx::detail::async_colocated<fold_impl_action>(
+                    hpx::detail::async_colocated_impl<fold_impl_action, false>(
                         ids_next.front(), act, HPX_MOVE(ids_next), fold_op,
                         init, global_idx + 1, vs...));
             }
@@ -373,9 +373,9 @@ namespace hpx::lcos {
         using fold_impl_action = typename detail::make_fold_action<
             Action>::template fold_invoker<FoldOp>::type;
 
-        return hpx::detail::async_colocated<fold_impl_action>(ids[0], Action(),
-            ids, HPX_FORWARD(FoldOp, fold_op), HPX_FORWARD(Init, init), 0,
-            vs...);
+        return hpx::detail::async_colocated_impl<fold_impl_action, false>(
+            ids[0], Action(), ids, HPX_FORWARD(FoldOp, fold_op),
+            HPX_FORWARD(Init, init), 0, vs...);
     }
 
     HPX_CXX_EXPORT template <typename Component, typename Signature,
@@ -442,9 +442,9 @@ namespace hpx::lcos {
                 hpx::error::bad_parameter, "array of targets is empty"));
         }
 
-        return hpx::detail::async_colocated<fold_impl_action>(inverted_ids[0],
-            Action(), inverted_ids, HPX_FORWARD(FoldOp, fold_op),
-            HPX_FORWARD(Init, init),
+        return hpx::detail::async_colocated_impl<fold_impl_action, false>(
+            inverted_ids[0], Action(), inverted_ids,
+            HPX_FORWARD(FoldOp, fold_op), HPX_FORWARD(Init, init),
             -static_cast<long>(inverted_ids.size() - 1), vs...);
     }
 

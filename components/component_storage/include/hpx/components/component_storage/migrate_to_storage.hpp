@@ -51,7 +51,8 @@ namespace hpx { namespace components {
         using policy_type = server::component_storage_policy;
         using action_type =
             server::perform_migrate_component_action<Component, policy_type>;
-        return hpx::detail::async_colocated<action_type>(
+        // Migration waits for outstanding pins on this very anchor.
+        return hpx::detail::async_colocated_impl<action_type, false>(
             to_migrate, to_migrate, policy_type(target_storage));
     }
 

@@ -26,9 +26,11 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <hpx/modules/actions_base.hpp>
+#include <hpx/modules/async_colocated.hpp>
 #include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/datastructures.hpp>
+#include <hpx/modules/futures.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/supervision.hpp>
@@ -170,7 +172,8 @@ namespace hpx::supervision {
         // thread (see below), and the wait for it can end before it is done:
         // the runtime aborts suspended threads when it stops, or the waiting
         // thread is interrupted. The component stays pinned and the
-        // arguments alive until the call has returned then.
+        // arguments alive until the call returns. A future or client result
+        // retains the pin until its shared state becomes ready.
         template <typename Action, typename Epoch, typename... Ts>
         typename Action::local_result_type invoke_pinned(Epoch const epoch,
             naming::address addr, components::pinned_ptr pinned, Ts... ts)
@@ -188,11 +191,28 @@ namespace hpx::supervision {
                 throw_if_fenced(epoch);
 
                 return hpx::invoke_fused(
-                    [&addr](auto&&... vs) -> result_type {
+                    [&](auto&&... vs) -> result_type {
                         if constexpr (std::is_void_v<result_type>)
                         {
                             Action::execute_function(addr.address_, addr.type_,
                                 HPX_FORWARD(decltype(vs), vs)...);
+                        }
+                        else if constexpr (traits::is_future_v<result_type> ||
+                            traits::is_client_v<result_type>)
+                        {
+                            auto result = traits::get_remote_result<result_type,
+                                remote_result_type>::call(Action::
+                                    execute_function(addr.address_, addr.type_,
+                                        HPX_FORWARD(decltype(vs), vs)...));
+                            if (result.valid())
+                            {
+                                traits::detail::get_shared_state(result)
+                                    ->set_on_completed(
+                                        [pin = HPX_MOVE(pinned)]() mutable {
+                                            pin = {};
+                                        });
+                            }
+                            return result;
                         }
                         else
                         {
@@ -301,10 +321,9 @@ namespace hpx::supervision {
                     // The component isn't here (anymore): send the fenced
                     // call after it, so the locality it lives on now makes
                     // the check.
-                    return hpx::async(
-                        fenced_action<Action, IdType, Epoch, Ts...>(),
-                        hpx::colocated(target), act, target, epoch,
-                        HPX_MOVE(ts)...)
+                    return hpx::detail::async_colocated_impl<
+                        fenced_action<Action, IdType, Epoch, Ts...>, false>(
+                        target, act, target, epoch, HPX_MOVE(ts)...)
                         .get();
                 }
 
@@ -446,6 +465,11 @@ namespace hpx::supervision {
     ///       future gets another error once the loss is noticed, or may not
     ///       become ready at all. Wait for it with a timeout, for instance
     ///       with hpx::wait_or_handle_timeout.
+    ///
+    /// \note With force-disconnect tracking enabled, a migratable target stays
+    ///       pinned until the wrapped action's result is ready. A migration
+    ///       waits for this pin. If the action waits for a lookup of its own
+    ///       target while that migration blocks the lookup, both can deadlock.
     template <typename Action, typename... Ts>
     decltype(auto) dispatch_work(
         hpx::id_type const& target, std::uint64_t const epoch, Ts&&... ts)
@@ -481,6 +505,9 @@ namespace hpx::supervision {
         // Dispatch fenced_action to run *on target's own locality*
         // (hpx::colocated), so invoke_fenced_action's re-check above is
         // authoritative and same-thread with the wrapped Action call.
+        if (naming::detail::is_migratable(target.get_gid()))
+            return hpx::detail::async_colocated_impl<fenced_action, false>(
+                target, Action(), target, epoch, HPX_FORWARD(Ts, ts)...);
         return hpx::async(fenced_action(), hpx::colocated(target), Action(),
             target, epoch, HPX_FORWARD(Ts, ts)...);
     }

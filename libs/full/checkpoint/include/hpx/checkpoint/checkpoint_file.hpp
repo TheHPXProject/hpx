@@ -121,7 +121,7 @@ namespace hpx::util {
     hpx::future<void> save_checkpoint_to_file(Client const& c, std::string path)
     {
         using action_type = detail::save_checkpoint_to_file_action<Client>;
-        return hpx::detail::async_colocated<action_type>(
+        return hpx::detail::async_colocated_impl<action_type, false>(
             c.get_id(), c, HPX_MOVE(path));
     }
 
