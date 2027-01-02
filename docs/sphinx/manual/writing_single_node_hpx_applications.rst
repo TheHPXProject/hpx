@@ -1256,6 +1256,17 @@ Parallel algorithms
      * Divides elements into two groups while preserving their relative order.
      * :cppreference-algorithm:`stable_partition`
 
+
+The HPX stencil overload of ``hpx::ranges::partition_copy`` takes
+``first, last, stencil, out_true, out_false, pred`` with an optional leading
+execution policy and a trailing projection. The predicate and projection are
+applied once to each corresponding stencil element. The algorithm copies the
+payload from ``[first, last)`` into the two outputs, preserving relative order
+in each, and returns the payload end and both output ends. The stencil must
+contain at least as many elements as the payload. Neither output may overlap
+an input range or the other output. With an execution policy, the inputs and
+outputs must use at least forward iterators.
+
 |
 
 .. list-table:: Sorting Operations of header :ref:`public_api_header_hpx_algorithm`

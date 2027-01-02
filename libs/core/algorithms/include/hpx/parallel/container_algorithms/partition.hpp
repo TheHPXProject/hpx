@@ -1298,6 +1298,60 @@ namespace hpx::ranges {
                     HPX_FORWARD(ExPolicy, policy), first, last, dest_true,
                     dest_false, HPX_MOVE(pred), HPX_MOVE(proj)));
         }
+
+        /// Copies the payload range to two outputs according to the predicate
+        /// on the corresponding stencil elements, preserving order in both.
+        /// The stencil must have at least as many elements as the payload.
+        /// The input ranges must not overlap either output, and the outputs
+        /// must not overlap each other.
+        /// \param stencil The beginning of the separate stencil range.
+        /// \param proj Optional projection applied to the stencil elements.
+        /// \returns The payload end and the two output end iterators.
+        /// \complexity Exactly one predicate and projection call per element.
+        template <std::input_iterator InIter, std::sentinel_for<InIter> Sent,
+            std::input_iterator StencilIter, typename OutTrue,
+            typename OutFalse, typename Pred, typename Proj = hpx::identity>
+            requires std::indirectly_copyable<InIter, OutTrue> &&
+            std::indirectly_copyable<InIter, OutFalse> &&
+            parallel::traits::is_projected_v<Proj, StencilIter> &&
+            parallel::traits::is_indirect_callable_v<
+                hpx::execution::sequenced_policy, Pred,
+                parallel::traits::projected<Proj, StencilIter>>
+        static partition_copy_result<InIter, OutTrue, OutFalse> invoke_default(
+            InIter first, Sent last, StencilIter stencil, OutTrue dest_true,
+            OutFalse dest_false, Pred pred, Proj proj = Proj())
+        {
+            using result_type = hpx::tuple<InIter, OutTrue, OutFalse>;
+            return parallel::util::make_in_out_out_result(
+                parallel::detail::stencil_partition_copy<result_type>().call(
+                    hpx::execution::seq, first, last, stencil, dest_true,
+                    dest_false, HPX_MOVE(pred), HPX_MOVE(proj)));
+        }
+
+        /// Copies payload elements according to a separate stencil, using
+        /// \a policy to schedule classification and copying.
+        /// \returns The payload end and both output ends, or a policy result
+        /// carrying those iterators.
+        template <typename ExPolicy, std::forward_iterator InIter,
+            std::sentinel_for<InIter> Sent, std::forward_iterator StencilIter,
+            std::forward_iterator OutTrue, std::forward_iterator OutFalse,
+            typename Pred, typename Proj = hpx::identity>
+            requires hpx::is_execution_policy_v<ExPolicy> &&
+            std::indirectly_copyable<InIter, OutTrue> &&
+            std::indirectly_copyable<InIter, OutFalse> &&
+            parallel::traits::is_projected_v<Proj, StencilIter> &&
+            parallel::traits::is_indirect_callable_v<ExPolicy, Pred,
+                parallel::traits::projected<Proj, StencilIter>>
+        static decltype(auto) invoke_default(ExPolicy&& policy, InIter first,
+            Sent last, StencilIter stencil, OutTrue dest_true,
+            OutFalse dest_false, Pred pred, Proj proj = Proj())
+        {
+            using result_type = hpx::tuple<InIter, OutTrue, OutFalse>;
+            return parallel::util::make_in_out_out_result(
+                parallel::detail::stencil_partition_copy<result_type>().call(
+                    HPX_FORWARD(ExPolicy, policy), first, last, stencil,
+                    dest_true, dest_false, HPX_MOVE(pred), HPX_MOVE(proj)));
+        }
     } partition_copy{};
 }    // namespace hpx::ranges
 
