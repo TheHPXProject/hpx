@@ -18,7 +18,9 @@
 #include <hpx/config.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
+#include <ranges>
 #include <type_traits>
 #include <utility>
 #endif
@@ -139,6 +141,47 @@ namespace hpx::parallel {
             return transfer_<Algo>(HPX_FORWARD(ExPolicy, policy), first, last,
                 dest, is_segmented());
 #endif
+        }
+
+        template <typename R>
+        concept bounded_transfer_range =
+            std::ranges::random_access_range<R> && std::ranges::sized_range<R>;
+
+        template <typename Algo, typename ExPolicy, typename I, typename O>
+        decltype(auto) bounded_transfer(ExPolicy&& policy, I first, O dest,
+            std::iter_difference_t<I> size, std::iter_difference_t<O> capacity)
+        {
+            using difference_type =
+                std::common_type_t<std::iter_difference_t<I>,
+                    std::iter_difference_t<O>>;
+            auto const count = (std::min) (static_cast<difference_type>(size),
+                static_cast<difference_type>(capacity));
+            return transfer<Algo>(HPX_FORWARD(ExPolicy, policy), first,
+                first + static_cast<std::iter_difference_t<I>>(count), dest);
+        }
+
+        template <typename Algo, typename ExPolicy, typename R, typename Out>
+        decltype(auto) bounded_transfer_ranges(
+            ExPolicy&& policy, R&& input, Out&& output)
+        {
+            using result_type =
+                util::in_out_result<std::ranges::borrowed_iterator_t<R>,
+                    std::ranges::borrowed_iterator_t<Out>>;
+            auto result = bounded_transfer<Algo>(HPX_FORWARD(ExPolicy, policy),
+                std::ranges::begin(input), std::ranges::begin(output),
+                std::ranges::distance(input), std::ranges::distance(output));
+            if constexpr (std::ranges::borrowed_range<R> &&
+                std::ranges::borrowed_range<Out>)
+            {
+                return result;
+            }
+            else
+            {
+                return util::detail::convert_to_result(HPX_MOVE(result),
+                    [](util::in_out_result<std::ranges::iterator_t<R>,
+                        std::ranges::iterator_t<Out>>
+                            positions) -> result_type { return positions; });
+            }
         }
     }    // namespace detail
 }    // namespace hpx::parallel

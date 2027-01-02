@@ -19,6 +19,7 @@ set(tests
     any_of_range
     contains_range
     contains_subrange_range
+    bounded_copy_move_range
     copy_range
     copyn_range
     copyif_range

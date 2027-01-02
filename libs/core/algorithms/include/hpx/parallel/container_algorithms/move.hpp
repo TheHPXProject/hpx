@@ -191,6 +191,46 @@ namespace hpx { namespace ranges {
     move_result<std::ranges::iterator_t<Rng>, Iter2>
     move(Rng&& rng, Iter2 dest);
     // clang-format on
+    /// Move up to the shorter of the input and output sequences.
+    ///
+    /// \tparam ExPolicy Execution policy.
+    /// \tparam I Random-access input iterator.
+    /// \tparam S Sized sentinel for I.
+    /// \tparam O Random-access output iterator.
+    /// \tparam OutS Sized sentinel for O.
+    /// \param policy Execution policy for the transfer.
+    /// \param first First input element.
+    /// \param last End of the input.
+    /// \param dest First output position.
+    /// \param dest_last End of the output.
+    ///
+    /// \returns The input and output positions after the transfer. Task
+    /// policies return a future or, with a scheduler executor, a sender.
+    template <typename ExPolicy, std::random_access_iterator I,
+        std::sized_sentinel_for<I> S, std::random_access_iterator O,
+        std::sized_sentinel_for<O> OutS>
+    typename parallel::util::detail::algorithm_result<ExPolicy,
+        move_result<I, O>>::type
+    move(ExPolicy&& policy, I first, S last, O dest, OutS dest_last);
+
+    /// Move between sized random-access ranges.
+    ///
+    /// \tparam ExPolicy Execution policy.
+    /// \tparam R Sized random-access input range.
+    /// \tparam Out Sized random-access output range.
+    /// \param policy Execution policy for the transfer.
+    /// \param input Source range.
+    /// \param output Destination range. A C array bounds the transfer
+    ///               by its extent.
+    ///
+    /// \returns The input and output positions after the transfer. Task
+    /// policies return a future or, with a scheduler executor, a sender.
+    /// Keep the input and output storage alive until completion.
+    template <typename ExPolicy, typename R, typename Out>
+    typename parallel::util::detail::algorithm_result<ExPolicy,
+        move_result<std::ranges::borrowed_iterator_t<R>,
+            std::ranges::borrowed_iterator_t<Out>>>::type
+    move(ExPolicy&& policy, R&& input, Out&& output);
 }}    // namespace hpx::ranges
 
 #else    // DOXYGEN
@@ -244,17 +284,18 @@ namespace hpx::ranges {
             requires(
                 hpx::is_execution_policy_v<ExPolicy> &&
                 std::ranges::range<Rng> &&
-                hpx::traits::is_iterator_v<Iter2>
+                hpx::traits::is_iterator_v<std::decay_t<Iter2>> &&
+                !(parallel::detail::bounded_transfer_range<Rng> &&
+                    parallel::detail::bounded_transfer_range<Iter2>)
             )
         // clang-format on
-        static hpx::parallel::util::detail::algorithm_result_t<ExPolicy,
-            move_result<std::ranges::iterator_t<Rng>, Iter2>>
-        invoke_default(ExPolicy&& policy, Rng&& rng, Iter2 dest)
+        static decltype(auto) invoke_default(
+            ExPolicy&& policy, Rng&& rng, Iter2&& dest)
         {
             using iterator_type = std::ranges::iterator_t<Rng>;
 
-            return hpx::parallel::detail::transfer<
-                hpx::parallel::detail::move<iterator_type, Iter2>>(
+            return hpx::parallel::detail::transfer<hpx::parallel::detail::move<
+                iterator_type, std::decay_t<Iter2>>>(
                 HPX_FORWARD(ExPolicy, policy), hpx::util::begin(rng),
                 hpx::util::end(rng), dest);
         }
@@ -290,6 +331,34 @@ namespace hpx::ranges {
                 hpx::parallel::detail::move<iterator_type, Iter2>>(
                 hpx::execution::seq, hpx::util::begin(rng), hpx::util::end(rng),
                 dest);
+        }
+
+        template <typename ExPolicy, std::random_access_iterator I,
+            std::sized_sentinel_for<I> S, std::random_access_iterator O,
+            std::sized_sentinel_for<O> OutS>
+            requires hpx::is_execution_policy_v<ExPolicy> &&
+            std::indirectly_movable<I, O>
+        static decltype(auto) invoke_default(
+            ExPolicy&& policy, I first, S last, O dest, OutS dest_last)
+        {
+            return parallel::detail::bounded_transfer<
+                parallel::detail::move<I, O>>(HPX_FORWARD(ExPolicy, policy),
+                first, dest, last - first, dest_last - dest);
+        }
+
+        template <typename ExPolicy, parallel::detail::bounded_transfer_range R,
+            parallel::detail::bounded_transfer_range Out>
+            requires hpx::is_execution_policy_v<ExPolicy> &&
+            std::indirectly_movable<std::ranges::iterator_t<R>,
+                std::ranges::iterator_t<Out>>
+        static decltype(auto) invoke_default(
+            ExPolicy&& policy, R&& input, Out&& output)
+        {
+            using algorithm = parallel::detail::move<std::ranges::iterator_t<R>,
+                std::ranges::iterator_t<Out>>;
+            return parallel::detail::bounded_transfer_ranges<algorithm>(
+                HPX_FORWARD(ExPolicy, policy), HPX_FORWARD(R, input),
+                HPX_FORWARD(Out, output));
         }
     } move{};
 }    // namespace hpx::ranges
