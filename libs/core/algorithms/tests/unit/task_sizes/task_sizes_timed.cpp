@@ -471,6 +471,19 @@ namespace {
 
         exd::set_memory_rates({{std::size_t(32000), 64}, {any_footprint, 4}});
 
+        // a bound function that moves 16 bytes and touches 8: 0.25 ns at 64
+        // bytes per ns, one core (with its time alone, 1 ns, two)
+        check_split(
+            [&](auto& policy) {
+                hpx::for_each(policy, c.begin(), c.end(),
+                    hpx::bind(hpx::threads::detail::with_task_size(
+                                  [](double& d, double value) { d *= value; },
+                                  utd::memory_task_size(16, 8)),
+                        hpx::placeholders::_1, 1.0));
+            },
+            1, count);
+        HPX_TEST_EQ(c[0], 1.0);
+
         // a negation in place: 16 bytes moved per element (64 KB), 8 touched
         // (32 KB), 0.125 ns at 64 bytes per ns, one core
         check_split(
@@ -657,6 +670,15 @@ namespace {
                 [](double& d) { d = 1.0; }, timing));
         HPX_TEST_EQ(body.cores, (std::min) (std::size_t(2), available));
         HPX_TEST_EQ(c[size - 1], 1.0);
+
+        // and through a bound function
+        body = recorded();
+        hpx::for_each(body_policy, c.begin(), c.end(),
+            hpx::bind(hpx::threads::detail::with_task_size(
+                          [](double& d, double value) { d = value; }, timing),
+                hpx::placeholders::_1, 1.5));
+        HPX_TEST_EQ(body.cores, (std::min) (std::size_t(2), available));
+        HPX_TEST_EQ(c[size - 1], 1.5);
 
         body = recorded();
         hpx::experimental::for_loop(body_policy, std::size_t(0), size,
