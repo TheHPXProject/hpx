@@ -11,10 +11,13 @@
 // hpx::thread give the thread the stack size of the function as well, over
 // the one of the policy, but a function that needs no stack doesn't make their
 // threads stackless: they run code of their own after the function, which may
-// suspend.
+// suspend. hpx::async does the same, as setting the future's value can run
+// continuations, but an executor that says nostack still makes its thread
+// stackless.
 
 #include <hpx/execution.hpp>
 #include <hpx/functional.hpp>
+#include <hpx/future.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/runtime_local.hpp>
 #include <hpx/modules/testing.hpp>
@@ -229,11 +232,89 @@ void test_thread()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+void test_async()
+{
+    HPX_TEST_EQ(hpx::async(hpx::large_stack(&stack_size_here)).get(),
+        expected(thread_stacksize::large));
+    HPX_TEST_EQ(hpx::async(&stack_size_here).get(),
+        expected(thread_stacksize::default_));
+
+    // setting the future's value can run continuations that may suspend, so
+    // a function that needs no stack runs on a stack all the same
+    HPX_TEST_EQ(hpx::async(hpx::no_stack(&stack_size_here)).get(),
+        expected(thread_stacksize::default_));
+
+    // the stack size of the function wins over the one of the executor
+    hpx::execution::parallel_executor small_exec(thread_stacksize::small_);
+    HPX_TEST_EQ(hpx::async(small_exec, hpx::huge_stack(&stack_size_here)).get(),
+        expected(thread_stacksize::huge));
+    HPX_TEST_EQ(hpx::async(small_exec, &stack_size_here).get(),
+        expected(thread_stacksize::small_));
+
+    // an executor that says nostack still makes the thread stackless, for
+    // functions with and without a stack size of their own, but not over a
+    // stack size the function needs
+    hpx::execution::parallel_executor nostack_exec(thread_stacksize::nostack);
+    HPX_TEST_EQ(hpx::async(nostack_exec, &stack_size_here).get(),
+        expected(thread_stacksize::nostack));
+    HPX_TEST_EQ(hpx::async(nostack_exec, hpx::no_stack(&stack_size_here)).get(),
+        expected(thread_stacksize::nostack));
+    HPX_TEST_EQ(
+        hpx::async(nostack_exec, hpx::large_stack(&stack_size_here)).get(),
+        expected(thread_stacksize::large));
+
+    // with arguments, bound by deferred_call, and with the fork policy
+    HPX_TEST_EQ(
+        hpx::async(
+            hpx::large_stack([](int i) { return stack_size_here() + i; }), 1)
+            .get(),
+        expected(thread_stacksize::large) + 1);
+    hpx::execution::parallel_executor fork_exec(hpx::launch::fork);
+    HPX_TEST_EQ(hpx::async(fork_exec, hpx::large_stack(&stack_size_here)).get(),
+        expected(thread_stacksize::large));
+
+    // The run_as_child hint creates the thread suspended, so that a parent
+    // waiting on the future in get() can run it directly, on the parent's own
+    // thread and stack (see stackless_direct_execution_7708). The thread gets
+    // its stack size where it is created, which is what it runs with as a
+    // thread of its own: waiting without get(), by polling as for post, lets
+    // it run that way.
+    hpx::threads::thread_schedule_hint child_hint;
+    child_hint.runs_as_child_mode(
+        hpx::threads::thread_execution_hint::run_as_child);
+    auto const child_exec = hpx::execution::experimental::with_hint(
+        hpx::execution::parallel_executor(), child_hint);
+    auto const nostack_child_exec = hpx::execution::experimental::with_hint(
+        hpx::execution::parallel_executor(thread_stacksize::nostack),
+        child_hint);
+
+    hpx::future<void> child;
+    auto const async_on = [&child](auto const& exec) {
+        return
+            [&child, &exec](auto f) { child = hpx::async(exec, std::move(f)); };
+    };
+
+    HPX_TEST_EQ(posted_stack_size(large_stack, async_on(child_exec)),
+        expected(thread_stacksize::large));
+    child.get();
+
+    // a function that needs no stack runs on a stack there as well, and an
+    // executor that says nostack still runs the child stackless
+    HPX_TEST_EQ(posted_stack_size(no_stack, async_on(child_exec)),
+        expected(thread_stacksize::default_));
+    child.get();
+    HPX_TEST_EQ(posted_stack_size(plain, async_on(nostack_child_exec)),
+        expected(thread_stacksize::nostack));
+    child.get();
+}
+
+///////////////////////////////////////////////////////////////////////////////
 int hpx_main()
 {
     test_post();
     test_run_as_hpx_thread();
     test_thread();
+    test_async();
 
     return hpx::local::finalize();
 }

@@ -123,6 +123,14 @@ namespace hpx::lcos::local {
                 }
                 threads::detail::set_task_size(hint, f_);
 
+                // and its stack size, but the thread also sets the future's
+                // value, which can run continuations inline that may suspend,
+                // so a function that needs no stack doesn't make it stackless;
+                // a policy or an executor that says nostack still does
+                auto const stacksize =
+                    threads::detail::set_stack_size_except_nostack(
+                        policy.stacksize(), f_);
+
                 hpx::intrusive_ptr<base_type> this_(this);
                 if (policy == launch::fork)
                 {
@@ -137,7 +145,7 @@ namespace hpx::lcos::local {
                             hint.placement_mode(), hint.runs_as_child_mode(),
                             hpx::threads::thread_sharing_hint::none,
                             hint.task_size()),
-                        policy.stacksize(),
+                        stacksize,
                         threads::thread_schedule_state::pending_do_not_schedule,
                         true);
 
@@ -169,7 +177,7 @@ namespace hpx::lcos::local {
                         threads::make_thread_function_nullary(
                             &base_type::run_impl, std::move(this_)),
                         threads::thread_description(f_, annotation),
-                        policy.priority(), hint, policy.stacksize(),
+                        policy.priority(), hint, stacksize,
                         threads::thread_schedule_state::suspended, true);
 
                     HPX_ASSERT(this->runs_child_ == threads::invalid_thread_id);
@@ -198,7 +206,7 @@ namespace hpx::lcos::local {
                     threads::make_thread_function_nullary(
                         &base_type::run_impl, HPX_MOVE(this_)),
                     threads::thread_description(f_, annotation),
-                    policy.priority(), hint, policy.stacksize(),
+                    policy.priority(), hint, stacksize,
                     threads::thread_schedule_state::pending);
 
                 return threads::register_work(data, pool, ec);

@@ -189,23 +189,32 @@ namespace hpx::threads::detail {
     }
 
     // As set_stack_size, for a thread that runs code of its own after f, which
-    // may suspend (for instance taking a lock or setting a future's value that
-    // runs continuations). A function that needs no stack promises only that
-    // f doesn't suspend, so it doesn't make such a thread stackless: the thread
-    // keeps stack_size then. Every other stack size of f wins as before. The
+    // may suspend (for instance setting a future's value that runs
+    // continuations). A function that needs no stack promises only that f
+    // doesn't suspend, so it doesn't make such a thread stackless: the thread
+    // keeps stack_size then, nostack included, as whoever gave stack_size (a
+    // launch policy or an executor) knows what runs on the thread. Every other
+    // stack size of f wins as before.
+    HPX_CXX_CORE_EXPORT template <typename F>
+    [[nodiscard]] constexpr thread_stacksize set_stack_size_except_nostack(
+        thread_stacksize const stack_size, F const& f) noexcept
+    {
+        thread_stacksize const s = traits::get_stack_size<F>::call(f);
+        return s != thread_stacksize::unknown &&
+                s != thread_stacksize::nostack ?
+            s :
+            stack_size;
+    }
+
+    // As set_stack_size_except_nostack, for a thread whose own code after f
+    // may suspend however it was launched (for instance taking a lock). The
     // thread needs a stack whatever stack_size says, so nostack given for it
     // (for instance by a launch policy) becomes the default stack size.
     HPX_CXX_CORE_EXPORT template <typename F>
     [[nodiscard]] constexpr thread_stacksize set_stack_size_keep_stack(
         thread_stacksize const stack_size, F const& f) noexcept
     {
-        thread_stacksize const s = traits::get_stack_size<F>::call(f);
-        if (s != thread_stacksize::unknown && s != thread_stacksize::nostack)
-        {
-            return s;
-        }
-        return stack_size != thread_stacksize::nostack ?
-            stack_size :
-            thread_stacksize::default_;
+        thread_stacksize const s = set_stack_size_except_nostack(stack_size, f);
+        return s != thread_stacksize::nostack ? s : thread_stacksize::default_;
     }
 }    // namespace hpx::threads::detail
