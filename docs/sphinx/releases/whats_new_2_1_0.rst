@@ -20,6 +20,15 @@ Their ``hpx::ranges`` counterparts accept iterator/sentinel pairs or ranges,
 with optional comparators and projections. The range overloads return a
 ``std::ranges::dangling`` result for non-borrowed temporary ranges.
 
+Segmented ``swap_ranges``
+=========================
+
+``hpx::swap_ranges`` and ``hpx::ranges::swap_ranges`` now exchange values
+between segmented iterators, including ``partitioned_vector`` iterators on
+different localities. The overloads support ordinary ``seq`` and ``par``
+policies and their task variants. Cross-locality exchanges transfer bounded
+chunks rather than individual elements (:hpx-issue:`1338`).
+
 Modules in other repositories
 =============================
 
