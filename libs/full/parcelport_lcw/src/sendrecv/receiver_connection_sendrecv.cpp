@@ -243,22 +243,7 @@ namespace hpx::parcelset::policies::lcw {
             if (parcels_.empty())
             {
                 dropped_zero_copy_ = true;
-                chunk_buffers_.clear();
-                chunk_buffers_.resize(num_zero_copy_chunks);
-                std::size_t zc = 0;
-                for (auto& c : buffer.chunks_)
-                {
-                    if (c.type_ == serialization::chunk_type::chunk_type_index)
-                    {
-                        continue;
-                    }
-                    std::size_t const chunk_size = static_cast<std::size_t>(
-                        buffer.transmission_chunks_[zc].second);
-                    chunk_buffers_[zc].resize(chunk_size);
-                    c = serialization::create_pointer_chunk(
-                        chunk_buffers_[zc].data(), chunk_size);
-                    ++zc;
-                }
+                prepare_zero_copy_scratch_buffers(buffer, chunk_buffers_);
             }
         }
 

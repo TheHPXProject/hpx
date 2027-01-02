@@ -655,6 +655,34 @@ namespace hpx::parcelset {
     {
         return decode_message_zero_copy(parcelport, buffer, 0, num_thread);
     }
+
+    // After a failed zero-copy decode the published chunk addresses are
+    // null. Point each zero-copy chunk at a scratch buffer so the
+    // parcelport can still receive the remaining bytes and drop the
+    // message.
+    HPX_CXX_EXPORT template <typename Buffer, typename ChunkBuffers>
+    void prepare_zero_copy_scratch_buffers(
+        Buffer& buffer, ChunkBuffers& chunk_buffers)
+    {
+        auto const num_zero_copy_chunks =
+            static_cast<std::size_t>(buffer.num_chunks_.first);
+        chunk_buffers.clear();
+        chunk_buffers.resize(num_zero_copy_chunks);
+        std::size_t zc = 0;
+        for (serialization::serialization_chunk& c : buffer.chunks_)
+        {
+            if (c.type_ == serialization::chunk_type::chunk_type_index)
+            {
+                continue;
+            }
+            auto const chunk_size = static_cast<std::size_t>(
+                buffer.transmission_chunks_[zc].second);
+            chunk_buffers[zc].resize(chunk_size);
+            c = serialization::create_pointer_chunk(
+                chunk_buffers[zc].data(), chunk_size);
+            ++zc;
+        }
+    }
 }    // namespace hpx::parcelset
 
 #include <hpx/config/warnings_suffix.hpp>

@@ -49,6 +49,12 @@ struct recording_parcelport
     {
         return false;
     }
+
+    void add_received_data(hpx::parcelset::data_point const&) {}
+
+#if defined(HPX_HAVE_PARCELPORT_ACTION_COUNTERS)
+    void add_received_data(char const*, hpx::parcelset::data_point const&) {}
+#endif
 };
 
 constexpr std::size_t chunk_bytes = 10000;
@@ -135,13 +141,16 @@ void test_failed_decode_clears_chunk_addresses()
     auto parcels = hpx::parcelset::decode_parcels_zero_copy(pp, buffer);
     HPX_TEST(parcels.empty());
 
+    std::size_t cleared = 0;
     for (auto const& chunk : buffer.chunks_)
     {
         if (chunk.type_ != hpx::serialization::chunk_type::chunk_type_index)
         {
             HPX_TEST(chunk.data() == nullptr);
+            ++cleared;
         }
     }
+    HPX_TEST_EQ(cleared, std::size_t(2));
 }
 
 int main(int argc, char* argv[])
