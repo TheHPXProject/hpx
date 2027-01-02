@@ -1299,28 +1299,40 @@ namespace hpx::parcelset {
         {
             return [p, f](std::error_code const& ec,
                        parcelset::parcel const& routed) {
-                f(ec, ec ? p : routed);
+                if (ec)
+                {
+                    p.set_send_error(routed.send_error());
+                    f(ec, p);
+                    return;
+                }
+                f(ec, routed);
             };
         }
 
         // Report the error of a send that nobody handles (std::cerr, and the
-        // log), with the information default_write_handler would have thrown.
+        // log): the exception that kept the parcel from being sent, or if there
+        // is none, what default_write_handler would have thrown.
         void report_unhandled_send_error(
             std::error_code const& ec, parcel const& p) noexcept
         {
             hpx::detail::try_catch_exception_ptr(
                 [&] {
+                    std::exception_ptr const send_error = p.send_error();
+
                     // the parcel goes into the auxinfo of the exception, as
                     // default_write_handler would have it
-                    detail::report_and_log_error(
-                        hpx::detail::get_exception(hpx::exception(ec),
-                            "parcelhandler::invoke_if_not_default_handler",
-                            __FILE__, __LINE__, parcelset::dump_parcel(p)),
+                    detail::report_and_log_error(send_error ?
+                            send_error :
+                            hpx::detail::get_exception(hpx::exception(ec),
+                                "parcelhandler::invoke_if_not_default_handler",
+                                __FILE__, __LINE__, parcelset::dump_parcel(p)),
                         [&] {
                             return hpx::util::format(
                                 "parcelhandler: sending a parcel failed, and "
                                 "the error wasn't handled: {}, {}",
-                                ec.message(), parcelset::dump_parcel(p));
+                                send_error ? hpx::get_error_what(send_error) :
+                                             ec.message(),
+                                parcelset::dump_parcel(p));
                         });
                 },
                 [&](std::exception_ptr const& ep) {
@@ -1566,6 +1578,9 @@ namespace hpx::parcelset {
     {
         HPX_ASSERT(is_networking_enabled_);
 
+        // the parcel may hold the error of an earlier attempt to send it
+        p.set_send_error(nullptr);
+
         // Nothing here throws: whatever goes wrong before the parcel is handed
         // on is reported through its handler, as the parcelports and the
         // message handlers do once they have it.
@@ -1733,6 +1748,12 @@ namespace hpx::parcelset {
     {
         HPX_ASSERT(is_networking_enabled_);
         HPX_ASSERT(parcels.size() == handlers.size());
+
+        // as in put_parcel_impl
+        for (auto const& p : parcels)
+        {
+            p.set_send_error(nullptr);
+        }
 
         // As put_parcel_impl: nothing here throws, the parcels get their
         // errors through their handlers. Until the loop below takes them one

@@ -1025,17 +1025,19 @@ namespace {
 
         close_gate();
 
-        // The handler gets a std::error_code, the text of the exception is
-        // lost. It has to be called exactly once.
+        // The parcel holds the exception. The handler has to be called
+        // exactly once.
         int calls = 0;
         bool failed = false;
         hpx::parcelset::detail::parcel_await_apply(
             make_action_parcel<check_failing_action>(
                 &check_failing, delayed_data{65536, 7, {}}, failing_argument{}),
             [&calls, &failed](
-                std::error_code const& ec, hpx::parcelset::parcel const&) {
+                std::error_code const& ec, hpx::parcelset::parcel const& p) {
                 ++calls;
-                failed = static_cast<bool>(ec);
+                failed = ec &&
+                    hpx::get_error_what(p.send_error())
+                            .find("failing_argument") != std::string::npos;
             },
             archive_flags(true),
             [](hpx::parcelset::parcel&&, hpx::parcelset::write_handler_type&&) {

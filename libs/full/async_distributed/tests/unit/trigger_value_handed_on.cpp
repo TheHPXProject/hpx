@@ -10,11 +10,11 @@
 // once:
 //  - a continuation callback that throws completes the future of
 //    hpx::async_continue with that exception,
-//  - a result that fails to serialize completes the future with an error (the
-//    parcel layer reports it through the write handler of the result's
-//    parcel, as a std::error_code: the text of the exception is lost). The
-//    same holds for a set_value action posted directly, and for a value sent
-//    with a continuation: the LCO of the continuation gets the error as well,
+//  - a result that fails to serialize completes the future with the exception
+//    the serialization threw (the parcel layer reports it through the write
+//    handler of the result's parcel). The same holds for a set_value action
+//    posted directly, and for a value sent with a continuation: the LCO of
+//    the continuation gets the exception as well,
 //  - a direct action run here with a continuation without destination passes
 //    the failure to forward its exception on to the caller.
 // A continuation of a derived type delivers the value as well.
@@ -33,11 +33,13 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <type_traits>
 #include <vector>
 
@@ -278,7 +280,7 @@ void set_unserializable(hpx::id_type const& lco, hpx::id_type const& cont)
 }
 HPX_PLAIN_ACTION(set_unserializable, set_unserializable_action)
 
-// The future must hold an error.
+// The future must hold the exception the serialization threw.
 template <typename T>
 void check_send_error(hpx::future<T>& f)
 {
@@ -289,18 +291,16 @@ void check_send_error(hpx::future<T>& f)
         return;
     }
 
-    // the error comes from the write handler of the result's parcel, which
-    // gets a std::error_code only
-    bool caught = false;
+    std::string what;
     try
     {
         f.get();
     }
-    catch (hpx::exception const&)
+    catch (std::exception const& e)
     {
-        caught = true;
+        what = e.what();
     }
-    HPX_TEST(caught);
+    HPX_TEST_MSG(what.find("failing_value") != std::string::npos, what);
 }
 
 template <typename Action>
@@ -331,6 +331,40 @@ void test_value_with_continuation_serialization_fails(hpx::id_type const& there)
     // both are waited for, both get the error
     check_send_error(f);
     check_send_error(f_cont);
+}
+
+// An argument that fails to serialize: the call isn't sent.
+void take_unserializable(failing_value) {}
+HPX_PLAIN_ACTION(take_unserializable, take_unserializable_action)
+
+void test_argument_serialization_fails(hpx::id_type const& there)
+{
+    hpx::future<void> f =
+        hpx::async<take_unserializable_action>(there, failing_value{});
+    check_send_error(f);
+
+    // the callback of the call finds the exception in the parcel
+    hpx::promise<std::exception_ptr> p;
+    hpx::future<std::exception_ptr> f_error = p.get_future();
+    f = hpx::async_cb<take_unserializable_action>(
+        there,
+        [&p](std::error_code const& ec, hpx::parcelset::parcel const& parcel) {
+            HPX_TEST(ec);
+            p.set_value(parcel.send_error());
+        },
+        failing_value{});
+    check_send_error(f);
+
+    if (f_error.wait_for(std::chrono::seconds(10)) != hpx::future_status::ready)
+    {
+        // The callback may still run and use the promise: report the failure
+        // and leave.
+        HPX_TEST_MSG(false, "the callback wasn't called");
+        hpx::util::report_errors();
+        std::exit(1);
+    }
+    HPX_TEST(hpx::get_error_what(f_error.get()).find("failing_value") !=
+        std::string::npos);
 }
 
 // The LCO gets the error exactly once, and no value.
@@ -451,6 +485,7 @@ int hpx_main()
     test_result_serialization_fails<produce_unserializable_action>(there);
     test_result_serialization_fails<produce_unserializable_direct_action>(
         there);
+    test_argument_serialization_fails(there);
     test_posted_value_serialization_fails(there);
     test_error_arrives_once(there);
     test_value_with_continuation_serialization_fails(there);
