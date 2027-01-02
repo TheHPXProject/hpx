@@ -16,6 +16,7 @@ import re
 
 BLOCKS = [' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉', '█']
 SPARKS = [' ', '▂', '▃', '▄', '▅', '▆', '▇', '█']
+NEW_RUN = object()
 
 def clear_screen():
     print("\033[2J\033[H", end="")
@@ -142,7 +143,7 @@ def read_counters(stream):
 
     Yields (sequence number, [(counter name, value), ...], complete), where
     complete tells that no other counters follow for this sequence number.
-    Yields None if the values so far were no counters and have to be dropped.
+    Yields None to discard guessed values and NEW_RUN between full CSV runs.
 
     Other lines are the application's own output and are skipped, as are
     values that aren't a (finite) number.
@@ -201,10 +202,11 @@ def read_counters(stream):
             last_text = fields
             # full counter names can't be anything else than a new header
             if all(f.startswith('/') and '{' in f for f in fields):
-                if guessed:
+                # HPX appends to the file and prints the header once per run.
+                if header and not is_text:
+                    yield None if guessed else NEW_RUN
                     guessed = False
                     row_num = 0
-                    yield None
                 header = fields
             continue
 
@@ -229,6 +231,7 @@ def main():
     history_dict = collections.defaultdict(lambda: collections.deque(maxlen=10))
     ema_dict = {}
     current_sequence = -1
+    matched_earlier_run = False
 
     ALPHA = 0.4 # Smoothing factor for EMA
 
@@ -245,7 +248,13 @@ def main():
     try:
         drawn = True  # whether the values of current_sequence are on screen
         for sample in read_counters(stream):
-            if sample is None:
+            if sample is None or sample is NEW_RUN:
+                # The next run may have no values that pass the filter.
+                if history_dict:
+                    if sample is NEW_RUN:
+                        matched_earlier_run = True
+                    clear_screen()
+                    sys.stdout.flush()
                 history_dict.clear()
                 ema_dict.clear()
                 current_sequence = -1
@@ -283,7 +292,7 @@ def main():
         # Final render when stream closes
         if not drawn:
             render_dashboard(history_dict, ema_dict, current_sequence)
-        if current_sequence != -1:
+        if matched_earlier_run or history_dict:
             print("\n\033[92m[DONE] Replay or Live Stream completed.\033[0m")
         else:
             print("No counter values found that match the filter.")
