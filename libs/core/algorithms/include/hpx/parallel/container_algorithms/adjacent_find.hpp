@@ -357,8 +357,8 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::adjacent_find<iterator_type,
                 iterator_type>()
-                .call(hpx::execution::seq, std::begin(rng), std::end(rng),
-                    HPX_MOVE(pred), HPX_MOVE(proj));
+                .call(hpx::execution::seq, std::ranges::begin(rng),
+                    std::ranges::end(rng), HPX_MOVE(pred), HPX_MOVE(proj));
         }
 
         template <typename ExPolicy, typename Rng,
@@ -389,8 +389,8 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::adjacent_find<iterator_type,
                 iterator_type>()
-                .call(HPX_FORWARD(ExPolicy, policy), std::begin(rng),
-                    std::end(rng), HPX_FORWARD(Pred, pred),
+                .call(HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng),
+                    std::ranges::end(rng), HPX_FORWARD(Pred, pred),
                     HPX_FORWARD(Proj, proj));
         }
     } adjacent_find{};

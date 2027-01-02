@@ -89,8 +89,32 @@ void test_adjacent_find()
     test_adjacent_find_async(par(task), IteratorTag());
 }
 
+struct adl_range
+{
+    int values[4];
+
+    friend int const* begin(adl_range const& r)
+    {
+        return std::begin(r.values);
+    }
+
+    friend int const* end(adl_range const& r)
+    {
+        return std::end(r.values);
+    }
+};
+
+void test_adjacent_find_adl()
+{
+    adl_range const r{{1, 2, 2, 3}};
+    auto const expected = std::begin(r.values) + 1;
+    HPX_TEST(hpx::ranges::adjacent_find(r) == expected);
+    HPX_TEST(hpx::ranges::adjacent_find(hpx::execution::par, r) == expected);
+}
+
 void adjacent_find_test()
 {
+    test_adjacent_find_adl();
     test_adjacent_find<std::random_access_iterator_tag>();
     test_adjacent_find<std::forward_iterator_tag>();
 }
