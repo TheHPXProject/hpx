@@ -10,6 +10,7 @@
 #include <hpx/modules/testing.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -174,6 +175,89 @@ void test_arguments(ExPolicy const&... policy)
         exclusive5);
 }
 
+// op is only called for the values of one group, and an exclusive scan doesn't
+// need the last value of a group
+template <typename ExPolicy>
+void test_calls(ExPolicy const& policy, std::size_t const max_group)
+{
+    namespace ex = hpx::experimental;
+
+    constexpr std::size_t n = 10007;
+    constexpr int init = 0;
+    constexpr int last_value = 1000000;
+
+    // each value is the number of its group, starting from 1
+    std::vector<int> keys;
+    while (keys.size() != n)
+    {
+        keys.insert(keys.end(),
+            (std::min) (n - keys.size(), 1 + gen() % max_group),
+            keys.empty() ? 1 : keys.back() + 1);
+    }
+
+    std::atomic<std::size_t> wrong_calls(0);
+    auto const op = [&](int const lhs, int const rhs) {
+        if ((lhs != init && lhs != rhs) || rhs == last_value)
+            ++wrong_calls;
+        return rhs;
+    };
+
+    std::vector<int> dest(n);
+    ex::inclusive_scan_by_key(policy, keys.begin(), keys.end(), keys.begin(),
+        dest.begin(), std::equal_to<>(), op);
+    HPX_TEST_EQ(wrong_calls.load(), static_cast<std::size_t>(0));
+    HPX_TEST(dest == keys);
+
+    std::vector<int> values = keys;
+    std::vector<int> expect = keys;
+    for (std::size_t i = 0; i != n; ++i)
+    {
+        if (i == 0 || keys[i - 1] != keys[i])
+            expect[i] = init;
+        if (i + 1 == n || keys[i] != keys[i + 1])
+            values[i] = last_value;
+    }
+    ex::exclusive_scan_by_key(policy, keys.begin(), keys.end(), values.begin(),
+        dest.begin(), init, std::equal_to<>(), op);
+    HPX_TEST_EQ(wrong_calls.load(), static_cast<std::size_t>(0));
+    HPX_TEST(dest == expect);
+}
+
+// the elements of a std::vector<bool> share memory
+template <typename ExPolicy>
+void test_vector_bool(ExPolicy const& policy)
+{
+    namespace ex = hpx::experimental;
+
+    constexpr std::size_t n = 100003;
+    auto const keys = make_keys<int>(n, 3);
+    std::vector<int> values(n);
+    std::ranges::generate(values, [] { return static_cast<int>(gen() % 2); });
+
+    auto const as_bools = [](std::vector<int> const& v) {
+        return std::vector<bool>(v.begin(), v.end());
+    };
+    int const init = 0;
+    std::plus<> const op;
+    auto const inclusive =
+        as_bools(expected<int, int>(keys, values, nullptr, op));
+    auto const exclusive =
+        as_bools(expected<int, int>(keys, values, &init, op));
+
+    for (int i = 0; i != 10; ++i)
+    {
+        std::vector<bool> dest(n);
+        ex::inclusive_scan_by_key(
+            policy, keys.begin(), keys.end(), values.begin(), dest.begin());
+        HPX_TEST(dest == inclusive);
+
+        dest.assign(n, false);
+        ex::exclusive_scan_by_key(policy, keys.begin(), keys.end(),
+            values.begin(), dest.begin(), init);
+        HPX_TEST(dest == exclusive);
+    }
+}
+
 template <typename ExPolicy>
 void test_policy(ExPolicy const& policy)
 {
@@ -214,7 +298,18 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_policy(par.on(parallel_executor()));
     test_policy(par(task));
     // many small chunks
-    test_policy(par.with(hpx::execution::experimental::static_chunk_size(7)));
+    auto const small_chunks =
+        par.with(hpx::execution::experimental::static_chunk_size(7));
+    test_policy(small_chunks);
+
+    for (std::size_t const max_group : {1, 3, 1000})
+    {
+        test_calls(seq, max_group);
+        test_calls(par, max_group);
+        test_calls(small_chunks, max_group);
+    }
+    test_vector_bool(par);
+    test_vector_bool(small_chunks);
 
     return hpx::local::finalize();
 }

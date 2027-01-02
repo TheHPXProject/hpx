@@ -165,6 +165,12 @@ namespace hpx::parallel::detail {
         using sum_type = scan_by_key_sum<T>;
         using key_type = hpx::traits::iter_value_t<Keys>;
 
+        // Whether op adds numbers. Adding -0.0 (0 for integers) doesn't change
+        // any of them, 0.0 would change -0.0.
+        static constexpr bool adds_numbers = std::is_arithmetic_v<T> &&
+            hpx::traits::binary_operation_of_v<Op, T> ==
+                hpx::traits::binary_operation::plus;
+
         Keys keys;
         Values values;
         Dest dest;
@@ -229,7 +235,7 @@ namespace hpx::parallel::detail {
             std::size_t const last = first + size;
             bool const ends_group =
                 last == count || !HPX_INVOKE(comp, keys[last - 1], keys[last]);
-            T sum = scan(first, size, start);
+            T sum = scan(first, size, start, !ends_group);
             if (ends_group)
             {
                 return {};
@@ -239,8 +245,9 @@ namespace hpx::parallel::detail {
 
         // Step 3: scan the chunk from the sum of the chunks before it. Doesn't
         // read the keys of other chunks, which may have been overwritten.
+        // Returns the sum for the next chunk if the last group goes on there.
         T scan(std::size_t const first, std::size_t const size,
-            sum_type const& start)
+            sum_type const& start, bool const goes_on = false)
         {
             std::size_t const last = first + size;
             std::size_t i = first;
@@ -261,43 +268,58 @@ namespace hpx::parallel::detail {
             while (true)
             {
                 dest[i] = sum;
-                if constexpr (Exclusive)
-                {
-                    sum = T(HPX_INVOKE(op, HPX_MOVE(sum), HPX_MOVE(value)));
-                }
                 if (++i == last)
                 {
+                    if constexpr (Exclusive)
+                    {
+                        if (goes_on)
+                        {
+                            return T(
+                                HPX_INVOKE(op, HPX_MOVE(sum), HPX_MOVE(value)));
+                        }
+                    }
                     return sum;
                 }
 
                 key_type next = keys[i];
-                value = values[i];
+                T next_value = values[i];
                 bool const same = HPX_INVOKE(comp, key, next);
                 key = HPX_MOVE(next);
+                sum = next_sum(same, HPX_MOVE(sum), value, next_value);
+                value = HPX_MOVE(next_value);
+            }
+        }
 
-                // The ends of short groups can't be predicted: no branch where
-                // the sum costs nothing.
-                if constexpr (Exclusive && std::is_arithmetic_v<T>)
+    private:
+        // The sum for the next element, same tells whether it is in the group of
+        // the current one. op is not called for values of different groups.
+        T next_sum(bool const same, T sum, [[maybe_unused]] T& value,
+            [[maybe_unused]] T const& next_value)
+        {
+            if constexpr (adds_numbers)
+            {
+                // The ends of short groups can't be predicted: no branch.
+                constexpr T nothing = static_cast<T>(-0.0);
+                if constexpr (Exclusive)
                 {
-                    sum = same ? sum : init;
-                }
-                else if constexpr (Exclusive)
-                {
-                    if (!same)
-                    {
-                        sum = init;
-                    }
-                }
-                else if constexpr (std::is_arithmetic_v<T>)
-                {
-                    T const next_sum = T(HPX_INVOKE(op, sum, value));
-                    sum = same ? next_sum : value;
+                    return T(HPX_INVOKE(
+                        op, same ? sum : init, same ? value : nothing));
                 }
                 else
                 {
-                    sum =
-                        same ? T(HPX_INVOKE(op, HPX_MOVE(sum), value)) : value;
+                    return T(HPX_INVOKE(op, same ? sum : nothing, next_value));
                 }
+            }
+            else if constexpr (Exclusive)
+            {
+                return same ?
+                    T(HPX_INVOKE(op, HPX_MOVE(sum), HPX_MOVE(value))) :
+                    init;
+            }
+            else
+            {
+                return same ? T(HPX_INVOKE(op, HPX_MOVE(sum), next_value)) :
+                              next_value;
             }
         }
     };
@@ -334,6 +356,8 @@ namespace hpx::parallel::detail {
     template <typename Dest, bool Exclusive>
     struct scan_by_key : public algorithm<scan_by_key<Dest, Exclusive>, Dest>
     {
+        static constexpr written_elements writes = written_elements::result;
+
         constexpr scan_by_key() noexcept
           : algorithm<scan_by_key, Dest>("scan_by_key")
         {
