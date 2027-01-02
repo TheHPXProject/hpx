@@ -87,6 +87,12 @@ $libs = @(
     'dbghelp.lib'
 ) -join ' '
 
+# Unlike HPX module libraries, the static Tracy client has no auto-link
+# directive. A Tracy-enabled static install needs it on the raw link line.
+if (Test-Path (Join-Path $Prefix 'lib\TracyClient.lib')) {
+    $libs += ' TracyClient.lib'
+}
+
 # The install puts the hwloc DLL into bin.
 $env:PATH = "$Prefix\bin;$env:PATH"
 
