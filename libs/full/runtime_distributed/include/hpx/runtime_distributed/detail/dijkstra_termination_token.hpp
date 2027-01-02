@@ -42,6 +42,37 @@ namespace hpx::components::server::detail {
         }
     };
 
+    /// Count probes that encountered a timeout without observing work.
+    /// Observed work resets uncertain, even if that probe also timed out.
+    /// A probe with neither work nor a timeout leaves the count unchanged.
+    HPX_CXX_EXPORT struct dijkstra_probe_bound
+    {
+        std::size_t uncertain = 0;
+
+        // Work takes precedence over a timeout in the same probe.
+        constexpr bool retry(bool black, bool timed_out) noexcept
+        {
+            if (black)
+            {
+                uncertain = 0;
+                return true;
+            }
+            if (timed_out)
+            {
+                ++uncertain;
+                return true;
+            }
+            return false;
+        }
+    };
+
+#if defined(HPX_HAVE_NETWORKING)
+    HPX_CXX_EXPORT HPX_EXPORT void dijkstra_drop_token_for_testing(
+        bool) noexcept;
+    HPX_CXX_EXPORT HPX_EXPORT std::uint32_t
+    dijkstra_timeout_bound_hits_for_testing() noexcept;
+#endif
+
     /// \brief Whether the initiator should initiate another termination probe.
     ///
     /// A probe that leaves the initiator black means some locality was still
@@ -107,7 +138,7 @@ namespace hpx::components::server::detail {
     ///
     /// \note  This keeps the initiator probing for as long as a locality that
     ///        doesn't take the token stays registered in AGAS, even if it is
-    ///        dead. Bounding those probes is a separate matter.
+    ///        dead. Only failures other than timeouts remain unbounded.
     ///
     /// \param undeliverable_probes    The count before the probe.
     /// \param reached_other_locality  Whether the probe was handed to a
@@ -213,25 +244,23 @@ namespace hpx::components::server::detail {
     /// A send that failed because the destination is confirmed gone (it was
     /// disconnected or has left AGAS, \p destination_gone) skips a locality
     /// that can't do any work anymore, the probe keeps its color. A send that
-    /// failed otherwise, or did not complete in time, proves nothing about
-    /// the destination: it may as well be alive and busy, e.g. if its
-    /// parcelport makes progress only while its worker threads are idle, or
-    /// if the connection to it failed for a transient reason. Skipping it
-    /// could let a white probe pass a locality that is still active, and end
-    /// termination detection too early. Such a skip makes the locality, and
-    /// with that the token it hands on, black: the probe is unsuccessful, and
-    /// the next probe (with a ring built anew) asks the locality again.
+    /// times out also preserves the color: the token reports that timeout
+    /// separately so the initiator can retry without mistaking it for work.
+    /// Any other failure makes the sender black, as the skipped locality
+    /// may still be active.
     ///
     /// \param was_black         Whether the locality was black before the
     ///                          send.
     /// \param destination_gone  Whether the send failed because the
     ///                          destination is gone.
+    /// \param timed_out         Whether the send exceeded its time limit.
     ///
     /// \return true if the locality is black after the failed send.
     HPX_CXX_EXPORT constexpr bool dijkstra_color_after_failed_send(
-        bool const was_black, bool const destination_gone) noexcept
+        bool const was_black, bool const destination_gone,
+        bool const timed_out = false) noexcept
     {
-        return was_black || !destination_gone;
+        return was_black || (!destination_gone && !timed_out);
     }
 
     /// \brief Whether a token send that completed with the given error
@@ -360,8 +389,7 @@ namespace hpx::components::server::detail {
     ///        token send timed out.
     ///
     /// A send that doesn't complete within the limit makes the probe
-    /// unsuccessful (see dijkstra_color_after_failed_send()), and it leaves
-    /// the sender black, which makes the next probe unsuccessful as well. If
+    /// uncertain and is reported separately from the sender's color. If
     /// the limit stayed fixed, a link that is consistently slower than the
     /// limit (a loaded system, localities sharing a core, a connection that
     /// is set up only when the first token is sent) would make every probe
@@ -438,17 +466,10 @@ namespace hpx::components::server::detail {
     /// one that a locality reported along with the token) doubles the limit
     /// once more. The limit goes back to its starting value only after
     /// dijkstra_send_timeout_reset_probes probes in a row without one, not
-    /// after the first: a timed-out send leaves effects behind that make the
-    /// next probe unsuccessful even if all of its sends complete in time.
-    /// The sender is left black (see dijkstra_color_after_failed_send()),
-    /// and the threads that are still busy with the late send, or with
-    /// retries of it, keep their locality from being passive for a while
-    /// (which makes the token it hands on black as well). Going back to the
-    /// starting value after such a probe would let the sends of the next
-    /// probe time out again, and so on, possibly without end. A locality
-    /// reports a color that is due to a timed-out send along with the token,
-    /// but it can't tell a lack of passivity caused by those threads from
-    /// one caused by work of the application.
+    /// after the first: threads still busy with a late send can keep their
+    /// locality from becoming passive even if all later sends succeed.
+    /// Returning to the starting value after just one such probe could make
+    /// the next send time out again.
     ///
     /// A probe whose token didn't come back in time (\p token_returned is
     /// false) and that had no timed-out send of the initiator itself tells

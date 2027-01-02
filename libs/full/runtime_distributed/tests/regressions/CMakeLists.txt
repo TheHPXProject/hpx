@@ -20,6 +20,22 @@ if(HPX_WITH_NETWORKING)
   set(multiple_init_slow_shutdown_PARAMETERS LOCALITIES 2 PARCELPORTS tcp)
 endif()
 
+if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
+  set(tests ${tests} dijkstra_termination_timeout_bound)
+  set(dijkstra_termination_timeout_bound_FLAGS DEPENDENCIES process_component)
+  add_hpx_executable(
+    dijkstra_termination_timeout_bound_worker INTERNAL_FLAGS
+    SOURCES dijkstra_termination_timeout_bound_worker.cpp
+    EXCLUDE_FROM_ALL
+    HPX_PREFIX ${HPX_BUILD_PREFIX}
+    FOLDER "Tests/Regressions/Modules/Full/RuntimeDistributed"
+  )
+  set(dijkstra_termination_timeout_bound_PARAMETERS
+      RUN_SERIAL TIMEOUT 120
+      --launch=$<TARGET_FILE:dijkstra_termination_timeout_bound_worker>
+  )
+endif()
+
 # localities that connect at runtime receive actions while they still start
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   set(tests ${tests} early_parcels_connecting_locality)
@@ -320,4 +336,21 @@ if(HPX_WITH_NETWORKING
   add_hpx_regression_test(
     "modules.runtime_distributed" create_component_nvcc LOCALITIES 2
   )
+endif()
+
+if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
+  add_dependencies(
+    dijkstra_termination_timeout_bound_test
+    dijkstra_termination_timeout_bound_worker
+  )
+
+  if(HPX_WITH_CXX_MODULES
+     AND (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+     AND (MSVC_VERSION LESS 1944)
+  )
+    target_compile_definitions(
+      dijkstra_termination_timeout_bound_worker
+      PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+    )
+  endif()
 endif()

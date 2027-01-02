@@ -852,9 +852,21 @@ void test_abandoned_probe_color()
     HPX_TEST(!worker.observe(false, current));
 }
 
+void test_timeout_only_probe_budget()
+{
+    hpx::components::server::detail::dijkstra_probe_bound bound;
+    HPX_TEST(bound.retry(false, true));
+    HPX_TEST_EQ(bound.uncertain, std::size_t{1});
+    HPX_TEST(bound.retry(true, true));
+    HPX_TEST_EQ(bound.uncertain, std::size_t{0});
+    HPX_TEST(bound.retry(false, true));
+    HPX_TEST(!bound.retry(false, false));
+}
+
 int main()
 {
     test_abandoned_probe_color();
+    test_timeout_only_probe_budget();
     test_immediate_neighbor_alive();
     test_one_dead_intermediate_locality();
     test_all_intermediates_dead_reaches_initiator();
