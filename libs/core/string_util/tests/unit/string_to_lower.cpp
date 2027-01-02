@@ -25,5 +25,16 @@ int main()
     hpx::string_util::to_lower(str2);
     HPX_TEST(str2 == "");
 
+    // non-ASCII / high-bit bytes (including 0xff) must remain intact without
+    // signed-char undefined behavior in std::tolower
+    std::string utf8_str("AbC \xc3\xa9\xff XyZ");
+    hpx::string_util::to_lower(utf8_str);
+    HPX_TEST_EQ(utf8_str, "abc \xc3\xa9\xff xyz");
+
+    // wide strings must dispatch through std::towlower without narrowing UB
+    std::wstring wstr(L"AbCdEf 123 \u03b1\u20ac XyZ");
+    hpx::string_util::to_lower(wstr);
+    HPX_TEST(wstr == L"abcdef 123 \u03b1\u20ac xyz");
+
     return hpx::util::report_errors();
 }
