@@ -328,10 +328,22 @@ namespace hpx::parallel {
             static decltype(auto) parallel(ExPolicy&& policy, FwdIter1 first,
                 Sent last, FwdIter2 dest, T const& val, Proj&& proj)
             {
-                return copy_if<IterPair>().call(
-                    HPX_FORWARD(ExPolicy, policy), first, last, dest,
-                    [val](T const& a) -> bool { return !(a == val); },
-                    HPX_FORWARD(Proj, proj));
+                if constexpr (std::contiguous_iterator<FwdIter1> &&
+                    std::is_integral_v<T> &&
+                    std::is_same_v<T, std::iter_value_t<FwdIter1>> &&
+                    std::is_same_v<std::decay_t<Proj>, hpx::identity>)
+                {
+                    return copy_if<IterPair>().call(
+                        HPX_FORWARD(ExPolicy, policy), first, last, dest,
+                        remove_copy_negated{hpx::bind_back(
+                            hpx::parallel::detail::equal_to{}, val)},
+                        HPX_FORWARD(Proj, proj));
+                }
+                else
+                    return copy_if<IterPair>().call(
+                        HPX_FORWARD(ExPolicy, policy), first, last, dest,
+                        [val](T const& a) -> bool { return !(a == val); },
+                        HPX_FORWARD(Proj, proj));
             }
         };
         /// \endcond
@@ -341,23 +353,6 @@ namespace hpx::parallel {
     // remove_copy_if
     namespace detail {
         /// \cond NOINTERNAL
-
-        // sequential remove_copy_if
-        HPX_CXX_CORE_EXPORT template <typename InIter, typename Sent,
-            typename OutIter, typename F, typename Proj>
-        constexpr util::in_out_result<InIter, OutIter>
-        sequential_remove_copy_if(
-            InIter first, Sent last, OutIter dest, F p, Proj&& proj)
-        {
-            for (/* */; first != last; ++first)
-            {
-                if (!HPX_INVOKE(p, HPX_INVOKE(proj, *first)))
-                {
-                    *dest++ = *first;
-                }
-            }
-            return util::in_out_result<InIter, OutIter>{first, dest};
-        }
 
         HPX_CXX_CORE_EXPORT template <typename IterPair>
         struct remove_copy_if
@@ -374,8 +369,9 @@ namespace hpx::parallel {
                 ExPolicy, InIter first, Sent last, OutIter dest, F&& f,
                 Proj&& proj)
             {
-                return sequential_remove_copy_if(first, last, dest,
-                    HPX_FORWARD(F, f), HPX_FORWARD(Proj, proj));
+                return sequential_copy_if<ExPolicy>(first, last, dest,
+                    remove_copy_negated<std::decay_t<F>>{HPX_FORWARD(F, f)},
+                    HPX_FORWARD(Proj, proj));
             }
 
             template <typename ExPolicy, typename FwdIter1, typename Sent,
@@ -383,11 +379,9 @@ namespace hpx::parallel {
             static decltype(auto) parallel(ExPolicy&& policy, FwdIter1 first,
                 Sent last, FwdIter2 dest, F&& f, Proj&& proj)
             {
-                return copy_if<IterPair>().call(
-                    HPX_FORWARD(ExPolicy, policy), first, last, dest,
-                    [f = HPX_FORWARD(F, f)](auto&& a) -> bool {
-                        return !HPX_INVOKE(f, HPX_FORWARD(decltype(a), a));
-                    },
+                return copy_if<IterPair>().call(HPX_FORWARD(ExPolicy, policy),
+                    first, last, dest,
+                    remove_copy_negated<std::decay_t<F>>{HPX_FORWARD(F, f)},
                     HPX_FORWARD(Proj, proj));
             }
         };
@@ -512,9 +506,19 @@ namespace hpx {
 
             using type = typename std::iterator_traits<FwdIter1>::value_type;
 
-            return hpx::remove_copy_if(HPX_FORWARD(ExPolicy, policy), first,
-                last, dest,
-                [value](type const& a) -> bool { return value == a; });
+            if constexpr (std::contiguous_iterator<FwdIter1> &&
+                std::is_integral_v<T> && std::is_same_v<T, type>)
+            {
+                return hpx::remove_copy_if(HPX_FORWARD(ExPolicy, policy), first,
+                    last, dest,
+                    hpx::bind_front(hpx::parallel::detail::equal_to{}, value));
+            }
+            else
+            {
+                return hpx::remove_copy_if(HPX_FORWARD(ExPolicy, policy), first,
+                    last, dest,
+                    [value](type const& a) -> bool { return value == a; });
+            }
         }
     } remove_copy{};
 }    // namespace hpx

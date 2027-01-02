@@ -13,12 +13,14 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <iostream>
 #include <iterator>
 #include <numeric>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -829,6 +831,208 @@ void test_copy_if_projected_bound_comparison()
     test_policy(par_simd);
 }
 
+void test_simd_remove_copy_family()
+{
+    using namespace hpx::execution;
+    namespace traits = hpx::parallel::traits;
+
+    std::vector<int> input(4097, -1);
+    input[1] = 1;
+    input.back() = 2;
+
+    auto const test_policy = [&](auto const& policy) {
+        std::vector<int> output(4, -99);
+        auto const dest = output.begin() + 1;
+        auto end =
+            hpx::remove_copy(policy, input.begin(), input.end(), dest, -1);
+        HPX_TEST(end == dest + 2);
+        HPX_TEST((output == std::vector<int>{-99, 1, 2, -99}));
+
+        std::fill(output.begin(), output.end(), -99);
+        std::atomic<unsigned> pack_calls{0};
+        end = hpx::remove_copy_if(policy, input.begin(), input.end(), dest,
+            hpx::simd_safe([&](auto const& x) {
+                if constexpr (traits::is_vector_pack_v<
+                                  std::decay_t<decltype(x)>>)
+                {
+                    ++pack_calls;
+                }
+                return x < 0;
+            }));
+        HPX_TEST(end == dest + 2);
+        HPX_TEST((output == std::vector<int>{-99, 1, 2, -99}));
+        using pack = traits::vector_pack_type_t<int>;
+        if constexpr (traits::vector_pack_size_v<pack> > 1)
+        {
+            HPX_TEST(pack_calls.load() != 0);
+        }
+
+        std::fill(output.begin(), output.end(), -99);
+        end = hpx::remove_copy_if(policy, input.begin(), input.end(), dest,
+            [](auto x) { return std::to_string(x).front() == '-'; });
+        HPX_TEST(end == dest + 2);
+        HPX_TEST((output == std::vector<int>{-99, 1, 2, -99}));
+    };
+
+    test_policy(simd);
+    test_policy(par_simd);
+}
+
+void test_filtering_fallbacks_and_chunk_boundaries()
+{
+    using namespace hpx::execution;
+    namespace traits = hpx::parallel::traits;
+
+    auto const parallel =
+        par.with(hpx::execution::experimental::static_chunk_size(17));
+    std::vector<int> input(513, -1);
+    input[16] = 10;
+    input[17] = 20;
+    input[33] = 30;
+    input[34] = 40;
+    input.back() = 50;
+
+    auto const test_policy = [&](auto const& policy) {
+        std::array<long long, 7> output{};
+        auto dest = output.begin() + 1;
+        std::atomic<unsigned> pack_calls{0};
+        auto const reject = hpx::simd_safe([&](auto const& x) {
+            if constexpr (traits::is_vector_pack_v<std::decay_t<decltype(x)>>)
+            {
+                ++pack_calls;
+            }
+            return x < 0;
+        });
+        auto end = hpx::remove_copy_if(
+            policy, input.begin(), input.end(), dest, reject);
+        std::array<long long, 7> const expected{{0, 10, 20, 30, 40, 50, 0}};
+        HPX_TEST(end == output.end() - 1);
+        HPX_TEST(output == expected);
+
+        using backend = traits::policy_datapar_backend_t<decltype(policy)>;
+        using pack = traits::vector_pack_type_t<int>;
+        constexpr bool expect_packs =
+            traits::datapar_backend_traits<backend>::has_fast_pack_operations &&
+            traits::vector_pack_size_v<pack> >= 4;
+        HPX_TEST_EQ(pack_calls.load() != 0, expect_packs);
+
+        output.fill(0);
+        end = hpx::remove_copy(policy, input.begin(), input.end(), dest, -1LL);
+        HPX_TEST(end == output.end() - 1);
+        HPX_TEST(output == expected);
+
+        std::deque<int> deque(input.begin(), input.end());
+        output.fill(0);
+        pack_calls = 0;
+        end = hpx::remove_copy_if(
+            policy, deque.begin(), deque.end(), dest, reject);
+        HPX_TEST(end == output.end() - 1);
+        HPX_TEST(output == expected);
+        HPX_TEST_EQ(pack_calls.load(), 0u);
+
+        std::vector<int> scratch(input.size());
+        try
+        {
+            hpx::copy_if(policy, input.begin(), input.end(), scratch.begin(),
+                [](int) -> bool { throw std::runtime_error("filter"); });
+            HPX_TEST(false);
+        }
+        catch (hpx::exception_list const& errors)
+        {
+            HPX_TEST(errors.size() != 0);
+        }
+    };
+    test_policy(seq);
+    test_policy(parallel);
+
+    std::array<int, 3> const source{{7, 1, 1}};
+    std::array<int, 3> destination{{1, 0, 0}};
+    auto const end = hpx::remove_copy(seq, source.begin(), source.end(),
+        destination.begin(), destination.front());
+    HPX_TEST(end == destination.begin() + 1);
+    HPX_TEST_EQ(destination.front(), 7);
+    HPX_TEST_EQ(destination[1], 0);
+    HPX_TEST_EQ(destination[2], 0);
+}
+
+void test_remove_copy_two_lane_and_projected_comparison()
+{
+    using namespace hpx::execution;
+    namespace traits = hpx::parallel::traits;
+
+    std::array<std::int64_t, 129> input;
+    input.fill(-1);
+    auto const test_policy = [&](auto const& policy, bool expect_packs) {
+        std::array<std::int64_t, 130> output;
+        output.fill(99);
+        std::atomic<unsigned> pack_calls{0};
+        auto const pred = hpx::simd_safe([&](auto const& value) {
+            if constexpr (traits::is_vector_pack_v<
+                              std::decay_t<decltype(value)>>)
+            {
+                ++pack_calls;
+            }
+            return value < 0;
+        });
+        auto const end = hpx::remove_copy_if(
+            policy, input.begin(), input.end(), output.begin(), pred);
+        HPX_TEST(end == output.begin());
+        HPX_TEST_EQ(output.front(), 99);
+        HPX_TEST_EQ(pack_calls.load() != 0, expect_packs);
+    };
+
+    using pack = traits::vector_pack_type_t<std::int64_t>;
+    if constexpr (traits::vector_pack_size_v<pack> == 2)
+    {
+        test_policy(seq, false);
+        test_policy(
+            par.with(hpx::execution::experimental::static_chunk_size(17)),
+            false);
+        test_policy(simd, false);
+        test_policy(
+            par_simd.with(hpx::execution::experimental::static_chunk_size(17)),
+            false);
+    }
+
+    auto const test_projection = [&](auto const& policy) {
+        std::array<std::int64_t, 130> output;
+        output.fill(99);
+        auto const result =
+            hpx::ranges::remove_copy_if(policy, input.begin(), input.end(),
+                output.begin(), hpx::bind_back(std::less<std::int64_t>{}, 0),
+                [](std::int64_t value) {
+                    return static_cast<double>(value) / 2.0;
+                });
+        HPX_TEST(result.in == input.end());
+        HPX_TEST(result.out == output.end() - 1);
+        HPX_TEST(std::equal(input.begin(), input.end(), output.begin()));
+        HPX_TEST_EQ(output.back(), 99);
+    };
+    test_projection(simd);
+    test_projection(par_simd);
+}
+
+void test_remove_copy_if_pack_projection()
+{
+    using namespace hpx::execution;
+    std::array<int, 129> input;
+    input.fill(-1);
+
+    auto const test_policy = [&](auto const& policy) {
+        std::array<int, 130> output;
+        output.fill(99);
+        auto const result = hpx::ranges::remove_copy_if(policy, input.begin(),
+            input.end(), output.begin(), hpx::bind_back(std::less<int>{}, 0),
+            [](auto const& x) { return -x; });
+        HPX_TEST(result.in == input.end());
+        HPX_TEST(result.out == output.end() - 1);
+        HPX_TEST(std::equal(input.begin(), input.end(), output.begin()));
+        HPX_TEST_EQ(output.back(), 99);
+    };
+    test_policy(simd);
+    test_policy(par_simd);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
@@ -860,6 +1064,10 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_copy_if_bounded_stores();
     test_copy_if_automatic_dispatch();
     test_copy_if_projected_bound_comparison();
+    test_simd_remove_copy_family();
+    test_filtering_fallbacks_and_chunk_boundaries();
+    test_remove_copy_two_lane_and_projected_comparison();
+    test_remove_copy_if_pack_projection();
     test_copy_if_non_contiguous();
     test_copy_if_bool_returning_predicate();
     test_copy_if_bool_convertible_predicate();

@@ -20,6 +20,30 @@
 
 namespace hpx::parallel::detail {
 
+    // Keep the predicate visible to copy_if's dispatch when removing matches.
+    HPX_CXX_CORE_EXPORT template <typename F>
+    struct remove_copy_negated
+    {
+        F predicate;
+
+        template <typename T>
+            requires requires(
+                F& f, T&& value) { !HPX_INVOKE(f, HPX_FORWARD(T, value)); }
+        constexpr decltype(auto) operator()(T&& value)
+        {
+            return !HPX_INVOKE(predicate, HPX_FORWARD(T, value));
+        }
+
+        template <typename T>
+            requires requires(F const& f, T&& value) {
+                !HPX_INVOKE(f, HPX_FORWARD(T, value));
+            }
+        constexpr decltype(auto) operator()(T&& value) const
+        {
+            return !HPX_INVOKE(predicate, HPX_FORWARD(T, value));
+        }
+    };
+
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     struct sequential_copy_if_t final
       : hpx::detail::tag_dispatch<sequential_copy_if_t<ExPolicy>,
