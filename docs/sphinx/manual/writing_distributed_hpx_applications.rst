@@ -1282,6 +1282,23 @@ Which is equivalent to::
         *it = count;
     }
 
+Selection algorithms on partitioned vectors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Include ``<hpx/modules/segmented_algorithms.hpp>`` to use these overloads.
+Task policies return a future for the result.
+
+* ``hpx::partition_copy`` classifies each element on its input locality and
+  preserves encounter order in both output ranges. The two destinations can
+  have different partition layouts.
+
+* ``hpx::unique_copy`` retains the first element of each consecutive group of
+  equivalent values, including groups that cross partition boundaries.
+
+* ``hpx::unique`` compacts consecutive equivalent elements in place. An
+  equivalence class spanning several partitions contributes only its first
+  element.
+
 .. _partitioned_vector_views:
 
 Using views
