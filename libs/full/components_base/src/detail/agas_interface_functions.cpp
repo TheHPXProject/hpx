@@ -204,12 +204,13 @@ namespace hpx::agas::detail {
         std::string const& name, bool call_for_past_events) = nullptr;
 
     ///////////////////////////////////////////////////////////////////////////
-    hpx::future<std::pair<hpx::id_type, naming::address>> (*begin_migration)(
-        hpx::id_type const& id) = nullptr;
+    hpx::future<hpx::tuple<hpx::id_type, naming::address, std::uint64_t>> (
+        *begin_migration)(hpx::id_type const& id, bool tracked) = nullptr;
 
-    bool (*end_migration)(hpx::id_type const& id) = nullptr;
-    bool (*end_migration_with_address)(
-        hpx::id_type const& id, naming::address const& addr) = nullptr;
+    bool (*end_migration)(
+        hpx::id_type const& id, std::uint64_t attempt) = nullptr;
+    bool (*end_migration_with_address)(hpx::id_type const& id,
+        naming::address const& addr, std::uint64_t attempt) = nullptr;
 
     hpx::future<void> (*mark_as_migrated)(naming::gid_type const& gid,
         hpx::move_only_function<std::pair<bool, hpx::future<void>>()>&& f,

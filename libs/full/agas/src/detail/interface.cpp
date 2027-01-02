@@ -8,6 +8,7 @@
 #include <hpx/agas/addressing_service.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/modules/components_base.hpp>
+#include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
@@ -460,29 +461,30 @@ namespace hpx::agas::detail::impl {
     }
 
     ///////////////////////////////////////////////////////////////////////////
-    hpx::future<std::pair<hpx::id_type, naming::address>> begin_migration(
-        hpx::id_type const& id)
+    hpx::future<hpx::tuple<hpx::id_type, naming::address, std::uint64_t>>
+    begin_migration(hpx::id_type const& id, bool tracked)
     {
-        return naming::get_agas_client().begin_migration(id);
+        return naming::get_agas_client().begin_migration(id, tracked);
     }
 
-    bool end_migration(hpx::id_type const& id)
+    bool end_migration(hpx::id_type const& id, std::uint64_t attempt)
     {
-        return naming::get_agas_client().end_migration(id);
+        return naming::get_agas_client().end_migration(id, attempt);
     }
 
-    bool end_migration_with_address(
-        hpx::id_type const& id, naming::address const& addr)
+    bool end_migration_with_address(hpx::id_type const& id,
+        naming::address const& addr, std::uint64_t attempt)
     {
-        return naming::get_agas_client().end_migration(id, addr);
+        return naming::get_agas_client().end_migration(id, addr, attempt);
     }
 
-    void end_migrations_of_locality(std::uint32_t const locality_id)
+    void end_migrations_of_locality(
+        std::uint32_t const locality_id, std::uint64_t epoch)
     {
         if (agas::addressing_service* agas_client =
                 naming::get_agas_client_ptr())
         {
-            agas_client->end_migrations_of_locality(locality_id);
+            agas_client->end_migrations_of_locality(locality_id, epoch);
         }
     }
 
@@ -758,7 +760,9 @@ namespace hpx::agas {
             // A lost locality can't release its explicit name, a replacement
             // could never take it (see hpx::find_locality).
             parcelset::detail::add_locality_lost_handler(
-                &detail::impl::release_name_of_locality);
+                [](std::uint32_t locality, std::uint64_t) {
+                    detail::impl::release_name_of_locality(locality);
+                });
 
             // The calls to objects that can be migrated are abandoned if the
             // locality their object lives on is lost.

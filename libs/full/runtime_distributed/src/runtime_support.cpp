@@ -5,6 +5,7 @@
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 #include <hpx/config.hpp>
+#include <hpx/modules/agas.hpp>
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/performance_counters.hpp>
@@ -13,6 +14,9 @@
 #include <hpx/runtime_distributed/runtime_support.hpp>
 #include <hpx/runtime_distributed/server/migrate_component.hpp>
 
+#include <atomic>
+#include <cstdint>
+#include <memory>
 #include <mutex>
 #include <utility>
 
@@ -46,6 +50,15 @@ namespace hpx::components {
         auto& h = get_migration_commit_hook();
         std::lock_guard<hpx::spinlock> l(h.mtx);
         h.hook = HPX_MOVE(hook);
+    }
+
+    std::shared_ptr<std::atomic<bool> const>
+    server::detail::migration_commit_receipt(
+        naming::gid_type const& id, std::uint64_t attempt)
+    {
+        return naming::get_agas_client()
+            .get_local_primary_namespace_service()
+            .migration_commit_receipt(id, attempt);
     }
 
     void server::detail::call_migration_commit_hook(

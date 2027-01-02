@@ -9,6 +9,7 @@
 #include <hpx/config.hpp>
 #include <hpx/components_base/pinned_ptr.hpp>
 #include <hpx/modules/coroutines.hpp>
+#include <hpx/modules/datastructures.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/functional.hpp>
 #include <hpx/modules/futures.hpp>
@@ -223,13 +224,14 @@ namespace hpx::agas::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_EXPORT extern HPX_EXPORT
-        hpx::future<std::pair<hpx::id_type, naming::address>> (
-            *begin_migration)(hpx::id_type const& id);
+        hpx::future<hpx::tuple<hpx::id_type, naming::address, std::uint64_t>> (
+            *begin_migration)(hpx::id_type const& id, bool tracked);
 
     HPX_CXX_EXPORT extern HPX_EXPORT bool (*end_migration)(
-        hpx::id_type const& id);
+        hpx::id_type const& id, std::uint64_t attempt);
     HPX_CXX_EXPORT extern HPX_EXPORT bool (*end_migration_with_address)(
-        hpx::id_type const& id, naming::address const& addr);
+        hpx::id_type const& id, naming::address const& addr,
+        std::uint64_t attempt);
 
     HPX_CXX_EXPORT extern HPX_EXPORT hpx::future<void> (*mark_as_migrated)(
         naming::gid_type const& gid,

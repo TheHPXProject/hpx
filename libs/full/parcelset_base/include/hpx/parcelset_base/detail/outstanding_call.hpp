@@ -18,6 +18,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <chrono>
 #include <exception>
+#include <optional>
 #endif
 
 namespace hpx::parcelset::detail {
@@ -205,7 +206,11 @@ namespace hpx::parcelset::detail {
     // AGAS ends the migrations started by the lost locality with it, for
     // instance, which nobody would end anymore otherwise.
     HPX_CXX_EXPORT HPX_EXPORT void add_locality_lost_handler(
-        void (*handler)(std::uint32_t locality_id));
+        void (*handler)(std::uint32_t locality_id, std::uint64_t epoch));
+
+    // Atomically read the admission state and epoch on this locality.
+    HPX_CXX_EXPORT HPX_EXPORT std::optional<std::uint64_t> live_locality_epoch(
+        std::uint32_t locality_id);
 
     // Tell that a parcelport has lost its connection to the given locality:
     // its transport found it unresponsive (e.g. by a heartbeat of its own),
