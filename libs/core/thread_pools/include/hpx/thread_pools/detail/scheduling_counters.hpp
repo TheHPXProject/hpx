@@ -9,6 +9,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -29,7 +30,7 @@ namespace hpx::threads::detail {
         {
             std::uint64_t const seq = seq_.load(std::memory_order_relaxed);
             seq_.store(seq + 1, std::memory_order_relaxed);
-            std::atomic_thread_fence(std::memory_order_release);
+            hpx::atomic_thread_fence(std::memory_order_release);
 
             runs_.add(1);
             rounds_.add(rounds);
@@ -48,7 +49,7 @@ namespace hpx::threads::detail {
                 {
                     fast_idle_runs const result{
                         runs_.load(), rounds_.load(), run_time_.load()};
-                    std::atomic_thread_fence(std::memory_order_acquire);
+                    hpx::atomic_thread_fence(std::memory_order_acquire);
                     if (seq_.load(std::memory_order_relaxed) == before)
                     {
                         return result;

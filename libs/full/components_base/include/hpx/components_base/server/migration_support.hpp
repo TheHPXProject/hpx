@@ -19,6 +19,7 @@
 #include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -78,7 +79,7 @@ namespace hpx::components {
                     // must perform an acquire to ensure that it doesn't start
                     // destructing the object until all previous writes have
                     // drained.
-                    std::atomic_thread_fence(std::memory_order_acquire);
+                    hpx::atomic_thread_fence(std::memory_order_acquire);
 
                     delete p;
                 }

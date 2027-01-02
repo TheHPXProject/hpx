@@ -138,7 +138,7 @@ namespace hpx::lcos::detail {
             // The thread that decrements the reference count to zero must
             // perform an acquire to ensure that it doesn't start destructing
             // the object until all previous writes have drained.
-            std::atomic_thread_fence(std::memory_order_acquire);
+            hpx::atomic_thread_fence(std::memory_order_acquire);
 
             p->destroy();
         }

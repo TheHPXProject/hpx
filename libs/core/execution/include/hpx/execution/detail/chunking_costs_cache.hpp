@@ -8,6 +8,7 @@
 
 #include <hpx/config.hpp>
 #include <hpx/execution/detail/task_size_chunk_size_defaults.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -91,7 +92,7 @@ namespace hpx::execution::experimental::detail {
                 bool const valid =
                     generation_.load(std::memory_order_relaxed) == generation &&
                     key_.load(std::memory_order_relaxed) == key;
-                std::atomic_thread_fence(std::memory_order_acquire);
+                hpx::atomic_thread_fence(std::memory_order_acquire);
                 if (valid &&
                     sequence_.load(std::memory_order_relaxed) == sequence)
                 {
@@ -121,7 +122,7 @@ namespace hpx::execution::experimental::detail {
                 sequence_.compare_exchange_strong(expected, sequence + 1,
                     std::memory_order_relaxed, std::memory_order_relaxed))
             {
-                std::atomic_thread_fence(std::memory_order_release);
+                hpx::atomic_thread_fence(std::memory_order_release);
                 min_chunk_time_.store(
                     costs.min_chunk_time.count(), std::memory_order_relaxed);
                 core_cost_.store(

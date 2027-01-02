@@ -10,6 +10,7 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/memory.hpp>
 #include <hpx/modules/thread_support.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -100,7 +101,7 @@ namespace hpx::execution::experimental::detail {
                 // perform an acquire to ensure that it doesn't start
                 // destructing the object until all previous writes have
                 // drained.
-                std::atomic_thread_fence(std::memory_order_acquire);
+                hpx::atomic_thread_fence(std::memory_order_acquire);
 
                 delete p;
             }

@@ -41,6 +41,7 @@ add_hpx_module(
     hpx_string_util
     hpx_synchronization
     hpx_threading_base
+    hpx_type_support
     hpx_util
   CMAKE_SUBDIRS examples tests
 )

@@ -7,6 +7,7 @@
 #pragma once
 
 #include <hpx/config.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/synchronization/detail/condition_variable.hpp>
 #include <hpx/synchronization/spinlock.hpp>
 
@@ -83,7 +84,7 @@ namespace hpx::lcos::local::detail {
                 // The thread that decrements the reference count to zero must
                 // perform an acquire to ensure that it doesn't start destructing
                 // the object until all previous writes have drained.
-                std::atomic_thread_fence(std::memory_order_acquire);
+                hpx::atomic_thread_fence(std::memory_order_acquire);
 
                 delete p;
             }
