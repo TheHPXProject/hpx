@@ -216,6 +216,9 @@ namespace hpx::actions {
 
         finish_calls_to_leaving_locality_action_id,
 
+        // symbol namespaces
+        symbol_namespace_cancel_on_event_action_id,
+
         // New ids go here, at the end (before last_action_id): inserting one
         // further up would renumber the ids after it.
 

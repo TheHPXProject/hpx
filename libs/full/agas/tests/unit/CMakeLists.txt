@@ -5,7 +5,9 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests gva_cache)
+set(tests cancel_symbol_namespace_event gva_cache)
+
+set(cancel_symbol_namespace_event_PARAMETERS LOCALITIES 2)
 
 if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   # Destroying an id whose locality has left, while holding a lock

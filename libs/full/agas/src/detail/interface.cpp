@@ -459,6 +459,20 @@ namespace hpx::agas::detail::impl {
             name, call_for_past_events);
     }
 
+    hpx::future<bool> on_symbol_namespace_event_lco(std::string const& name,
+        bool call_for_past_events, hpx::id_type const& lco)
+    {
+        return naming::get_agas_client().on_symbol_namespace_event(
+            name, call_for_past_events, lco);
+    }
+
+    hpx::future<bool> cancel_symbol_namespace_event(
+        std::string const& name, hpx::id_type const& lco)
+    {
+        return naming::get_agas_client().cancel_symbol_namespace_event(
+            name, lco);
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     hpx::future<std::pair<hpx::id_type, naming::address>> begin_migration(
         hpx::id_type const& id)
@@ -712,6 +726,10 @@ namespace hpx::agas {
 
             detail::on_symbol_namespace_event =
                 &detail::impl::on_symbol_namespace_event;
+            detail::on_symbol_namespace_event_lco =
+                &detail::impl::on_symbol_namespace_event_lco;
+            detail::cancel_symbol_namespace_event =
+                &detail::impl::cancel_symbol_namespace_event;
 
             detail::begin_migration = &detail::impl::begin_migration;
             detail::end_migration = &detail::impl::end_migration;
