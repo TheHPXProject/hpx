@@ -425,9 +425,10 @@ The |hpx| configuration section
    * * ``hpx.idle_backoff_rounds_scale``
      * This setting scales the number of empty scheduling loop iterations a
        worker thread of the ``local-priority-tuned-fifo`` and
-       ``local-workrequesting-tuned-fifo`` schedulers runs in fast idle mode before each step of its idle backoff: about as many as
-       the step lasts (1, 2, 4, ... microseconds, at most
-       ``hpx.max_idle_backoff_time``) times this value, for at most
+       ``local-workrequesting-tuned-fifo`` schedulers runs in fast idle mode
+       before each step of its idle backoff: about as many as the step lasts
+       (1, 2, 4, ... microseconds, at most ``hpx.max_idle_backoff_time``)
+       times this value, for at most
        ``hpx.fast_idle_cap_time`` microseconds if that is set, and at most
        ``hpx.max_idle_loop_count / (1 + hpx.max_idle_loop_count / 1024)``.
        Each worker thread measures how many iterations it runs per

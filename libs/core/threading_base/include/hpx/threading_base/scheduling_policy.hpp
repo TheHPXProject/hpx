@@ -106,8 +106,9 @@
 //
 //    Rules 6, 7 and 9 hold for all schedulers, rule 8 for those with early
 //    minima. scheduler_base applies them with the configured values (see
-//    scheduler_base::idle_step_for); the local-priority-tuned-fifo scheduler
-//    takes them from scheduling_policy.
+//    scheduler_base::idle_step_for); the local-priority-tuned-fifo and
+//    local-workrequesting-tuned-fifo schedulers take them from
+//    scheduling_policy.
 //
 //    6. The backoff period of an idle worker doubles with every period
 //       without work, starting at 1 us, up to a maximum.
@@ -135,7 +136,8 @@
 //
 //    9. An idle worker that would sleep spins through the period as the
 //       sentinel if no other worker of the pool does. Only the
-//       local-priority-tuned-fifo scheduler can turn this off.
+//       local-priority-tuned-fifo and local-workrequesting-tuned-fifo
+//       schedulers can turn this off.
 //       hpx.scheduler_policy.idle_sentinel (1), pool
 
 namespace hpx::threads::policies {
