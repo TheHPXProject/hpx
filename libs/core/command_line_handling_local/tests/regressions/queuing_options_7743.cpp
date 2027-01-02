@@ -127,6 +127,7 @@ int main(int argc, char* argv[])
 #if defined(HPX_HAVE_WORK_REQUESTING_SCHEDULERS)
     test_queuing(argc, argv, "local-workrequesting-fifo", true, 0);
     test_queuing(argc, argv, "local-workrequesting-mc", true, 0);
+    test_queuing(argc, argv, "local-workrequesting-tuned-fifo", true, 0);
     test_queuing(argc, argv, "local-w", true, 0);
 
 #if defined(HPX_HAVE_CXX11_STD_ATOMIC_128BIT)

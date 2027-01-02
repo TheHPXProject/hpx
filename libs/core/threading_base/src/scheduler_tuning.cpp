@@ -158,6 +158,13 @@ namespace hpx::threads::policies {
         });
     }
 
+    void scheduler_tuner::finish(scheduler_tuning_counters const& counters,
+        scheduler_tuning_parameters const& parameters)
+    {
+        std::for_each(parts_.begin(), parts_.end(),
+            [&](auto const& part) { part->finish(counters, parameters); });
+    }
+
     namespace {
 
         std::chrono::milliseconds read_period(

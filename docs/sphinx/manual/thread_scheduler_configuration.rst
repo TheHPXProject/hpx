@@ -274,7 +274,8 @@ threads are awake: the iterations before a step take from a few hundred
 microseconds to a few milliseconds, depending on the machine and the size of
 the pool, and a worker sleeps only after several of them. That keeps the
 worker threads of a program with short gaps between its tasks awake. With the
-``local-priority-tuned-fifo`` scheduler, ``hpx.idle_backoff_rounds_scale``
+``local-priority-tuned-fifo`` and ``local-workrequesting-tuned-fifo``
+schedulers, ``hpx.idle_backoff_rounds_scale``
 (0 by default: no scale) can tie the iterations to the steps instead: they
 then last about as long as the step itself (2\ :sup:`n` microseconds, at most
 ``hpx.max_idle_backoff_time``) times the scale, and at most as many as without
@@ -305,7 +306,8 @@ work. It looks at its own queues in every round of the spin, and at the queues
 it may steal from every ``hpx.idle_backoff_steal_check_interval`` (8)
 microseconds, since that reads the queue of every victim. The spin counts
 rounds instead of reading the clock; the number of rounds per microsecond is
-measured once at startup. With the ``local-priority-tuned-fifo`` scheduler, a
+measured once at startup. With the ``local-priority-tuned-fifo`` and
+``local-workrequesting-tuned-fifo`` schedulers, a
 ``hpx.min_idle_backoff_time`` of 1 microsecond or less means no spin at all:
 an idle worker thread then sleeps for ``hpx.max_idle_backoff_time`` right
 away (unless woken up by new work) instead of through the short periods, each
@@ -365,11 +367,17 @@ task is usually done before a sleeping worker thread has woken up, so:
   one sleeping worker thread, since its creator may wait for it without
   yielding.
 
-The ``local-priority-tuned-fifo`` scheduler applies the same rules by default
+The ``local-priority-tuned-fifo`` and ``local-workrequesting-tuned-fifo``
+schedulers apply the same rules by default
 to medium and large tasks (``hpx.scheduler_policy.wake_one_max_size``), to
 unsized tasks (``hpx.scheduler_policy.wake_one_unsized``) and to threads made
 pending again, for instance when the future a thread waited for becomes
-ready, by their size. A medium or large task of normal priority placed on
+ready, by their size. The ``local-workrequesting-tuned-fifo`` scheduler doesn't
+take spinning worker threads into account: an idle worker thread that spins
+gets a task only as the answer to its steal request, which may wait at a worker
+thread that sleeps. So a task a worker thread places on itself may wake up
+another worker thread there even while an idle one spins. A medium or large
+task of normal priority placed on
 another worker thread that is awake wakes up one other sleeping worker thread,
 which may steal it, since the worker thread it was placed on may be busy for a
 while (``hpx.scheduler_policy.wake_target_only_max_size``). As for the smaller
@@ -602,11 +610,18 @@ Dependencies between settings
 * Likewise, ``hpx.thread_queue.min_tasks_to_steal_pending_early`` and
   ``hpx.thread_queue.min_tasks_to_steal_pending`` both apply, and only the
   former is lifted for a victim that doesn't get to its few pending threads.
-* Fast idle mode lifts all the early stealing restrictions and makes workers
-  take each step of the idle backoff after about 1024 empty iterations (or,
-  with ``hpx.idle_backoff_rounds_scale`` set for the
-  ``local-priority-tuned-fifo`` scheduler, after about as many as the step
-  lasts times the scale), instead of after ``hpx.max_idle_loop_count``.
+* Fast idle mode makes workers take each step of the idle backoff after about
+  1024 empty iterations (or, with ``hpx.idle_backoff_rounds_scale`` set for the
+  ``local-priority-tuned-fifo`` and ``local-workrequesting-tuned-fifo``
+  schedulers, after about as many as the step
+  lasts times the scale), instead of after ``hpx.max_idle_loop_count``. With
+  the local priority schedulers it also lifts the early stealing restrictions.
+  The work-requesting schedulers (``local-workrequesting-fifo`` and
+  ``local-workrequesting-tuned-fifo``) keep
+  ``hpx.thread_queue.min_tasks_to_steal_staged_early`` in the steal requests of
+  a worker until it has been idle for about the first half of the rounds before
+  a step (the count of each round is scaled by ``hpx.max_idle_loop_count /
+  1024``) or has taken its first backoff step, whichever comes first.
 * ``hpx.max_idle_loop_count`` determines when worker threads go to sleep, and
   limits ``hpx.thread_queue.idle_loop_count_steal_staged``.
 * Idle backoff periods shorter than ``hpx.min_idle_backoff_time`` are spent

@@ -296,13 +296,54 @@ namespace hpx::threads::policies {
             rows_ << '\n';
         }
 
-        // hand the rows off now and then, the update doesn't write
-        if (static_cast<std::size_t>(rows_.tellp()) >= hand_off_size ||
-            ms - last_hand_off_ >= 1000)
+        // hand the rows off now and then, the update doesn't write (not
+        // once finished: the destructor writes the rest in place)
+        if (!finished_ &&
+            (static_cast<std::size_t>(rows_.tellp()) >= hand_off_size ||
+                ms - last_hand_off_ >= 1000))
         {
             last_hand_off_ = ms;
             hand_off();
         }
+    }
+
+    void tuner_recorder::finish(scheduler_tuning_counters const& counters,
+        scheduler_tuning_parameters const& parameters)
+    {
+        if (finished_)
+        {
+            return;
+        }
+        finished_ = true;
+
+        // nothing counted since the last record: no row, nothing is lost
+        if (!last_.empty())
+        {
+            bool changed = false;
+            std::size_t const num_workers = counters.num_workers();
+            for (std::size_t w = 0; w <= num_workers && !changed; ++w)
+            {
+                std::size_t const worker =
+                    w == num_workers ? scheduler_tuning_counters::external : w;
+                std::size_t const first = w * counter_columns;
+                for (std::size_t i = 0; i != counter_columns; ++i)
+                {
+                    if (column_value(counters, worker, i) != last_[first + i])
+                    {
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if (!changed)
+            {
+                return;
+            }
+        }
+
+        // the rows stay with the recorder (see record): its destructor
+        // writes them in place, the I/O pool may not run anymore
+        record(counters, parameters);
     }
 
     void tuner_recorder::write_value(
