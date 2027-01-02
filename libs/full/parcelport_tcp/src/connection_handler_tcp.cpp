@@ -28,12 +28,16 @@
 #include <hpx/parcelport_tcp/receiver.hpp>
 #include <hpx/parcelport_tcp/sender.hpp>
 
+#include <asio/bind_executor.hpp>
+#include <asio/connect.hpp>
 #include <asio/error.hpp>
 #include <asio/io_context.hpp>
+#include <asio/ip/host_name.hpp>
 #include <asio/ip/tcp.hpp>
 #include <asio/ip/v6_only.hpp>
 #include <asio/post.hpp>
 #include <asio/steady_timer.hpp>
+#include <asio/strand.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -203,6 +207,13 @@ namespace hpx::parcelset::policies::tcp {
                 return f;
             }
 
+            void start(hpx::move_only_function<void()> completed)
+            {
+                completed_ = HPX_MOVE(completed);
+                ::asio::post(
+                    io_, [self = shared_from_this()]() { self->initiate(); });
+            }
+
             // Give up waiting for an attempt whose handlers don't run (its
             // io_context was stopped): the sockets are closed once the
             // io_context runs again or is destroyed, which destroys the
@@ -211,6 +222,14 @@ namespace hpx::parcelset::policies::tcp {
             {
                 std::lock_guard<std::mutex> l(mtx_);
                 abandoned_ = true;
+            }
+
+            void cancel()
+            {
+                std::lock_guard<std::mutex> l(mtx_);
+                abandoned_ = true;
+                close_all_but(endpoints_.size());
+                timer_.cancel();
             }
 
             // The index of the endpoint that was connected to, if any
@@ -247,6 +266,13 @@ namespace hpx::parcelset::policies::tcp {
             {
                 std::unique_lock<std::mutex> l(mtx_);
 
+                if (abandoned_)
+                {
+                    l.unlock();
+                    finish();
+                    return;
+                }
+
                 for (std::size_t i = 0; i != endpoints_.size(); ++i)
                 {
                     std::error_code ec;
@@ -272,7 +298,7 @@ namespace hpx::parcelset::policies::tcp {
                 {
                     // no socket could be opened, nothing to wait for
                     l.unlock();
-                    done_.set_value();
+                    finish();
                     return;
                 }
 
@@ -324,6 +350,19 @@ namespace hpx::parcelset::policies::tcp {
                 {
                     timer_.cancel();
                     l.unlock();
+                    finish();
+                }
+            }
+
+            void finish()
+            {
+                if (completed_)
+                {
+                    auto completed = HPX_MOVE(completed_);
+                    completed();
+                }
+                else
+                {
                     done_.set_value();
                 }
             }
@@ -370,6 +409,7 @@ namespace hpx::parcelset::policies::tcp {
             std::chrono::milliseconds const time_limit_;
             ::asio::steady_timer timer_;
             hpx::promise<void> done_;
+            hpx::move_only_function<void()> completed_;
         };
 
         // Resolve all addresses of a locality. An address that can't be
@@ -439,7 +479,281 @@ namespace hpx::parcelset::policies::tcp {
             }
             return true;
         }
+
     }    // namespace
+
+    struct connection_handler::async_connect_state
+      : std::enable_shared_from_this<async_connect_state>
+    {
+        using tcp = ::asio::ip::tcp;
+        using callback_type = connection_handler::connect_callback_type;
+
+        async_connect_state(connection_handler& owner,
+            ::asio::io_context& io_service, std::shared_ptr<sender> connection,
+            locality const& loc, std::chrono::milliseconds timeout,
+            callback_type callback)
+          : owner_(owner)
+          , loc_(loc)
+          , io_service_(io_service)
+          , connection_(HPX_MOVE(connection))
+          , resolver_(io_service)
+          , strand_(io_service.get_executor())
+          , retry_timer_(io_service)
+          , addresses_(loc.addresses())
+          , port_(std::to_string(loc.port()))
+          , preferred_(loc.addresses().size() > 1 ?
+                    owner.preferred_endpoint(loc) :
+                    std::nullopt)
+          , timeout_(timeout)
+          , callback_(HPX_MOVE(callback))
+        {
+        }
+
+        void start()
+        {
+            auto self = shared_from_this();
+            ::asio::post(strand_, [self] { self->resolve_next(); });
+        }
+
+        void cancel()
+        {
+            ::asio::post(strand_, [self = shared_from_this()] {
+                if (self->finished_)
+                    return;
+                self->retry_timer_.cancel();
+                if (self->attempt_)
+                    self->attempt_->cancel();
+                self->complete(::asio::error::operation_aborted);
+            });
+        }
+
+        void resolve_next()
+        {
+            if (finished_)
+                return;
+            if (next_address_ == addresses_.size())
+            {
+                if (endpoints_.empty())
+                {
+                    complete(last_error_);
+                }
+                else
+                {
+                    // DNS resolution is outside the refused-connect window.
+                    retries_.emplace();
+                    connect();
+                }
+                return;
+            }
+
+            std::string address = addresses_[next_address_++];
+            if (address.empty())
+            {
+                address = ::asio::ip::host_name();
+            }
+            auto self = shared_from_this();
+            resolver_.async_resolve(address, port_,
+                ::asio::bind_executor(strand_,
+                    [self](std::error_code const& ec,
+                        tcp::resolver::results_type results) {
+                        if (self->finished_)
+                        {
+                            return;
+                        }
+                        if (ec)
+                        {
+                            self->last_error_ = ec;
+                        }
+                        else
+                        {
+                            for (auto const& result : results)
+                            {
+                                tcp::endpoint const ep = result.endpoint();
+                                if (std::find(self->endpoints_.begin(),
+                                        self->endpoints_.end(),
+                                        ep) == self->endpoints_.end())
+                                {
+                                    self->endpoints_.push_back(ep);
+                                }
+                            }
+                        }
+                        self->resolve_next();
+                    }));
+        }
+
+        bool stopping() const
+        {
+            std::lock_guard<hpx::spinlock> lock(owner_.connections_mtx_);
+            return owner_.stopping_ ||
+                owner_.aborting_flush_.load(std::memory_order_acquire);
+        }
+
+        void connect()
+        {
+            if (finished_)
+                return;
+
+            if (stopping())
+            {
+                complete(::asio::error::operation_aborted);
+                return;
+            }
+
+            // A single advertised address can resolve to several endpoints.
+            // Try these in resolver order as the synchronous path does.
+            bool const sequential = addresses_.size() == 1;
+            std::vector<tcp::endpoint> targets;
+            if (sequential)
+                targets.push_back(endpoints_[next_endpoint_]);
+            else if (preferred_)
+                targets.push_back(*preferred_);
+            else
+                targets = endpoints_;
+            attempt_ = std::make_shared<parallel_connect>(io_service_,
+                HPX_MOVE(targets),
+                sequential ? std::chrono::milliseconds(0) : timeout_);
+            auto self = shared_from_this();
+            attempt_->start([self] {
+                ::asio::post(
+                    self->strand_, [self] { self->complete_attempt(); });
+            });
+        }
+
+        void complete_attempt()
+        {
+            auto attempt = HPX_MOVE(attempt_);
+            if (finished_)
+            {
+                return;
+            }
+
+            if (stopping())
+            {
+                complete(::asio::error::operation_aborted);
+                return;
+            }
+            if (auto const winner = attempt->winner())
+            {
+                if (addresses_.size() > 1)
+                    owner_.set_preferred_endpoint(
+                        loc_, &attempt->endpoints()[*winner]);
+                connection_->socket() = attempt->take_socket();
+                complete({});
+                return;
+            }
+
+            std::vector<std::error_code> const errors = attempt->errors();
+            int rank = -1;
+            std::vector<tcp::endpoint> timed_out;
+            for (std::size_t i = 0; i != errors.size(); ++i)
+            {
+                if (errors[i] == ::asio::error::timed_out)
+                {
+                    timed_out.push_back(attempt->endpoints()[i]);
+                }
+                if (int const current_rank = error_rank(errors[i]);
+                    current_rank > rank)
+                {
+                    rank = current_rank;
+                    last_error_ = errors[i];
+                }
+            }
+            if (preferred_)
+            {
+                owner_.set_preferred_endpoint(loc_, nullptr);
+                preferred_.reset();
+            }
+            else if (addresses_.size() == 1)
+            {
+                if (++next_endpoint_ == endpoints_.size())
+                {
+                    next_endpoint_ = 0;
+                    ++attempts_;
+                }
+            }
+            else
+            {
+                some_timed_out_ |= !timed_out.empty();
+                std::erase_if(endpoints_, [&](tcp::endpoint const& ep) {
+                    return std::find(timed_out.begin(), timed_out.end(), ep) !=
+                        timed_out.end();
+                });
+                ++attempts_;
+            }
+            if (endpoints_.empty() || attempts_ >= HPX_MAX_NETWORK_RETRIES ||
+                (next_endpoint_ == 0 && retries_->exhausted(last_error_)))
+            {
+                complete(some_timed_out_ && is_peer_gone_error(last_error_) ?
+                        std::error_code(::asio::error::timed_out) :
+                        last_error_);
+                return;
+            }
+
+            // During startup the peer may still be opening its listener.
+            // Space retries without blocking the I/O thread.
+            if (next_endpoint_ == 0 &&
+                !threads::threadmanager_is_at_least(hpx::state::running))
+            {
+                retry_timer_.expires_after(
+                    std::chrono::milliseconds(HPX_NETWORK_RETRIES_SLEEP));
+                retry_timer_.async_wait(::asio::bind_executor(strand_,
+                    [self = shared_from_this()](std::error_code const& ec) {
+                        if (ec)
+                            self->complete(ec);
+                        else
+                            self->connect();
+                    }));
+                return;
+            }
+
+            ::asio::post(
+                strand_, [self = shared_from_this()] { self->connect(); });
+        }
+
+        void complete(std::error_code const ec)
+        {
+            if (finished_)
+            {
+                return;
+            }
+            finished_ = true;
+            std::error_code ignored;
+            resolver_.cancel();
+            if (ec)
+            {
+                // NOLINTNEXTLINE(bugprone-unused-return-value)
+                connection_->socket().close(ignored);
+                connection_.reset();
+            }
+            {
+                std::lock_guard<hpx::spinlock> lock(owner_.connections_mtx_);
+                owner_.connecting_.erase(shared_from_this());
+            }
+            callback_(HPX_MOVE(connection_), ec);
+        }
+
+        connection_handler& owner_;
+        locality loc_;
+        ::asio::io_context& io_service_;
+        std::shared_ptr<sender> connection_;
+        tcp::resolver resolver_;
+        ::asio::strand<::asio::io_context::executor_type> strand_;
+        ::asio::steady_timer retry_timer_;
+        std::vector<std::string> addresses_;
+        std::string port_;
+        std::optional<tcp::endpoint> preferred_;
+        std::size_t next_endpoint_ = 0;
+        std::optional<refused_connect_retries> retries_;
+        std::chrono::milliseconds timeout_;
+        callback_type callback_;
+        std::vector<tcp::endpoint> endpoints_;
+        std::shared_ptr<parallel_connect> attempt_;
+        std::error_code last_error_ = ::asio::error::host_not_found;
+        std::size_t next_address_ = 0;
+        std::size_t attempts_ = 0;
+        bool some_timed_out_ = false;
+        bool finished_ = false;
+    };
 
     parcelset::locality parcelport_address(
         util::runtime_configuration const& ini)
@@ -1129,33 +1443,108 @@ namespace hpx::parcelset::policies::tcp {
         }
 #endif
 
-        {
-            std::lock_guard<hpx::spinlock> lock(connections_mtx_);
-            if (outgoing_connections_.size() >= 64 &&
-                outgoing_connections_.size() % 64 == 0)
-            {
-                std::erase_if(outgoing_connections_,
-                    [](std::weak_ptr<sender> const& connection) {
-                        return connection.expired();
-                    });
-            }
-            outgoing_connections_.push_back(sender_connection);
-#if defined(HPX_HOLDON_TO_OUTGOING_CONNECTIONS)
-            write_connections_.insert(sender_connection);
-#endif
-        }
+        track_outgoing(sender_connection);
         if (&ec != &throws)
             ec = make_success_code();
 
         return sender_connection;
     }
 
+    void connection_handler::track_outgoing(
+        std::shared_ptr<sender> const& connection)
+    {
+        std::lock_guard<hpx::spinlock> lock(connections_mtx_);
+        if (outgoing_connections_.size() >= 64 &&
+            outgoing_connections_.size() % 64 == 0)
+        {
+            std::erase_if(outgoing_connections_,
+                [](std::weak_ptr<sender> const& connection) {
+                    return connection.expired();
+                });
+        }
+        outgoing_connections_.push_back(connection);
+#if defined(HPX_HOLDON_TO_OUTGOING_CONNECTIONS)
+        write_connections_.insert(connection);
+#endif
+    }
+
+    void connection_handler::async_create_connection(
+        parcelset::locality const& l, connect_callback_type callback)
+    {
+        ::asio::io_context& io_service = io_service_pool_.get_io_service();
+        {
+            std::lock_guard<hpx::spinlock> lock(connections_mtx_);
+            if (stopping_ || acceptor_ == nullptr)
+            {
+                HPX_THROW_EXCEPTION(hpx::error::network_error,
+                    "tcp::connection_handler::async_create_connection",
+                    "the TCP parcelport has stopped");
+            }
+        }
+
+        auto connection = std::make_shared<sender>(io_service, l, this);
+        auto completed = [this, callback = HPX_MOVE(callback)](
+                             std::shared_ptr<sender> established,
+                             std::error_code const ec) mutable {
+            if (ec)
+            {
+                hpx::error const code = is_peer_gone_error(ec) ||
+                        (tolerate_node_faults() &&
+                            is_peer_unreachable_error(ec)) ?
+                    hpx::error::locality_was_disconnected :
+                    hpx::error::network_error;
+                callback({}, std::error_code(make_system_error_code(code)));
+                return;
+            }
+
+            // A failed socket option does not invalidate a live connection;
+            // the first write will report any subsequent network failure.
+            std::error_code option_ec;
+            ::asio::ip::tcp::socket& socket = established->socket();
+            // NOLINTBEGIN(bugprone-unused-return-value)
+            socket.set_option(::asio::ip::tcp::no_delay(true), option_ec);
+            socket.set_option(::asio::socket_base::linger(true, 0), option_ec);
+            // NOLINTEND(bugprone-unused-return-value)
+
+            track_outgoing(established);
+            callback(HPX_MOVE(established), {});
+        };
+
+        auto state = std::make_shared<async_connect_state>(*this, io_service,
+            HPX_MOVE(connection), l.get<locality>(),
+            std::chrono::milliseconds(
+                connect_time_limit_ > 0 ? connect_time_limit_ : 0),
+            HPX_MOVE(completed));
+        {
+            std::lock_guard<hpx::spinlock> lock(connections_mtx_);
+            if (stopping_ || aborting_flush_.load(std::memory_order_acquire))
+            {
+                HPX_THROW_EXCEPTION(hpx::error::network_error,
+                    "tcp::connection_handler::async_create_connection",
+                    "the TCP parcelport is shutting down");
+            }
+            connecting_.insert(state);
+        }
+        try
+        {
+            state->start();
+        }
+        catch (...)
+        {
+            std::lock_guard<hpx::spinlock> lock(connections_mtx_);
+            connecting_.erase(state);
+            throw;
+        }
+    }
+
     void connection_handler::abort_outgoing_connections(
         std::error_code const& reason)
     {
+        decltype(connecting_) connecting;
         std::vector<std::shared_ptr<sender>> connections;
         {
             std::lock_guard<hpx::spinlock> lock(connections_mtx_);
+            connecting.swap(connecting_);
             connections.reserve(outgoing_connections_.size());
             for (std::weak_ptr<sender> const& weak : outgoing_connections_)
             {
@@ -1165,6 +1554,9 @@ namespace hpx::parcelset::policies::tcp {
                 }
             }
         }
+
+        for (auto const& state : connecting)
+            state->cancel();
 
         for (std::shared_ptr<sender> const& connection : connections)
         {

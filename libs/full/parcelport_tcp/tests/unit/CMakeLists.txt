@@ -4,8 +4,25 @@
 # Distributed under the Boost Software License, Version 1.0. (See accompanying
 # file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
-set(tests close_on_exec flush_timeout locality_addresses refused_connect
-          zero_copy_null_chunk
+set(tests
+    async_connect
+    async_connect_runtime
+    close_on_exec
+    flush_timeout
+    locality_addresses
+    refused_connect
+    zero_copy_null_chunk
+)
+set(async_connect_PARAMETERS TIMEOUT 30)
+set(async_connect_runtime_PARAMETERS
+    LOCALITIES
+    2
+    PARCELPORTS
+    tcp
+    THREADS_PER_LOCALITY
+    1
+    TIMEOUT
+    30
 )
 
 # two localities that are connected with each other through TCP only

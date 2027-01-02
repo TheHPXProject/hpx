@@ -20,6 +20,7 @@
 #include <memory>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -49,9 +50,8 @@ namespace {
     };
 }    // namespace
 
-int main(int argc, char** argv)
+void test_flush(char const* argv0, bool async)
 {
-    char const* const argv0 = argc > 0 ? argv[0] : "";
     hpx::util::set_hpx_prefix("/");
     std::vector<std::string> const config{"[hpx.parcel]", "address = 127.0.0.1",
         "port = 0", "[hpx.parcel.tcp]", "flush_timeout = 100"};
@@ -69,12 +69,26 @@ int main(int argc, char** argv)
             "127.0.0.1", listener.local_endpoint().port()));
 
     hpx::error_code ec;
-    auto connection = parcelport.create_connection(destination, ec);
+    using connection_type =
+        decltype(parcelport.create_connection(destination, ec));
+    connection_type connection;
+    if (async)
+    {
+        std::promise<connection_type> ready;
+        auto future = ready.get_future();
+        parcelport.async_create_connection(
+            destination, [&ready](auto sender, std::error_code) {
+                ready.set_value(std::move(sender));
+            });
+        connection = future.get();
+    }
+    else
+        connection = parcelport.create_connection(destination, ec);
     HPX_TEST(connection != nullptr);
     if (!connection)
     {
         parcelport.stop();
-        return hpx::util::report_errors();
+        return;
     }
 
     ::asio::ip::tcp::socket frozen_peer(io);
@@ -110,7 +124,15 @@ int main(int argc, char** argv)
 
     std::promise<std::error_code> queued_done;
     auto queued_result = queued_done.get_future();
-    parcelport.queue_pending(destination,
+    // The port is bound but never listens. Shutdown must cancel this
+    // connection attempt as well as the established peer's missing ACK.
+    ::asio::ip::tcp::acceptor unopened(io);
+    unopened.open(::asio::ip::tcp::v4());
+    unopened.bind({::asio::ip::address_v4::loopback(), 0});
+    auto const connecting =
+        hpx::parcelset::locality(hpx::parcelset::policies::tcp::locality(
+            "127.0.0.1", unopened.local_endpoint().port()));
+    parcelport.queue_pending(connecting,
         [&queued_done](std::error_code ec, hpx::parcelset::parcel const&) {
             queued_done.set_value(ec);
         });
@@ -149,6 +171,12 @@ int main(int argc, char** argv)
         std::future_status::ready)
         HPX_TEST_EQ(
             queued_result.get(), std::make_error_code(std::errc::timed_out));
+}
 
+int main(int argc, char** argv)
+{
+    char const* const argv0 = argc > 0 ? argv[0] : "";
+    test_flush(argv0, false);
+    test_flush(argv0, true);
     return hpx::util::report_errors();
 }
