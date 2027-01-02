@@ -11,6 +11,15 @@
 |hpx| V2.1.0 (TBD)
 ==================
 
+Segmented reverse copy
+======================
+
+``hpx::reverse_copy`` supports segmented ``partitioned_vector`` input and
+output iterators with sequenced, parallel, and task policies. It visits the
+source partitions in reverse order and copies bounded chunks between
+localities, while leaving the input unchanged. The input and output ranges
+must not overlap, as for the ordinary ``reverse_copy`` algorithm.
+
 Heap algorithms
 ===============
 
