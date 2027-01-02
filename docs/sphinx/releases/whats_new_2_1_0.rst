@@ -11,6 +11,14 @@
 |hpx| V2.1.0 (TBD)
 ==================
 
+Segmented shift left
+====================
+
+``hpx::shift_left`` now shifts ranges of ``hpx::partitioned_vector`` across
+partition boundaries. Sequenced, parallel, and task policies are supported.
+The transfer is ordered to preserve overlapping source elements, so the
+segmented path currently runs the transfer sequentially.
+
 Heap algorithms
 ===============
 
