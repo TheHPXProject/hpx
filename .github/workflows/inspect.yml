@@ -79,6 +79,12 @@ jobs:
               run: |
                 ninja -j$(nproc) tools.inspect
 
+            - name: Test Inspect .gitignore support
+              shell: bash
+              run: |
+                python3 /hpx/source/tools/inspect/test_inspect_gitignore.py \
+                    --inspect /hpx/build/bin/inspect
+
             - name: Running Inspect Tool
               shell: bash
               working-directory: /hpx/build
