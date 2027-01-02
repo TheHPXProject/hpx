@@ -14,6 +14,7 @@
 #include <hpx/serialization/serialize.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <memory>
 #include <type_traits>
 #endif
 
@@ -42,9 +43,21 @@ namespace hpx::serialization::detail {
                 T* t = reinterpret_cast<T*>(&storage);
                 load_construct_data(ar, t, 0);
 
+                // destroy the object, also if loading its data throws
+                struct destroy
+                {
+                    void operator()(T* p) const noexcept
+                    {
+                        std::destroy_at(p);
+                    }
+                };
+                std::unique_ptr<T, destroy> const guard(t);
+
                 ar.load(*t);
 
-                return *t;
+                // zero-copy chunks may still have to be received into memory
+                // owned by the object, a copy would not see that data
+                return HPX_MOVE(*t);
             }
         }
     };
