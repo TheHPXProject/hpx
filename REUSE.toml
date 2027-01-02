@@ -35,10 +35,13 @@ SPDX-License-Identifier = "BSL-1.0"
 # Repository, CI, and packaging configuration and data
 [[annotations]]
 path = [
+    ".bcr/metadata.template.json",
+    ".bcr/source.template.json",
     ".github/ISSUE_TEMPLATE.md",
     ".github/PULL_REQUEST_TEMPLATE.md",
     ".github/vcpkg/vcpkg.json",
     "CMakePresets.json",
+    "MODULE.bazel.lock",
     "cmake/packaging/rpm/Changelog.txt",
     "tools/.codespell_whitelist",
     "tools/inspect/hpx-no-inspect",

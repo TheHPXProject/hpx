@@ -20,6 +20,7 @@ information on how to build and use |hpx| in different scenarios.
    manual/prerequisites
    manual/getting_hpx
    manual/building_hpx
+   manual/building_with_bazel
    manual/cmake_variables
    manual/using_hpx_on_compiler_explorer
    manual/migration_guide

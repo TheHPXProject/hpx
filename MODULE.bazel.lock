@@ -1,0 +1,647 @@
+{
+  "lockFileVersion": 28,
+  "registryFileHashes": {
+    "https://bcr.bazel.build/bazel_registry.json": "8a28e4aff06ee60aed2a8c281907fb8bcbf3b753c91fb5a5c57da3215d5b3497",
+    "https://bcr.bazel.build/modules/abseil-cpp/20210324.2/MODULE.bazel": "7cd0312e064fde87c8d1cd79ba06c876bd23630c83466e9500321be55c96ace2",
+    "https://bcr.bazel.build/modules/abseil-cpp/20211102.0/MODULE.bazel": "70390338f7a5106231d20620712f7cccb659cd0e9d073d1991c038eb9fc57589",
+    "https://bcr.bazel.build/modules/abseil-cpp/20230125.1/MODULE.bazel": "89047429cb0207707b2dface14ba7f8df85273d484c2572755be4bab7ce9c3a0",
+    "https://bcr.bazel.build/modules/abseil-cpp/20230802.0.bcr.1/MODULE.bazel": "1c8cec495288dccd14fdae6e3f95f772c1c91857047a098fad772034264cc8cb",
+    "https://bcr.bazel.build/modules/abseil-cpp/20230802.0/MODULE.bazel": "d253ae36a8bd9ee3c5955384096ccb6baf16a1b1e93e858370da0a3b94f77c16",
+    "https://bcr.bazel.build/modules/abseil-cpp/20230802.1/MODULE.bazel": "fa92e2eb41a04df73cdabeec37107316f7e5272650f81d6cc096418fe647b915",
+    "https://bcr.bazel.build/modules/abseil-cpp/20240116.1/MODULE.bazel": "37bcdb4440fbb61df6a1c296ae01b327f19e9bb521f9b8e26ec854b6f97309ed",
+    "https://bcr.bazel.build/modules/abseil-cpp/20240116.2/MODULE.bazel": "73939767a4686cd9a520d16af5ab440071ed75cec1a876bf2fcfaf1f71987a16",
+    "https://bcr.bazel.build/modules/abseil-cpp/20250127.1/MODULE.bazel": "c4a89e7ceb9bf1e25cf84a9f830ff6b817b72874088bf5141b314726e46a57c1",
+    "https://bcr.bazel.build/modules/abseil-cpp/20250512.1/MODULE.bazel": "d209fdb6f36ffaf61c509fcc81b19e81b411a999a934a032e10cd009a0226215",
+    "https://bcr.bazel.build/modules/abseil-cpp/20250814.1/MODULE.bazel": "51f2312901470cdab0dbdf3b88c40cd21c62a7ed58a3de45b365ddc5b11bcab2",
+    "https://bcr.bazel.build/modules/abseil-cpp/20250814.1/source.json": "cea3901d7e299da7320700abbaafe57a65d039f10d0d7ea601c4a66938ea4b0c",
+    "https://bcr.bazel.build/modules/apple_support/1.11.1/MODULE.bazel": "1843d7cd8a58369a444fc6000e7304425fba600ff641592161d9f15b179fb896",
+    "https://bcr.bazel.build/modules/apple_support/1.15.1/MODULE.bazel": "a0556fefca0b1bb2de8567b8827518f94db6a6e7e7d632b4c48dc5f865bc7c85",
+    "https://bcr.bazel.build/modules/apple_support/1.21.0/MODULE.bazel": "ac1824ed5edf17dee2fdd4927ada30c9f8c3b520be1b5fd02a5da15bc10bff3e",
+    "https://bcr.bazel.build/modules/apple_support/1.21.1/MODULE.bazel": "5809fa3efab15d1f3c3c635af6974044bac8a4919c62238cce06acee8a8c11f1",
+    "https://bcr.bazel.build/modules/apple_support/2.5.2/MODULE.bazel": "bb1b7081e390a8d3885f642cb0073dfcf8e7a36525e079fa8f5835af7079c0fe",
+    "https://bcr.bazel.build/modules/apple_support/2.8.0/MODULE.bazel": "c45f5176057092afba0be6c48a9ea02101666802f8be536947e099e94757f8ed",
+    "https://bcr.bazel.build/modules/apple_support/2.9.1/MODULE.bazel": "fb209b83ed172af587419acb3340389cfe3260669e5f1c05e1ac3974aca614e0",
+    "https://bcr.bazel.build/modules/apple_support/2.9.1/source.json": "247d9f86d94c546533fb01e6e18b018486f9a6dff5faccae8838ef12e659b2a7",
+    "https://bcr.bazel.build/modules/asio/1.34.2.bcr.1/MODULE.bazel": "2f0d982ed23112b0446d5b74ef271bb7f79228261ccc71243d12d9a1baffbdcc",
+    "https://bcr.bazel.build/modules/asio/1.34.2.bcr.1/source.json": "32133cbe6a3cc999a585331ebd14ab79ff5b2ad25c7d048bef382e8fa5b3e19b",
+    "https://bcr.bazel.build/modules/bazel_features/1.1.1/MODULE.bazel": "27b8c79ef57efe08efccbd9dd6ef70d61b4798320b8d3c134fd571f78963dbcd",
+    "https://bcr.bazel.build/modules/bazel_features/1.10.0/MODULE.bazel": "f75e8807570484a99be90abcd52b5e1f390362c258bcb73106f4544957a48101",
+    "https://bcr.bazel.build/modules/bazel_features/1.11.0/MODULE.bazel": "f9382337dd5a474c3b7d334c2f83e50b6eaedc284253334cf823044a26de03e8",
+    "https://bcr.bazel.build/modules/bazel_features/1.15.0/MODULE.bazel": "d38ff6e517149dc509406aca0db3ad1efdd890a85e049585b7234d04238e2a4d",
+    "https://bcr.bazel.build/modules/bazel_features/1.17.0/MODULE.bazel": "039de32d21b816b47bd42c778e0454217e9c9caac4a3cf8e15c7231ee3ddee4d",
+    "https://bcr.bazel.build/modules/bazel_features/1.18.0/MODULE.bazel": "1be0ae2557ab3a72a57aeb31b29be347bcdc5d2b1eb1e70f39e3851a7e97041a",
+    "https://bcr.bazel.build/modules/bazel_features/1.19.0/MODULE.bazel": "59adcdf28230d220f0067b1f435b8537dd033bfff8db21335ef9217919c7fb58",
+    "https://bcr.bazel.build/modules/bazel_features/1.21.0/MODULE.bazel": "675642261665d8eea09989aa3b8afb5c37627f1be178382c320d1b46afba5e3b",
+    "https://bcr.bazel.build/modules/bazel_features/1.23.0/MODULE.bazel": "fd1ac84bc4e97a5a0816b7fd7d4d4f6d837b0047cf4cbd81652d616af3a6591a",
+    "https://bcr.bazel.build/modules/bazel_features/1.27.0/MODULE.bazel": "621eeee06c4458a9121d1f104efb80f39d34deff4984e778359c60eaf1a8cb65",
+    "https://bcr.bazel.build/modules/bazel_features/1.28.0/MODULE.bazel": "4b4200e6cbf8fa335b2c3f43e1d6ef3e240319c33d43d60cc0fbd4b87ece299d",
+    "https://bcr.bazel.build/modules/bazel_features/1.3.0/MODULE.bazel": "cdcafe83ec318cda34e02948e81d790aab8df7a929cec6f6969f13a489ccecd9",
+    "https://bcr.bazel.build/modules/bazel_features/1.30.0/MODULE.bazel": "a14b62d05969a293b80257e72e597c2da7f717e1e69fa8b339703ed6731bec87",
+    "https://bcr.bazel.build/modules/bazel_features/1.33.0/MODULE.bazel": "8b8dc9d2a4c88609409c3191165bccec0e4cb044cd7a72ccbe826583303459f6",
+    "https://bcr.bazel.build/modules/bazel_features/1.4.1/MODULE.bazel": "e45b6bb2350aff3e442ae1111c555e27eac1d915e77775f6fdc4b351b758b5d7",
+    "https://bcr.bazel.build/modules/bazel_features/1.42.1/MODULE.bazel": "275a59b5406ff18c01739860aa70ad7ccb3cfb474579411decca11c93b951080",
+    "https://bcr.bazel.build/modules/bazel_features/1.50.0/MODULE.bazel": "2083ef9c7a469f520890483ccf8e0189d6e71e2117e7752e15e6554433d5ae3e",
+    "https://bcr.bazel.build/modules/bazel_features/1.55.0/MODULE.bazel": "6cd2e9a25e1f28957c87c94ebf7a5a730d2312582d97c24ec1e1e9a5e6aca596",
+    "https://bcr.bazel.build/modules/bazel_features/1.55.0/source.json": "0bc67827e4a293029523788d7c0099a14fd6e55ec44f539731dad00edf9c5ddc",
+    "https://bcr.bazel.build/modules/bazel_features/1.9.1/MODULE.bazel": "8f679097876a9b609ad1f60249c49d68bfab783dd9be012faf9d82547b14815a",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.0.3/MODULE.bazel": "bcb0fd896384802d1ad283b4e4eb4d718eebd8cb820b0a2c3a347fb971afd9d8",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.1.1/MODULE.bazel": "1add3e7d93ff2e6998f9e118022c84d163917d912f5afafb3058e3d2f1545b5e",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.2.0/MODULE.bazel": "44fe84260e454ed94ad326352a698422dbe372b21a1ac9f3eab76eb531223686",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.2.1/MODULE.bazel": "f35baf9da0efe45fa3da1696ae906eea3d615ad41e2e3def4aeb4e8bc0ef9a7a",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.3.0/MODULE.bazel": "20228b92868bf5cfc41bda7afc8a8ba2a543201851de39d990ec957b513579c5",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.4.1/MODULE.bazel": "a0dcb779424be33100dcae821e9e27e4f2901d9dfd5333efe5ac6a8d7ab75e1d",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.4.2/MODULE.bazel": "3bd40978e7a1fac911d5989e6b09d8f64921865a45822d8b09e815eaa726a651",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.5.0/MODULE.bazel": "32880f5e2945ce6a03d1fbd588e9198c0a959bb42297b2cfaf1685b7bc32e138",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.6.1/MODULE.bazel": "8fdee2dbaace6c252131c00e1de4b165dc65af02ea278476187765e1a617b917",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.7.0/MODULE.bazel": "0db596f4563de7938de764cc8deeabec291f55e8ec15299718b93c4423e9796d",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.7.1/MODULE.bazel": "3120d80c5861aa616222ec015332e5f8d3171e062e3e804a2a0253e1be26e59b",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.8.0/MODULE.bazel": "2fb3fb53675f6adfc1ca5bfbd5cfb655ae350fba4706d924a8ec7e3ba945671c",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.8.1/MODULE.bazel": "88ade7293becda963e0e3ea33e7d54d3425127e0a326e0d17da085a5f1f03ff6",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.8.2/MODULE.bazel": "69ad6927098316848b34a9142bcc975e018ba27f08c4ff403f50c1b6e646ca67",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.9.0/MODULE.bazel": "72997b29dfd95c3fa0d0c48322d05590418edef451f8db8db5509c57875fb4b7",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.9.2/MODULE.bazel": "8c51259b0f4481475586dbfede7591e57b75702e637f840f6138eec80c34b270",
+    "https://bcr.bazel.build/modules/bazel_skylib/1.9.2/source.json": "41cbde7546542dee2f26e3f10bf1c4ac57909943194b7ac48cc5238a01893aa8",
+    "https://bcr.bazel.build/modules/boost.accumulators/1.93.0/MODULE.bazel": "6e9a809325cf258a5162b8c97a56047cd0650d0f3e76e34708879d2e11e11dce",
+    "https://bcr.bazel.build/modules/boost.accumulators/1.93.0/source.json": "3192487d56691faeec60cf13440ea8ae03926fd6b3c21a97a3a4f12c05cc6d0c",
+    "https://bcr.bazel.build/modules/boost.algorithm/1.93.0/MODULE.bazel": "60481fdd620d12bdb3848000964d459df8d923f586b9022287b5e00b26726bb5",
+    "https://bcr.bazel.build/modules/boost.algorithm/1.93.0/source.json": "050c620b82f2552396efa6c2d09081bd9b8725bd5c9f25f8e5c9e0eb9b6ffd39",
+    "https://bcr.bazel.build/modules/boost.align/1.93.0/MODULE.bazel": "d6c1bdf985227e1bc7d2f612b27ac0d2392389e7c45df8839d9088cefe72e36c",
+    "https://bcr.bazel.build/modules/boost.align/1.93.0/source.json": "61840cd546f5e256a16e335ef08b08e4800ba310ce274e874dc2a35c1209a420",
+    "https://bcr.bazel.build/modules/boost.any/1.93.0/MODULE.bazel": "d7841626c5c205ca593a9319ea5013ca9cc80aae59f21b69ef9e28177b3939a9",
+    "https://bcr.bazel.build/modules/boost.any/1.93.0/source.json": "96bb5c02ca7ff4a67e09dabaa4a8e912bb14348acc2c8935f10a7c8f62f7c779",
+    "https://bcr.bazel.build/modules/boost.array/1.93.0/MODULE.bazel": "11e6cf1e11e8750dab69296c552aad9609d09853ba027c5b7f2cd8f78c282517",
+    "https://bcr.bazel.build/modules/boost.array/1.93.0/source.json": "1a51cc72a159ee57c1c60a6020d7dfb82a3ef83ad4899800ffbbaaaaedf1cdb5",
+    "https://bcr.bazel.build/modules/boost.assert/1.93.0/MODULE.bazel": "aa6c9ac54998f968622f3ab76926c561b9d7547195ef6b95526886cf9ef7b9bb",
+    "https://bcr.bazel.build/modules/boost.assert/1.93.0/source.json": "636f6229bb8c3e93624dfef8973fafe856bb6ee4432835e3bc54a50ac7f3bfa8",
+    "https://bcr.bazel.build/modules/boost.atomic/1.93.0/MODULE.bazel": "85f9efc80b63719cb844803067def714a82c8405f1b14119cb1996dffc0c5dc6",
+    "https://bcr.bazel.build/modules/boost.atomic/1.93.0/source.json": "67d12cb03efbc4d489f3cecd5ba2b6ed9c23f2753436471d9a02feda1d128b2c",
+    "https://bcr.bazel.build/modules/boost.bind/1.93.0/MODULE.bazel": "a7625aa21b9d3d2c313f540f89eb14201b199f8c1012c021656a12bece11b35a",
+    "https://bcr.bazel.build/modules/boost.bind/1.93.0/source.json": "282546f3e0c12e1e03a07d0f3133f2311559ba90394bc5a8d2baefa083944255",
+    "https://bcr.bazel.build/modules/boost.chrono/1.93.0/MODULE.bazel": "117e82a4f2c5968e2eacf5794807a11bdb267d9972e38b14ff94ce8e23130b16",
+    "https://bcr.bazel.build/modules/boost.chrono/1.93.0/source.json": "68eef6152cfc0329d012c02431ab178bed2edfa859dd0e0420798395a191536f",
+    "https://bcr.bazel.build/modules/boost.circular_buffer/1.93.0/MODULE.bazel": "10a428450ca10c36f599f24aab7aece547b333c39e9e028a543707944ff9fc1a",
+    "https://bcr.bazel.build/modules/boost.circular_buffer/1.93.0/source.json": "f061dd6053b6026fc54a97975dbd1b405b87f04250570b0e937cb3897b4bff48",
+    "https://bcr.bazel.build/modules/boost.compat/1.93.0/MODULE.bazel": "130d7b227aa9b93c6a5f837fdcfcf620642e3b1ca94abf61cb34e76c4e9a42e1",
+    "https://bcr.bazel.build/modules/boost.compat/1.93.0/source.json": "8c93c0cf8c5def0c7e21c58cbdd2793d40ca1482d06a963d9ae5824ad4f5864b",
+    "https://bcr.bazel.build/modules/boost.compute/1.93.0/MODULE.bazel": "e686e921b31341af20c24c7fe7831c1d9e5ebde641314a0296db86ddb4ac727d",
+    "https://bcr.bazel.build/modules/boost.compute/1.93.0/source.json": "6219799b78fa1710c5774fbd561caf4ef2c869fb68cd84196454ee868edf766f",
+    "https://bcr.bazel.build/modules/boost.concept_check/1.93.0/MODULE.bazel": "a0abc2b133b9cc5e40485b0e02971818a254283d6cc748ac4815b75c77c17577",
+    "https://bcr.bazel.build/modules/boost.concept_check/1.93.0/source.json": "b9361686aecd671bff048a55ff021f46a2ced1c49ff2f583730752d25b843484",
+    "https://bcr.bazel.build/modules/boost.config/1.93.0/MODULE.bazel": "c182f1288cac5e901740b913d194ec85a12e20e8bf330d8f53e2fe0626e3e71d",
+    "https://bcr.bazel.build/modules/boost.config/1.93.0/source.json": "20b843fc347a3097bc642f78074d22bcd33649d6778390d0f2d400e00c7f0b8f",
+    "https://bcr.bazel.build/modules/boost.container/1.93.0/MODULE.bazel": "6326b885849effa7ca7d8c6719ad3c912352e4d3c7195f2a1dc4b6a495d9f76a",
+    "https://bcr.bazel.build/modules/boost.container/1.93.0/source.json": "0068f1fc9e2c41927476abf75c841fbdfe3f670ad0208cd6a473f9e40781bcd3",
+    "https://bcr.bazel.build/modules/boost.container_hash/1.93.0/MODULE.bazel": "dccccdbb704900d48deab8a278ad66220d24e9e37054997412173bffa203b0dd",
+    "https://bcr.bazel.build/modules/boost.container_hash/1.93.0/source.json": "dea9d4d68ede4c0b6431e7b087b7d43df413b3ebd9829d64cc4a7e099d4ce53b",
+    "https://bcr.bazel.build/modules/boost.context/1.93.0/MODULE.bazel": "be4f37673ef6ab32321032b0ef525c8fe3fde4b5bfea21b5eea587da904ed62c",
+    "https://bcr.bazel.build/modules/boost.context/1.93.0/source.json": "3b0fe8b7a4f3a089f975ed742794f5c7f7bf38f4c7c11667a4e3cabaf7bac1db",
+    "https://bcr.bazel.build/modules/boost.conversion/1.93.0/MODULE.bazel": "314dbc113c6b875cdf07748d9ae2192913afaa79092f945dd252135fc3352305",
+    "https://bcr.bazel.build/modules/boost.conversion/1.93.0/source.json": "c4a2f00a197f49bbf59e48762d1b26da1f2edb38978b7d1b87932104688830d3",
+    "https://bcr.bazel.build/modules/boost.core/1.93.0/MODULE.bazel": "7207e4b5bd8c6d0587d5f44f428e91b2acb7bce033ddee5c5348da5fe54fddef",
+    "https://bcr.bazel.build/modules/boost.core/1.93.0/source.json": "b99246026e719e857ecbabb928431bb0bba971fb50c87f802d316256f99962f2",
+    "https://bcr.bazel.build/modules/boost.date_time/1.93.0/MODULE.bazel": "3111d1e01f11872206c3a73ab9bf5ee893ba58e422cc7ef656aadfc5b6b3d195",
+    "https://bcr.bazel.build/modules/boost.date_time/1.93.0/source.json": "f2df9d499363f8934a289446970ba393c0f2b6fd4da02f2e3f65bc6f035a6233",
+    "https://bcr.bazel.build/modules/boost.describe/1.93.0/MODULE.bazel": "c6a7650206198cd58ebc600eb92314acaf2969fe72af3d6c78a06dd1e3f524d4",
+    "https://bcr.bazel.build/modules/boost.describe/1.93.0/source.json": "e9010b4512d4bf4ab2402b2f2be1ad647cc6dcba2e24484a9372c3070ec6b4f6",
+    "https://bcr.bazel.build/modules/boost.detail/1.93.0/MODULE.bazel": "3ecf6d4d451a86744ccd8bcc941e1eae7955ef973d053bed318084beb9af4606",
+    "https://bcr.bazel.build/modules/boost.detail/1.93.0/source.json": "e6ceb32eb199e3e9cd0bc2ce3b7c48353b7d952331e5aff6b08d739aaaae0e67",
+    "https://bcr.bazel.build/modules/boost.dynamic_bitset/1.93.0/MODULE.bazel": "989d0cde9ae43ddc708f575c53fc5090965703df126837cbd1041d7e41d653ea",
+    "https://bcr.bazel.build/modules/boost.dynamic_bitset/1.93.0/source.json": "054b507b4254cf410270440ac4e403850f40a3e361deadfe4d10588a68b47ed9",
+    "https://bcr.bazel.build/modules/boost.endian/1.93.0/MODULE.bazel": "e80dadb8482f1dfb8fa14006342de694ad7683e9bc0a11f6a538eba2d7275f53",
+    "https://bcr.bazel.build/modules/boost.endian/1.93.0/source.json": "aaa2905e2c4e5c531b59aaa3477ac6f481dc00125f2147576087cab7adafb7fe",
+    "https://bcr.bazel.build/modules/boost.exception/1.93.0/MODULE.bazel": "a2827b8419084a4c170261acc081d1bfd413c54cd3666ec5ab21545ce8b92698",
+    "https://bcr.bazel.build/modules/boost.exception/1.93.0/source.json": "b6fca735a82bd7c9894d008a0e6210ffe7bbfe798f36aa8fd356ea3124832385",
+    "https://bcr.bazel.build/modules/boost.filesystem/1.93.0/MODULE.bazel": "6dd48c02cc42add3a6c5b277f01597eb4458e13869a57483c66c0ae86ebc0eb7",
+    "https://bcr.bazel.build/modules/boost.filesystem/1.93.0/source.json": "e1237f8cc353cdb2c5de119e1a2f706b3352fb938305f9a40ffdea29d1484170",
+    "https://bcr.bazel.build/modules/boost.function/1.93.0/MODULE.bazel": "736557f02752cd30ded2daf4759fc4849d7d136cd79074514ef3aa3b4a9f5669",
+    "https://bcr.bazel.build/modules/boost.function/1.93.0/source.json": "3cc26dd24e444fdd6adff1eacd9addffd01908bf5c2f2ce6db7cd1d475b11cd5",
+    "https://bcr.bazel.build/modules/boost.function_types/1.93.0/MODULE.bazel": "11d83ee01de796dd4af0decef8eed29971f772397fc35e09778b82bc4897ca66",
+    "https://bcr.bazel.build/modules/boost.function_types/1.93.0/source.json": "ab096272350b39a6ad640e12defdf9353f2a8aed2d777ff1a1e2c4d4ec35001a",
+    "https://bcr.bazel.build/modules/boost.functional/1.93.0/MODULE.bazel": "3e18b0735c4728b335018f14b720d5ac997bd60c3ebcf1af7c7759b4a0d14cae",
+    "https://bcr.bazel.build/modules/boost.functional/1.93.0/source.json": "1c9bb79032c4ef49e06920d951303eaa44551c5aa62ae4e26e8d4adfad6811f3",
+    "https://bcr.bazel.build/modules/boost.fusion/1.93.0/MODULE.bazel": "668546a22aaacb8af30262d4354fccb9909f96a7ba94bb2ecf108460206affcb",
+    "https://bcr.bazel.build/modules/boost.fusion/1.93.0/source.json": "e915e1a81c15a3d0fd27497a371117d78295b640e34386196b8def8c256befc0",
+    "https://bcr.bazel.build/modules/boost.icl/1.93.0/MODULE.bazel": "41bd54c7fc5fb373289d830e05119643c09355cf5e5473a80b36e6375439a658",
+    "https://bcr.bazel.build/modules/boost.icl/1.93.0/source.json": "4945be3a2132251b80e7f9b22d51b1c03d8e6632e94423e8311f66a2938ccee5",
+    "https://bcr.bazel.build/modules/boost.integer/1.93.0/MODULE.bazel": "d95da4a0969a0c45b0681c6d994c485580791bfc97d1e86ead5c91d5e1d37502",
+    "https://bcr.bazel.build/modules/boost.integer/1.93.0/source.json": "18d05675a943aa9c0172d2ec59e36db86982e01ebbe0a9652b96841455ae1c62",
+    "https://bcr.bazel.build/modules/boost.intrusive/1.93.0/MODULE.bazel": "ceed6c297644f65e8e379b646c6b5553705842e6380d28d9736760aadb1fe780",
+    "https://bcr.bazel.build/modules/boost.intrusive/1.93.0/source.json": "6f1c6c95ac95261aefbda85768f0eac0538bcffcb93fbc2052ad2bbc3d96d82b",
+    "https://bcr.bazel.build/modules/boost.io/1.93.0/MODULE.bazel": "1213dcbe423264e7760ce6737eb7b4724944f02aebb405acfa16c839ed60fb1c",
+    "https://bcr.bazel.build/modules/boost.io/1.93.0/source.json": "ca978953b6ede0100d4fe4c03905cc74cfb72a10a78484ff2cef75cdef50b81b",
+    "https://bcr.bazel.build/modules/boost.iostreams/1.93.0/MODULE.bazel": "1a34e37cae0d26a924dfe4d94b753c0c932ded88f3ea251bca4d8a68dc3a7177",
+    "https://bcr.bazel.build/modules/boost.iostreams/1.93.0/source.json": "31c4b79c9501aad4bd649314cf5c6b1df7e3dde7a984c7a34d49b3174c8046e1",
+    "https://bcr.bazel.build/modules/boost.iterator/1.93.0/MODULE.bazel": "a09ea788d33e99499ec7309897c871fdb0d8ebd41c91e09f9685f67097e771f6",
+    "https://bcr.bazel.build/modules/boost.iterator/1.93.0/source.json": "89288f1b78a43fb176769a86ef48440ad929dd622caa060603240786184eeaf1",
+    "https://bcr.bazel.build/modules/boost.lexical_cast/1.93.0/MODULE.bazel": "e2f58c15273c2cc665eb09461ca48b1b381a2c9526f1a5c054c75418f023189f",
+    "https://bcr.bazel.build/modules/boost.lexical_cast/1.93.0/source.json": "310009644250738da284afe326a3356752280c461483918e5abd8fba9ddcab88",
+    "https://bcr.bazel.build/modules/boost.logic/1.93.0/MODULE.bazel": "61da8b1f1456e1a24df68084721d9c0b37bb24c82b02c71064f50ac4393c87cd",
+    "https://bcr.bazel.build/modules/boost.logic/1.93.0/source.json": "a2db21536fef80674ba9e13d10b1bc8dacf8b4db56497cc3dfae53b9f2802a0a",
+    "https://bcr.bazel.build/modules/boost.move/1.93.0/MODULE.bazel": "54a0060f5dac50af6563b5d366f69f188662218c53265a7e8728ee21706f7b2d",
+    "https://bcr.bazel.build/modules/boost.move/1.93.0/source.json": "4f28bebf43507e71ed4929652001ab354a2a6e4174c9c39db36f5e9d935bff7d",
+    "https://bcr.bazel.build/modules/boost.mp11/1.93.0/MODULE.bazel": "5383bba1c32e7359e9d747528ee6889223b8efcd54f9fc1ae352bb42c505a7af",
+    "https://bcr.bazel.build/modules/boost.mp11/1.93.0/source.json": "7f18a38af5cc2a85a06feb08411eacfb96740bef9c0825b7d24427a19a278135",
+    "https://bcr.bazel.build/modules/boost.mpl/1.93.0/MODULE.bazel": "e7b263e840bf9ced5b22374b0dc0849fc3fb4ab9efd80699965c19740168401f",
+    "https://bcr.bazel.build/modules/boost.mpl/1.93.0/source.json": "5d5189278ad624f7d74aaaa6d9a313e1246733c80406423557917cdee50253d6",
+    "https://bcr.bazel.build/modules/boost.multi_index/1.93.0/MODULE.bazel": "f9643274de23782aa0cc3902fb3907ae9490d214ee53ca2706da4228962fbb9a",
+    "https://bcr.bazel.build/modules/boost.multi_index/1.93.0/source.json": "6617c3a7942365ecb7c920a2308aa413bcb49d88584a0f2233a1766569953f35",
+    "https://bcr.bazel.build/modules/boost.numeric_conversion/1.93.0/MODULE.bazel": "8dcf740ab6f89fe6d91794c1b4920d66410392da064afaebdeca0c446819a2e5",
+    "https://bcr.bazel.build/modules/boost.numeric_conversion/1.93.0/source.json": "6421b8974bed6ad1499cfa418635b16f100aac3c303adb2359e4eb1db57adaac",
+    "https://bcr.bazel.build/modules/boost.numeric_interval/1.93.0/MODULE.bazel": "bdd414b723004f5df5466731d31dcd66684d841f9261a2925cc502a15ce76082",
+    "https://bcr.bazel.build/modules/boost.numeric_interval/1.93.0/source.json": "dba66f982fc05816cfdd871340aa9f3cd47f3680317d2ed410a9078efc38f512",
+    "https://bcr.bazel.build/modules/boost.numeric_ublas/1.93.0/MODULE.bazel": "46a6f16deebdd52730120cc2d36034ee1b9a084ac32b04c77c31328755fedebc",
+    "https://bcr.bazel.build/modules/boost.numeric_ublas/1.93.0/source.json": "d8e14b0fcc29a343808483f54b78a1e54bbd0597567986f841254862203c17c2",
+    "https://bcr.bazel.build/modules/boost.optional/1.93.0/MODULE.bazel": "43cf32856bf19d91deaa64de15df43baf32c1ae6432731ea84e0e8ac9102bf96",
+    "https://bcr.bazel.build/modules/boost.optional/1.93.0/source.json": "290febf45a22084203748f853c0b053bae095cab1045e34ca547b1da5d8e79a6",
+    "https://bcr.bazel.build/modules/boost.parameter/1.93.0/MODULE.bazel": "80491c338d2691dd2a3ec24a351934095d5202c85c8d8f7639d8005c36e031db",
+    "https://bcr.bazel.build/modules/boost.parameter/1.93.0/source.json": "024e6431b642d543c9047030cacc3c1219d2c05b1569bb5bee04c27abf96a813",
+    "https://bcr.bazel.build/modules/boost.phoenix/1.93.0/MODULE.bazel": "417235e7a5ef30512e9e29045ccefaa5365d4e6b0ae17ee930b0ca736c873c31",
+    "https://bcr.bazel.build/modules/boost.phoenix/1.93.0/source.json": "b950cd8c9b98ab567c44e4583c4b3570e44069c5a4f3339385a96a592830a290",
+    "https://bcr.bazel.build/modules/boost.pool/1.93.0/MODULE.bazel": "880bc2a00d3a7d66f271ec68684cc0ba9dccadee2631e3658e8a50b9ac32c930",
+    "https://bcr.bazel.build/modules/boost.pool/1.93.0/source.json": "93202f058967502666d6bd76940207ac6e62d97825f0a4561b0bfa5bbcc6394f",
+    "https://bcr.bazel.build/modules/boost.predef/1.93.0/MODULE.bazel": "ddaf76b89955e0d02f3ea3b8d65be6110b906da5f1e641bc74af4f5ad3f0c520",
+    "https://bcr.bazel.build/modules/boost.predef/1.93.0/source.json": "54b02dce4999774b3801c01793823c58cb2a1182a2eb4013e48076191e1bdedc",
+    "https://bcr.bazel.build/modules/boost.preprocessor/1.93.0/MODULE.bazel": "0d52d41be7535d281beda7499fdeb2067cd9c3f2ff2e133bbb231075a816f0fc",
+    "https://bcr.bazel.build/modules/boost.preprocessor/1.93.0/source.json": "4e30261705868ab147d9116479bdc349d8d7e8f63adf58671689e380788b8549",
+    "https://bcr.bazel.build/modules/boost.property_tree/1.93.0/MODULE.bazel": "5aab913a7acb9a41665104dad2c329077012dd4ba1b20bee40f010a4bdb6c4fb",
+    "https://bcr.bazel.build/modules/boost.property_tree/1.93.0/source.json": "635197a3992e07fea65f4dc8e9f3c9fd6d229ee650fb3ecf99e41945a79e66e4",
+    "https://bcr.bazel.build/modules/boost.proto/1.93.0/MODULE.bazel": "ea14d24f1db66c0ead4dbf4c0d37e10223477b31784c9535386fc7302a2104ca",
+    "https://bcr.bazel.build/modules/boost.proto/1.93.0/source.json": "0e158e44d149842f57a490d021439be5141de677748512d967e28d58182b3d2a",
+    "https://bcr.bazel.build/modules/boost.random/1.93.0/MODULE.bazel": "223d13127547957a766bd3bc37587ba583672e9f2ed65edc808877d5d5ca260d",
+    "https://bcr.bazel.build/modules/boost.random/1.93.0/source.json": "a70127e563650d3ac6f0fc503d23f5d534adae4c7d96cfbeba7c68a03f3bb201",
+    "https://bcr.bazel.build/modules/boost.range/1.93.0/MODULE.bazel": "893284d8e325ea6ff67316d87d896e9ae732fc4bb052eaad020c8b31b79c7553",
+    "https://bcr.bazel.build/modules/boost.range/1.93.0/source.json": "323f55f2a0df44454031e316cc34ee3ed1ae4577158f4c5c0f66a9df7ce14f00",
+    "https://bcr.bazel.build/modules/boost.ratio/1.93.0/MODULE.bazel": "34cc9efbb6ca38b9eaf5ff180afceaecfc611b6c2ff0b56aee17519671277215",
+    "https://bcr.bazel.build/modules/boost.ratio/1.93.0/source.json": "efa6b6dd050ee9b3216c76e71e98a24105d7ab70a4fe23e592413dc3285399c7",
+    "https://bcr.bazel.build/modules/boost.rational/1.93.0/MODULE.bazel": "124120b05b4c53256f9c3f4cb4c568e2054268b4609c1c39fc64057b994b79c2",
+    "https://bcr.bazel.build/modules/boost.rational/1.93.0/source.json": "4bdac6282a6a75b8b3ad3cac315ff9cee5ffb78105f7c4d456eef1cda9a768cc",
+    "https://bcr.bazel.build/modules/boost.regex/1.93.0/MODULE.bazel": "9c8fb9c2c32c7e17ef9637c1d21a13b14c6963ed4a7ef9762044515f94b83b88",
+    "https://bcr.bazel.build/modules/boost.regex/1.93.0/source.json": "fff25905fc49535d21b66246b716f2c09b905be03e3267ef9c0156ee4a2c0a90",
+    "https://bcr.bazel.build/modules/boost.scope/1.93.0/MODULE.bazel": "a56fa4486bf64b389dddfaa34fab61e3514994b82de0923008177acb43f0c879",
+    "https://bcr.bazel.build/modules/boost.scope/1.93.0/source.json": "3940dbcbf02f3e5bedde0497e0160a9d1bb204c71bc71deec9f57bd390a6228d",
+    "https://bcr.bazel.build/modules/boost.serialization/1.93.0/MODULE.bazel": "1c8c5376daf2f29239172985060cd21061927c59424d5eca1e3c7ca5cd308662",
+    "https://bcr.bazel.build/modules/boost.serialization/1.93.0/source.json": "3e1df9a9d679eb9a5c9c80cbbf405de5f35e42b20d1a9267f9afc0489b74b642",
+    "https://bcr.bazel.build/modules/boost.smart_ptr/1.93.0/MODULE.bazel": "de4dddb29d881e96e9c0b2160d2d809aa2bbe00edc1698f6cc672a9ec85f8de7",
+    "https://bcr.bazel.build/modules/boost.smart_ptr/1.93.0/source.json": "cafe25fd98b8cb24f62722249aeda4a9e6652011fcd538971c35567bb5181ea5",
+    "https://bcr.bazel.build/modules/boost.spirit/1.93.0/MODULE.bazel": "969b4e0741ce951ace3d7665618ad5cae2379767b760dec0518c02dfe0e5679d",
+    "https://bcr.bazel.build/modules/boost.spirit/1.93.0/source.json": "d296f76f44585ee9e37bc3c22af8a542112c4944fb6bcf82e75d3d1b2f6e4f17",
+    "https://bcr.bazel.build/modules/boost.static_assert/1.93.0/MODULE.bazel": "dad67860d1973d12586cbc5c85cc4a2337eb331b81ceb35c0a786c50ab05e7d9",
+    "https://bcr.bazel.build/modules/boost.static_assert/1.93.0/source.json": "afe225e0de84007d45296467af1f2a6400754bfb51fe173b636c86e3522b7767",
+    "https://bcr.bazel.build/modules/boost.system/1.93.0/MODULE.bazel": "4cdd628b0ea9761c0498090f3b5b558eaaa75f2ee56b9d516a07cccc3d0ede0a",
+    "https://bcr.bazel.build/modules/boost.system/1.93.0/source.json": "853f898161a3977c3b22385f50b07210e965d98dd4e52e40b2134bb98ba6a32b",
+    "https://bcr.bazel.build/modules/boost.thread/1.93.0/MODULE.bazel": "ad16fcfd857384dec57d1750e04ad0ad8bc8c9a7327c484dd080fd05e6cd6891",
+    "https://bcr.bazel.build/modules/boost.thread/1.93.0/source.json": "5d352ea3783b5adb7489d3e8128755b9fd78f23472d495c9be55b4d9c00cd8cd",
+    "https://bcr.bazel.build/modules/boost.throw_exception/1.93.0/MODULE.bazel": "2c0a38d48f66befc8fffc51a95513ff51ae097c7e7a5b56b956c0f8d00d11236",
+    "https://bcr.bazel.build/modules/boost.throw_exception/1.93.0/source.json": "8a55a0ae7753c29480502390c2f091241292a5dff72b8a0f74b44e9e0809787a",
+    "https://bcr.bazel.build/modules/boost.tokenizer/1.93.0/MODULE.bazel": "3d41fc2a8fd9dfbeba372c81f76ab81694585cdb8bc1283878421bf1c1971de2",
+    "https://bcr.bazel.build/modules/boost.tokenizer/1.93.0/source.json": "85dee2be39b35adaecdaa8c4a7b7a455213ccd25d1410fd3ee8609ebe1587f99",
+    "https://bcr.bazel.build/modules/boost.tuple/1.93.0/MODULE.bazel": "c462433a45a079fb3d8a58bb6cc336c72a566f2faea81e0daf090adfc0cdaefc",
+    "https://bcr.bazel.build/modules/boost.tuple/1.93.0/source.json": "d1f7aa1a4efc45252b142e58cdfce061762c256da0abe4f73bb293d6e4d17ce8",
+    "https://bcr.bazel.build/modules/boost.type_index/1.93.0/MODULE.bazel": "5335973a06d2197771a42f1cf6beeb5252b80f1b5bec3e6c1b41fd6b115e13e5",
+    "https://bcr.bazel.build/modules/boost.type_index/1.93.0/source.json": "e49fa093f27481bd16c55b70a16a12166014bac101f026ef261c466b6663b6ce",
+    "https://bcr.bazel.build/modules/boost.type_traits/1.93.0/MODULE.bazel": "dead2feffe65bc73ed7add74faaea590e012b2d2cc33093acfd65e8798e315a7",
+    "https://bcr.bazel.build/modules/boost.type_traits/1.93.0/source.json": "b05b58c2f418aae7c727fb3009bc50abe41e085573787a228d8590565e2a2cce",
+    "https://bcr.bazel.build/modules/boost.typeof/1.93.0/MODULE.bazel": "2479958e26993542912941ac90cc86e87cce75e2fb159ebd25e1bcc6d9630b1d",
+    "https://bcr.bazel.build/modules/boost.typeof/1.93.0/source.json": "1dbeb9415b783344553c39a66a797f7378f56cb2568d68ddea35ba8f7be6ed29",
+    "https://bcr.bazel.build/modules/boost.unordered/1.93.0/MODULE.bazel": "51b4546be230d87ac52dd9e6b77c1102f6c14e59e9739a84747aa452030ea25d",
+    "https://bcr.bazel.build/modules/boost.unordered/1.93.0/source.json": "41d1b4182ee318b0e3395acf96aa8f0d04e04df98d656b2915fcbf64650d2259",
+    "https://bcr.bazel.build/modules/boost.utility/1.93.0/MODULE.bazel": "2155bc0d68b49185d8904caf4913077b50fae1fe2bdeb80144d7e8373b3034c3",
+    "https://bcr.bazel.build/modules/boost.utility/1.93.0/source.json": "e05235151d4369e8b8c69d43242fc25299d88408e4da13fd1f2aea41d8a3d3fd",
+    "https://bcr.bazel.build/modules/boost.uuid/1.93.0/MODULE.bazel": "9eb7f00a235de7dffbc4e35fdf72f147b109f7e91a779419f53693ff21225664",
+    "https://bcr.bazel.build/modules/boost.uuid/1.93.0/source.json": "b8b7b114c9d3923860c06df6c05d6bbe48f8a940c9b1ff8d65e87c84373653d0",
+    "https://bcr.bazel.build/modules/boost.variant/1.93.0/MODULE.bazel": "25479bc87646a45afdadaa1cbc0d15acde1440e6885a039312eaedc8670d2dc1",
+    "https://bcr.bazel.build/modules/boost.variant/1.93.0/source.json": "8e64f5602768a8103342a61571e4bdc7fff196ef60f97addc4465d4c652513e3",
+    "https://bcr.bazel.build/modules/boost.variant2/1.93.0/MODULE.bazel": "0e0a392043b5e57e8f7d4fa8b63e074431cc9c860617face06010d83c1d79209",
+    "https://bcr.bazel.build/modules/boost.variant2/1.93.0/source.json": "4bee1a663c2c8482a937c036087da0fca6841ca9658c7fe8b98b1f206d988065",
+    "https://bcr.bazel.build/modules/boost.winapi/1.93.0/MODULE.bazel": "2a8d622c7c66560e6f64f3f5c14929d7189d50d32dab7d93e64bfa797a085894",
+    "https://bcr.bazel.build/modules/boost.winapi/1.93.0/source.json": "738e44b81e44cd8aa0d1a976c45d40d98402fb92e26c6cc23b89a658dc2b1685",
+    "https://bcr.bazel.build/modules/boost/1.93.0/MODULE.bazel": "bcd9cc042074300cf2207446b7993238f0582fd2b66cf160036c51b978702559",
+    "https://bcr.bazel.build/modules/boost/1.93.0/source.json": "88ee9846b02299579879c69f3be32495ee5373e20ad891249477857d582f3d84",
+    "https://bcr.bazel.build/modules/buildozer/8.5.1/MODULE.bazel": "a35d9561b3fc5b18797c330793e99e3b834a473d5fbd3d7d7634aafc9bdb6f8f",
+    "https://bcr.bazel.build/modules/buildozer/8.5.1/source.json": "e3386e6ff4529f2442800dee47ad28d3e6487f36a1f75ae39ae56c70f0cd2fbd",
+    "https://bcr.bazel.build/modules/bzip2/1.0.8.bcr.3/MODULE.bazel": "29ecf4babfd3c762be00d7573c288c083672ab60e79c833ff7f49ee662e54471",
+    "https://bcr.bazel.build/modules/bzip2/1.0.8.bcr.3/source.json": "8be4a3ef2599693f759e5c0990a4cc5a246ac08db4c900a38f852ba25b5c39be",
+    "https://bcr.bazel.build/modules/google_benchmark/1.8.2/MODULE.bazel": "a70cf1bba851000ba93b58ae2f6d76490a9feb74192e57ab8e8ff13c34ec50cb",
+    "https://bcr.bazel.build/modules/googletest/1.11.0/MODULE.bazel": "3a83f095183f66345ca86aa13c58b59f9f94a2f81999c093d4eeaa2d262d12f4",
+    "https://bcr.bazel.build/modules/googletest/1.14.0.bcr.1/MODULE.bazel": "22c31a561553727960057361aa33bf20fb2e98584bc4fec007906e27053f80c6",
+    "https://bcr.bazel.build/modules/googletest/1.14.0/MODULE.bazel": "cfbcbf3e6eac06ef9d85900f64424708cc08687d1b527f0ef65aa7517af8118f",
+    "https://bcr.bazel.build/modules/googletest/1.15.2/MODULE.bazel": "6de1edc1d26cafb0ea1a6ab3f4d4192d91a312fd2d360b63adaa213cd00b2108",
+    "https://bcr.bazel.build/modules/googletest/1.17.0/MODULE.bazel": "dbec758171594a705933a29fcf69293d2468c49ec1f2ebca65c36f504d72df46",
+    "https://bcr.bazel.build/modules/googletest/1.17.0/source.json": "38e4454b25fc30f15439c0378e57909ab1fd0a443158aa35aec685da727cd713",
+    "https://bcr.bazel.build/modules/jsoncpp/1.9.5/MODULE.bazel": "31271aedc59e815656f5736f282bb7509a97c7ecb43e927ac1a37966e0578075",
+    "https://bcr.bazel.build/modules/jsoncpp/1.9.6/MODULE.bazel": "2f8d20d3b7d54143213c4dfc3d98225c42de7d666011528dc8fe91591e2e17b0",
+    "https://bcr.bazel.build/modules/jsoncpp/1.9.6/source.json": "a04756d367a2126c3541682864ecec52f92cdee80a35735a3cb249ce015ca000",
+    "https://bcr.bazel.build/modules/libpfm/4.11.0/MODULE.bazel": "45061ff025b301940f1e30d2c16bea596c25b176c8b6b3087e92615adbd52902",
+    "https://bcr.bazel.build/modules/nlohmann_json/3.6.1/MODULE.bazel": "6f7b417dcc794d9add9e556673ad25cb3ba835224290f4f848f8e2db1e1fca74",
+    "https://bcr.bazel.build/modules/nlohmann_json/3.6.1/source.json": "f448c6e8963fdfa7eb831457df83ad63d3d6355018f6574fb017e8169deb43a9",
+    "https://bcr.bazel.build/modules/openssl/3.5.5.bcr.0/MODULE.bazel": "04f3518a662b53d92c96cdd0b59b57073ade232da2b4cc86d4874b0912b9abb1",
+    "https://bcr.bazel.build/modules/openssl/3.5.5.bcr.0/source.json": "0c834ac96ce75ae7b6d49534878d88e059bcfb42a49d4aa7bcbaf8994a106e95",
+    "https://bcr.bazel.build/modules/package_metadata/0.0.3/MODULE.bazel": "77890552ecea9e284b5424c9de827a58099348763a4359e975c359a83d4faa83",
+    "https://bcr.bazel.build/modules/package_metadata/0.0.3/source.json": "742075a428ad12a3fa18a69014c2f57f01af910c6d9d18646c990200853e641a",
+    "https://bcr.bazel.build/modules/platforms/0.0.10/MODULE.bazel": "8cb8efaf200bdeb2150d93e162c40f388529a25852b332cec879373771e48ed5",
+    "https://bcr.bazel.build/modules/platforms/0.0.11/MODULE.bazel": "0daefc49732e227caa8bfa834d65dc52e8cc18a2faf80df25e8caea151a9413f",
+    "https://bcr.bazel.build/modules/platforms/0.0.4/MODULE.bazel": "9b328e31ee156f53f3c416a64f8491f7eb731742655a47c9eec4703a71644aee",
+    "https://bcr.bazel.build/modules/platforms/0.0.5/MODULE.bazel": "5733b54ea419d5eaf7997054bb55f6a1d0b5ff8aedf0176fef9eea44f3acda37",
+    "https://bcr.bazel.build/modules/platforms/0.0.6/MODULE.bazel": "ad6eeef431dc52aefd2d77ed20a4b353f8ebf0f4ecdd26a807d2da5aa8cd0615",
+    "https://bcr.bazel.build/modules/platforms/0.0.7/MODULE.bazel": "72fd4a0ede9ee5c021f6a8dd92b503e089f46c227ba2813ff183b71616034814",
+    "https://bcr.bazel.build/modules/platforms/0.0.8/MODULE.bazel": "9f142c03e348f6d263719f5074b21ef3adf0b139ee4c5133e2aa35664da9eb2d",
+    "https://bcr.bazel.build/modules/platforms/0.0.9/MODULE.bazel": "4a87a60c927b56ddd67db50c89acaa62f4ce2a1d2149ccb63ffd871d5ce29ebc",
+    "https://bcr.bazel.build/modules/platforms/1.0.0/MODULE.bazel": "f05feb42b48f1b3c225e4ccf351f367be0371411a803198ec34a389fb22aa580",
+    "https://bcr.bazel.build/modules/platforms/1.1.0/MODULE.bazel": "1c0c09f5bdcf4b3f924720d2478a3711cb39f4977019ca5988685e5b7e18b3d2",
+    "https://bcr.bazel.build/modules/platforms/1.1.0/source.json": "fcf351c47596c939140ab0d333dfdd08ed1ea6ce33c2fe70c12493a301cf1344",
+    "https://bcr.bazel.build/modules/protobuf/21.7/MODULE.bazel": "a5a29bb89544f9b97edce05642fac225a808b5b7be74038ea3640fae2f8e66a7",
+    "https://bcr.bazel.build/modules/protobuf/27.0/MODULE.bazel": "7873b60be88844a0a1d8f80b9d5d20cfbd8495a689b8763e76c6372998d3f64c",
+    "https://bcr.bazel.build/modules/protobuf/29.0-rc2/MODULE.bazel": "6241d35983510143049943fc0d57937937122baf1b287862f9dc8590fc4c37df",
+    "https://bcr.bazel.build/modules/protobuf/29.0-rc3/MODULE.bazel": "33c2dfa286578573afc55a7acaea3cada4122b9631007c594bf0729f41c8de92",
+    "https://bcr.bazel.build/modules/protobuf/29.1/MODULE.bazel": "557c3457560ff49e122ed76c0bc3397a64af9574691cb8201b4e46d4ab2ecb95",
+    "https://bcr.bazel.build/modules/protobuf/3.19.0/MODULE.bazel": "6b5fbb433f760a99a22b18b6850ed5784ef0e9928a72668b66e4d7ccd47db9b0",
+    "https://bcr.bazel.build/modules/protobuf/32.1/MODULE.bazel": "89cd2866a9cb07fee9ff74c41ceace11554f32e0d849de4e23ac55515cfada4d",
+    "https://bcr.bazel.build/modules/protobuf/33.4/MODULE.bazel": "114775b816b38b6d0ca620450d6b02550c60ceedfdc8d9a229833b34a223dc42",
+    "https://bcr.bazel.build/modules/protobuf/33.4/source.json": "555f8686b4c7d6b5ba731fbea13bf656b4bfd9a7ff629c1d9d3f6e1d6155de79",
+    "https://bcr.bazel.build/modules/pybind11_bazel/2.11.1/MODULE.bazel": "88af1c246226d87e65be78ed49ecd1e6f5e98648558c14ce99176da041dc378e",
+    "https://bcr.bazel.build/modules/pybind11_bazel/2.12.0/MODULE.bazel": "e6f4c20442eaa7c90d7190d8dc539d0ab422f95c65a57cc59562170c58ae3d34",
+    "https://bcr.bazel.build/modules/pybind11_bazel/2.12.0/source.json": "6900fdc8a9e95866b8c0d4ad4aba4d4236317b5c1cd04c502df3f0d33afed680",
+    "https://bcr.bazel.build/modules/re2/2023-09-01/MODULE.bazel": "cb3d511531b16cfc78a225a9e2136007a48cf8a677e4264baeab57fe78a80206",
+    "https://bcr.bazel.build/modules/re2/2024-07-02.bcr.1/MODULE.bazel": "b4963dda9b31080be1905ef085ecd7dd6cd47c05c79b9cdf83ade83ab2ab271a",
+    "https://bcr.bazel.build/modules/re2/2024-07-02.bcr.1/source.json": "2ff292be6ef3340325ce8a045ecc326e92cbfab47c7cbab4bd85d28971b97ac4",
+    "https://bcr.bazel.build/modules/re2/2024-07-02/MODULE.bazel": "0eadc4395959969297cbcf31a249ff457f2f1d456228c67719480205aa306daa",
+    "https://bcr.bazel.build/modules/rules_android/0.1.1/MODULE.bazel": "48809ab0091b07ad0182defb787c4c5328bd3a278938415c00a7b69b50c4d3a8",
+    "https://bcr.bazel.build/modules/rules_android/0.1.1/source.json": "e6986b41626ee10bdc864937ffb6d6bf275bb5b9c65120e6137d56e6331f089e",
+    "https://bcr.bazel.build/modules/rules_apple/3.16.0/MODULE.bazel": "0d1caf0b8375942ce98ea944be754a18874041e4e0459401d925577624d3a54a",
+    "https://bcr.bazel.build/modules/rules_apple/4.1.0/MODULE.bazel": "76e10fd4a48038d3fc7c5dc6e63b7063bbf5304a2e3bd42edda6ec660eebea68",
+    "https://bcr.bazel.build/modules/rules_apple/4.1.0/source.json": "8ee81e1708756f81b343a5eb2b2f0b953f1d25c4ab3d4a68dc02754872e80715",
+    "https://bcr.bazel.build/modules/rules_cc/0.0.1/MODULE.bazel": "cb2aa0747f84c6c3a78dad4e2049c154f08ab9d166b1273835a8174940365647",
+    "https://bcr.bazel.build/modules/rules_cc/0.0.10/MODULE.bazel": "ec1705118f7eaedd6e118508d3d26deba2a4e76476ada7e0e3965211be012002",
+    "https://bcr.bazel.build/modules/rules_cc/0.0.13/MODULE.bazel": "0e8529ed7b323dad0775ff924d2ae5af7640b23553dfcd4d34344c7e7a867191",
+    "https://bcr.bazel.build/modules/rules_cc/0.0.15/MODULE.bazel": "6704c35f7b4a72502ee81f61bf88706b54f06b3cbe5558ac17e2e14666cd5dcc",
+    "https://bcr.bazel.build/modules/rules_cc/0.0.16/MODULE.bazel": "7661303b8fc1b4d7f532e54e9d6565771fea666fbdf839e0a86affcd02defe87",
+    "https://bcr.bazel.build/modules/rules_cc/0.0.17/MODULE.bazel": "2ae1d8f4238ec67d7185d8861cb0a2cdf4bc608697c331b95bf990e69b62e64a",
+    "https://bcr.bazel.build/modules/rules_cc/0.0.2/MODULE.bazel": "6915987c90970493ab97393024c156ea8fb9f3bea953b2f3ec05c34f19b5695c",
+    "https://bcr.bazel.build/modules/rules_cc/0.0.6/MODULE.bazel": "abf360251023dfe3efcef65ab9d56beefa8394d4176dd29529750e1c57eaa33f",
+    "https://bcr.bazel.build/modules/rules_cc/0.0.8/MODULE.bazel": "964c85c82cfeb6f3855e6a07054fdb159aced38e99a5eecf7bce9d53990afa3e",
+    "https://bcr.bazel.build/modules/rules_cc/0.0.9/MODULE.bazel": "836e76439f354b89afe6a911a7adf59a6b2518fafb174483ad78a2a2fde7b1c5",
+    "https://bcr.bazel.build/modules/rules_cc/0.1.1/MODULE.bazel": "2f0222a6f229f0bf44cd711dc13c858dad98c62d52bd51d8fc3a764a83125513",
+    "https://bcr.bazel.build/modules/rules_cc/0.1.2/MODULE.bazel": "557ddc3a96858ec0d465a87c0a931054d7dcfd6583af2c7ed3baf494407fd8d0",
+    "https://bcr.bazel.build/modules/rules_cc/0.1.5/MODULE.bazel": "88dfc9361e8b5ae1008ac38f7cdfd45ad738e4fa676a3ad67d19204f045a1fd8",
+    "https://bcr.bazel.build/modules/rules_cc/0.2.0/MODULE.bazel": "b5c17f90458caae90d2ccd114c81970062946f49f355610ed89bebf954f5783c",
+    "https://bcr.bazel.build/modules/rules_cc/0.2.13/MODULE.bazel": "eecdd666eda6be16a8d9dc15e44b5c75133405e820f620a234acc4b1fdc5aa37",
+    "https://bcr.bazel.build/modules/rules_cc/0.2.15/MODULE.bazel": "6a0a4a75a57aa6dc888300d848053a58c6b12a29f89d4304e1c41448514ec6e8",
+    "https://bcr.bazel.build/modules/rules_cc/0.2.17/MODULE.bazel": "1849602c86cb60da8613d2de887f9566a6d354a6df6d7009f9d04a14402f9a84",
+    "https://bcr.bazel.build/modules/rules_cc/0.2.20/MODULE.bazel": "f5c07bce5ddcb99be21a0812ff5aadb439e688b7449c6542152363b2fd859c1a",
+    "https://bcr.bazel.build/modules/rules_cc/0.2.25/MODULE.bazel": "4a3d4f3606d3b3190be495dbc497acca552807d1d5540661ef0d1658472882e3",
+    "https://bcr.bazel.build/modules/rules_cc/0.2.31/MODULE.bazel": "1854c71cb1d93e543694b4f0feb734a3681cb5f7f2017b5eff14815b93fd59c1",
+    "https://bcr.bazel.build/modules/rules_cc/0.2.31/source.json": "366c10422a849234fc0ed4e45f1a9797a63c94108664a7e0a3a78a4919007a17",
+    "https://bcr.bazel.build/modules/rules_cc/0.2.4/MODULE.bazel": "1ff1223dfd24f3ecf8f028446d4a27608aa43c3f41e346d22838a4223980b8cc",
+    "https://bcr.bazel.build/modules/rules_foreign_cc/0.9.0/MODULE.bazel": "c9e8c682bf75b0e7c704166d79b599f93b72cfca5ad7477df596947891feeef6",
+    "https://bcr.bazel.build/modules/rules_fuzzing/0.5.2/MODULE.bazel": "40c97d1144356f52905566c55811f13b299453a14ac7769dfba2ac38192337a8",
+    "https://bcr.bazel.build/modules/rules_java/4.0.0/MODULE.bazel": "5a78a7ae82cd1a33cef56dc578c7d2a46ed0dca12643ee45edbb8417899e6f74",
+    "https://bcr.bazel.build/modules/rules_java/5.3.5/MODULE.bazel": "a4ec4f2db570171e3e5eb753276ee4b389bae16b96207e9d3230895c99644b86",
+    "https://bcr.bazel.build/modules/rules_java/6.5.2/MODULE.bazel": "1d440d262d0e08453fa0c4d8f699ba81609ed0e9a9a0f02cd10b3e7942e61e31",
+    "https://bcr.bazel.build/modules/rules_java/7.10.0/MODULE.bazel": "530c3beb3067e870561739f1144329a21c851ff771cd752a49e06e3dc9c2e71a",
+    "https://bcr.bazel.build/modules/rules_java/7.12.2/MODULE.bazel": "579c505165ee757a4280ef83cda0150eea193eed3bef50b1004ba88b99da6de6",
+    "https://bcr.bazel.build/modules/rules_java/7.2.0/MODULE.bazel": "06c0334c9be61e6cef2c8c84a7800cef502063269a5af25ceb100b192453d4ab",
+    "https://bcr.bazel.build/modules/rules_java/7.6.1/MODULE.bazel": "2f14b7e8a1aa2f67ae92bc69d1ec0fa8d9f827c4e17ff5e5f02e91caa3b2d0fe",
+    "https://bcr.bazel.build/modules/rules_java/8.3.2/MODULE.bazel": "7336d5511ad5af0b8615fdc7477535a2e4e723a357b6713af439fe8cf0195017",
+    "https://bcr.bazel.build/modules/rules_java/8.5.1/MODULE.bazel": "d8a9e38cc5228881f7055a6079f6f7821a073df3744d441978e7a43e20226939",
+    "https://bcr.bazel.build/modules/rules_java/8.6.1/MODULE.bazel": "f4808e2ab5b0197f094cabce9f4b006a27766beb6a9975931da07099560ca9c2",
+    "https://bcr.bazel.build/modules/rules_java/9.1.0/MODULE.bazel": "ee63f27e36a3fada80342869361182f120a9819c74320e8e65b1e04ba0cd7a9d",
+    "https://bcr.bazel.build/modules/rules_java/9.1.0/source.json": "da589573c1dee2c9ac4a568b301269a2e8191110ff0345c1a959fa7ea6c4dfd6",
+    "https://bcr.bazel.build/modules/rules_jvm_external/4.4.2/MODULE.bazel": "a56b85e418c83eb1839819f0b515c431010160383306d13ec21959ac412d2fe7",
+    "https://bcr.bazel.build/modules/rules_jvm_external/5.1/MODULE.bazel": "33f6f999e03183f7d088c9be518a63467dfd0be94a11d0055fe2d210f89aa909",
+    "https://bcr.bazel.build/modules/rules_jvm_external/5.2/MODULE.bazel": "d9351ba35217ad0de03816ef3ed63f89d411349353077348a45348b096615036",
+    "https://bcr.bazel.build/modules/rules_jvm_external/6.3/MODULE.bazel": "c998e060b85f71e00de5ec552019347c8bca255062c990ac02d051bb80a38df0",
+    "https://bcr.bazel.build/modules/rules_jvm_external/6.7/MODULE.bazel": "e717beabc4d091ecb2c803c2d341b88590e9116b8bf7947915eeb33aab4f96dd",
+    "https://bcr.bazel.build/modules/rules_jvm_external/6.7/source.json": "5426f412d0a7fc6b611643376c7e4a82dec991491b9ce5cb1cfdd25fe2e92be4",
+    "https://bcr.bazel.build/modules/rules_kotlin/1.9.6/MODULE.bazel": "d269a01a18ee74d0335450b10f62c9ed81f2321d7958a2934e44272fe82dcef3",
+    "https://bcr.bazel.build/modules/rules_kotlin/1.9.6/source.json": "2faa4794364282db7c06600b7e5e34867a564ae91bda7cae7c29c64e9466b7d5",
+    "https://bcr.bazel.build/modules/rules_license/0.0.3/MODULE.bazel": "627e9ab0247f7d1e05736b59dbb1b6871373de5ad31c3011880b4133cafd4bd0",
+    "https://bcr.bazel.build/modules/rules_license/0.0.7/MODULE.bazel": "088fbeb0b6a419005b89cf93fe62d9517c0a2b8bb56af3244af65ecfe37e7d5d",
+    "https://bcr.bazel.build/modules/rules_license/1.0.0/MODULE.bazel": "a7fda60eefdf3d8c827262ba499957e4df06f659330bbe6cdbdb975b768bb65c",
+    "https://bcr.bazel.build/modules/rules_license/1.0.0/source.json": "a52c89e54cc311196e478f8382df91c15f7a2bfdf4c6cd0e2675cc2ff0b56efb",
+    "https://bcr.bazel.build/modules/rules_perl/0.5.0/MODULE.bazel": "1bff473031644dfb23bd57abe3befe9780f003f0d2156b082527a5c477008792",
+    "https://bcr.bazel.build/modules/rules_perl/0.5.0/source.json": "0076e22051d1b8aedf6d1bf3655bd9e895e9b01dbd3ccc82d80d3bbcae863c34",
+    "https://bcr.bazel.build/modules/rules_pkg/0.7.0/MODULE.bazel": "df99f03fc7934a4737122518bb87e667e62d780b610910f0447665a7e2be62dc",
+    "https://bcr.bazel.build/modules/rules_pkg/1.0.1/MODULE.bazel": "5b1df97dbc29623bccdf2b0dcd0f5cb08e2f2c9050aab1092fd39a41e82686ff",
+    "https://bcr.bazel.build/modules/rules_pkg/1.0.1/source.json": "bd82e5d7b9ce2d31e380dd9f50c111d678c3bdaca190cb76b0e1c71b05e1ba8a",
+    "https://bcr.bazel.build/modules/rules_proto/4.0.0/MODULE.bazel": "a7a7b6ce9bee418c1a760b3d84f83a299ad6952f9903c67f19e4edd964894e06",
+    "https://bcr.bazel.build/modules/rules_proto/5.3.0-21.7/MODULE.bazel": "e8dff86b0971688790ae75528fe1813f71809b5afd57facb44dad9e8eca631b7",
+    "https://bcr.bazel.build/modules/rules_proto/6.0.0-rc1/MODULE.bazel": "1e5b502e2e1a9e825eef74476a5a1ee524a92297085015a052510b09a1a09483",
+    "https://bcr.bazel.build/modules/rules_proto/6.0.2/MODULE.bazel": "ce916b775a62b90b61888052a416ccdda405212b6aaeb39522f7dc53431a5e73",
+    "https://bcr.bazel.build/modules/rules_proto/7.1.0/MODULE.bazel": "002d62d9108f75bb807cd56245d45648f38275cb3a99dcd45dfb864c5d74cb96",
+    "https://bcr.bazel.build/modules/rules_proto/7.1.0/source.json": "39f89066c12c24097854e8f57ab8558929f9c8d474d34b2c00ac04630ad8940e",
+    "https://bcr.bazel.build/modules/rules_python/0.10.2/MODULE.bazel": "cc82bc96f2997baa545ab3ce73f196d040ffb8756fd2d66125a530031cd90e5f",
+    "https://bcr.bazel.build/modules/rules_python/0.23.1/MODULE.bazel": "49ffccf0511cb8414de28321f5fcf2a31312b47c40cc21577144b7447f2bf300",
+    "https://bcr.bazel.build/modules/rules_python/0.25.0/MODULE.bazel": "72f1506841c920a1afec76975b35312410eea3aa7b63267436bfb1dd91d2d382",
+    "https://bcr.bazel.build/modules/rules_python/0.28.0/MODULE.bazel": "cba2573d870babc976664a912539b320cbaa7114cd3e8f053c720171cde331ed",
+    "https://bcr.bazel.build/modules/rules_python/0.31.0/MODULE.bazel": "93a43dc47ee570e6ec9f5779b2e64c1476a6ce921c48cc9a1678a91dd5f8fd58",
+    "https://bcr.bazel.build/modules/rules_python/0.33.2/MODULE.bazel": "3e036c4ad8d804a4dad897d333d8dce200d943df4827cb849840055be8d2e937",
+    "https://bcr.bazel.build/modules/rules_python/0.4.0/MODULE.bazel": "9208ee05fd48bf09ac60ed269791cf17fb343db56c8226a720fbb1cdf467166c",
+    "https://bcr.bazel.build/modules/rules_python/1.3.0/MODULE.bazel": "8361d57eafb67c09b75bf4bbe6be360e1b8f4f18118ab48037f2bd50aa2ccb13",
+    "https://bcr.bazel.build/modules/rules_python/1.4.1/MODULE.bazel": "8991ad45bdc25018301d6b7e1d3626afc3c8af8aaf4bc04f23d0b99c938b73a6",
+    "https://bcr.bazel.build/modules/rules_python/1.6.0/MODULE.bazel": "7e04ad8f8d5bea40451cf80b1bd8262552aa73f841415d20db96b7241bd027d8",
+    "https://bcr.bazel.build/modules/rules_python/1.7.0/MODULE.bazel": "d01f995ecd137abf30238ad9ce97f8fc3ac57289c8b24bd0bf53324d937a14f8",
+    "https://bcr.bazel.build/modules/rules_python/1.7.0/source.json": "028a084b65dcf8f4dc4f82f8778dbe65df133f234b316828a82e060d81bdce32",
+    "https://bcr.bazel.build/modules/rules_shell/0.2.0/MODULE.bazel": "fda8a652ab3c7d8fee214de05e7a9916d8b28082234e8d2c0094505c5268ed3c",
+    "https://bcr.bazel.build/modules/rules_shell/0.3.0/MODULE.bazel": "de4402cd12f4cc8fda2354fce179fdb068c0b9ca1ec2d2b17b3e21b24c1a937b",
+    "https://bcr.bazel.build/modules/rules_shell/0.6.1/MODULE.bazel": "72e76b0eea4e81611ef5452aa82b3da34caca0c8b7b5c0c9584338aa93bae26b",
+    "https://bcr.bazel.build/modules/rules_shell/0.6.1/source.json": "20ec05cd5e592055e214b2da8ccb283c7f2a421ea0dc2acbf1aa792e11c03d0c",
+    "https://bcr.bazel.build/modules/rules_swift/1.16.0/MODULE.bazel": "4a09f199545a60d09895e8281362b1ff3bb08bbde69c6fc87aff5b92fcc916ca",
+    "https://bcr.bazel.build/modules/rules_swift/2.1.1/MODULE.bazel": "494900a80f944fc7aa61500c2073d9729dff0b764f0e89b824eb746959bc1046",
+    "https://bcr.bazel.build/modules/rules_swift/2.4.0/MODULE.bazel": "1639617eb1ede28d774d967a738b4a68b0accb40650beadb57c21846beab5efd",
+    "https://bcr.bazel.build/modules/rules_swift/3.1.2/MODULE.bazel": "72c8f5cf9d26427cee6c76c8e3853eb46ce6b0412a081b2b6db6e8ad56267400",
+    "https://bcr.bazel.build/modules/rules_swift/3.1.2/source.json": "e85761f3098a6faf40b8187695e3de6d97944e98abd0d8ce579cb2daf6319a66",
+    "https://bcr.bazel.build/modules/stardoc/0.5.1/MODULE.bazel": "1a05d92974d0c122f5ccf09291442580317cdd859f07a8655f1db9a60374f9f8",
+    "https://bcr.bazel.build/modules/stardoc/0.5.3/MODULE.bazel": "c7f6948dae6999bf0db32c1858ae345f112cacf98f174c7a8bb707e41b974f1c",
+    "https://bcr.bazel.build/modules/stardoc/0.7.0/MODULE.bazel": "05e3d6d30c099b6770e97da986c53bd31844d7f13d41412480ea265ac9e8079c",
+    "https://bcr.bazel.build/modules/stardoc/0.7.2/MODULE.bazel": "fc152419aa2ea0f51c29583fab1e8c99ddefd5b3778421845606ee628629e0e5",
+    "https://bcr.bazel.build/modules/stardoc/0.7.2/source.json": "58b029e5e901d6802967754adf0a9056747e8176f017cfe3607c0851f4d42216",
+    "https://bcr.bazel.build/modules/stdexec/0.0.0-20260427-35670665/MODULE.bazel": "0940ad59f6c80528573331873c19a7aaa0f681216432ce2f9b134f2062581f8b",
+    "https://bcr.bazel.build/modules/stdexec/0.0.0-20260427-35670665/source.json": "118186cb53fdb6039bae99f252a5e681dc82cbf5fda36ff5a56902d1dd32a578",
+    "https://bcr.bazel.build/modules/swift_argument_parser/1.3.1.1/MODULE.bazel": "5e463fbfba7b1701d957555ed45097d7f984211330106ccd1352c6e0af0dcf91",
+    "https://bcr.bazel.build/modules/swift_argument_parser/1.3.1.2/MODULE.bazel": "75aab2373a4bbe2a1260b9bf2a1ebbdbf872d3bd36f80bff058dccd82e89422f",
+    "https://bcr.bazel.build/modules/swift_argument_parser/1.3.1.2/source.json": "5fba48bbe0ba48761f9e9f75f92876cafb5d07c0ce059cc7a8027416de94a05b",
+    "https://bcr.bazel.build/modules/upb/0.0.0-20220923-a547704/MODULE.bazel": "7298990c00040a0e2f121f6c32544bab27d4452f80d9ce51349b1a28f3005c43",
+    "https://bcr.bazel.build/modules/xz/5.4.5.bcr.8/MODULE.bazel": "e48a69bd54053c2ec5fffc2a29fb70122afd3e83ab6c07068f63bc6553fa57cc",
+    "https://bcr.bazel.build/modules/xz/5.4.5.bcr.8/source.json": "bd7e928ccd63505b44f4784f7bbf12cc11f9ff23bf3ca12ff2c91cd74846099e",
+    "https://bcr.bazel.build/modules/zlib/1.2.11/MODULE.bazel": "07b389abc85fdbca459b69e2ec656ae5622873af3f845e1c9d80fe179f3effa0",
+    "https://bcr.bazel.build/modules/zlib/1.3.1.bcr.5/MODULE.bazel": "eec517b5bbe5492629466e11dae908d043364302283de25581e3eb944326c4ca",
+    "https://bcr.bazel.build/modules/zlib/1.3.1.bcr.7/MODULE.bazel": "26a6764cda2bfa720e5ea6bea9e6aa4282b69f96d3b9cfcfbce1ef596ce30e43",
+    "https://bcr.bazel.build/modules/zlib/1.3.1.bcr.7/source.json": "086122bc43f9108094fed21aaace4c0affd5abd8364af0520dbacdb76cc0546d",
+    "https://bcr.bazel.build/modules/zlib/1.3.1/MODULE.bazel": "751c9940dcfe869f5f7274e1295422a34623555916eb98c174c1e945594bf198",
+    "https://bcr.bazel.build/modules/zstd/1.5.7/MODULE.bazel": "f5780cdbd6f4c5bb985a20f839844316fe48fb5e463056f372dbc37cfabdf450",
+    "https://bcr.bazel.build/modules/zstd/1.5.7/source.json": "f72c48184b6528ffc908a5a2bcbf3070c6684f3db03da2182c8ca999ae5f5cfd"
+  },
+  "selectedYankedVersions": {},
+  "moduleExtensions": {
+    "//bazel/third_party:hwloc.bzl%hwloc": {
+      "general": {
+        "bzlTransitiveDigest": "PsUJ4jrEOmnhRF+UT7xGLr8RDCsbDyOTVxGT9nhZ0Os=",
+        "usagesDigest": "vBoTpK9QoQZ+2/DhpeyGX+EiroTFDSrsGlgPssFMook=",
+        "recordedInputs": [],
+        "generatedRepoSpecs": {
+          "hwloc": {
+            "repoRuleId": "@@//bazel/third_party:hwloc.bzl%hwloc_repo",
+            "attributes": {}
+          }
+        }
+      }
+    },
+    "@@rules_kotlin+//src/main/starlark/core/repositories:bzlmod_setup.bzl%rules_kotlin_extensions": {
+      "general": {
+        "bzlTransitiveDigest": "WDuVCwqV73DvcHB5Of+02lhUZgPxr9MqtpvMRyUi0eQ=",
+        "usagesDigest": "QI2z8ZUR+mqtbwsf2fLqYdJAkPOHdOV+tF2yVAUgRzw=",
+        "recordedInputs": [
+          "REPO_MAPPING:rules_kotlin+,bazel_tools bazel_tools"
+        ],
+        "generatedRepoSpecs": {
+          "com_github_jetbrains_kotlin_git": {
+            "repoRuleId": "@@rules_kotlin+//src/main/starlark/core/repositories:compiler.bzl%kotlin_compiler_git_repository",
+            "attributes": {
+              "urls": [
+                "https://github.com/JetBrains/kotlin/releases/download/v1.9.23/kotlin-compiler-1.9.23.zip"
+              ],
+              "sha256": "93137d3aab9afa9b27cb06a824c2324195c6b6f6179d8a8653f440f5bd58be88"
+            }
+          },
+          "com_github_jetbrains_kotlin": {
+            "repoRuleId": "@@rules_kotlin+//src/main/starlark/core/repositories:compiler.bzl%kotlin_capabilities_repository",
+            "attributes": {
+              "git_repository_name": "com_github_jetbrains_kotlin_git",
+              "compiler_version": "1.9.23"
+            }
+          },
+          "com_github_google_ksp": {
+            "repoRuleId": "@@rules_kotlin+//src/main/starlark/core/repositories:ksp.bzl%ksp_compiler_plugin_repository",
+            "attributes": {
+              "urls": [
+                "https://github.com/google/ksp/releases/download/1.9.23-1.0.20/artifacts.zip"
+              ],
+              "sha256": "ee0618755913ef7fd6511288a232e8fad24838b9af6ea73972a76e81053c8c2d",
+              "strip_version": "1.9.23-1.0.20"
+            }
+          },
+          "com_github_pinterest_ktlint": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_file",
+            "attributes": {
+              "sha256": "01b2e0ef893383a50dbeb13970fe7fa3be36ca3e83259e01649945b09d736985",
+              "urls": [
+                "https://github.com/pinterest/ktlint/releases/download/1.3.0/ktlint"
+              ],
+              "executable": true
+            }
+          },
+          "rules_android": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "sha256": "cd06d15dd8bb59926e4d65f9003bfc20f9da4b2519985c27e190cddc8b7a7806",
+              "strip_prefix": "rules_android-0.1.1",
+              "urls": [
+                "https://github.com/bazelbuild/rules_android/archive/v0.1.1.zip"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "@@rules_python+//python/extensions:config.bzl%config": {
+      "general": {
+        "bzlTransitiveDigest": "L+2ZCpb7GIJqvWaXpzkfk/80d916sIFVmSPzrSm6of8=",
+        "usagesDigest": "ZVSXMAGpD+xzVNPuvF1IoLBkty7TROO0+akMapt1pAg=",
+        "recordedInputs": [
+          "REPO_MAPPING:rules_python+,bazel_tools bazel_tools",
+          "REPO_MAPPING:rules_python+,pypi__build rules_python++config+pypi__build",
+          "REPO_MAPPING:rules_python+,pypi__click rules_python++config+pypi__click",
+          "REPO_MAPPING:rules_python+,pypi__colorama rules_python++config+pypi__colorama",
+          "REPO_MAPPING:rules_python+,pypi__importlib_metadata rules_python++config+pypi__importlib_metadata",
+          "REPO_MAPPING:rules_python+,pypi__installer rules_python++config+pypi__installer",
+          "REPO_MAPPING:rules_python+,pypi__more_itertools rules_python++config+pypi__more_itertools",
+          "REPO_MAPPING:rules_python+,pypi__packaging rules_python++config+pypi__packaging",
+          "REPO_MAPPING:rules_python+,pypi__pep517 rules_python++config+pypi__pep517",
+          "REPO_MAPPING:rules_python+,pypi__pip rules_python++config+pypi__pip",
+          "REPO_MAPPING:rules_python+,pypi__pip_tools rules_python++config+pypi__pip_tools",
+          "REPO_MAPPING:rules_python+,pypi__pyproject_hooks rules_python++config+pypi__pyproject_hooks",
+          "REPO_MAPPING:rules_python+,pypi__setuptools rules_python++config+pypi__setuptools",
+          "REPO_MAPPING:rules_python+,pypi__tomli rules_python++config+pypi__tomli",
+          "REPO_MAPPING:rules_python+,pypi__wheel rules_python++config+pypi__wheel",
+          "REPO_MAPPING:rules_python+,pypi__zipp rules_python++config+pypi__zipp"
+        ],
+        "generatedRepoSpecs": {
+          "rules_python_internal": {
+            "repoRuleId": "@@rules_python+//python/private:internal_config_repo.bzl%internal_config_repo",
+            "attributes": {
+              "transition_setting_generators": {},
+              "transition_settings": []
+            }
+          },
+          "pypi__build": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "url": "https://files.pythonhosted.org/packages/e2/03/f3c8ba0a6b6e30d7d18c40faab90807c9bb5e9a1e3b2fe2008af624a9c97/build-1.2.1-py3-none-any.whl",
+              "sha256": "75e10f767a433d9a86e50d83f418e83efc18ede923ee5ff7df93b6cb0306c5d4",
+              "type": "zip",
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nload(\"@rules_python//python:py_library.bzl\", \"py_library\")\n\npy_library(\n    name = \"lib\",\n    srcs = glob([\"**/*.py\"]),\n    data = glob([\"**/*\"], exclude=[\n        # These entries include those put into user-installed dependencies by\n        # data_exclude to avoid non-determinism.\n        \"**/*.py\",\n        \"**/*.pyc\",\n        \"**/*.pyc.*\",  # During pyc creation, temp files named *.pyc.NNN are created\n        \"**/*.dist-info/RECORD\",\n        \"BUILD\",\n        \"WORKSPACE\",\n    ]),\n    # This makes this directory a top-level in the python import\n    # search path for anything that depends on this.\n    imports = [\".\"],\n)\n"
+            }
+          },
+          "pypi__click": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "url": "https://files.pythonhosted.org/packages/00/2e/d53fa4befbf2cfa713304affc7ca780ce4fc1fd8710527771b58311a3229/click-8.1.7-py3-none-any.whl",
+              "sha256": "ae74fb96c20a0277a1d615f1e4d73c8414f5a98db8b799a7931d1582f3390c28",
+              "type": "zip",
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nload(\"@rules_python//python:py_library.bzl\", \"py_library\")\n\npy_library(\n    name = \"lib\",\n    srcs = glob([\"**/*.py\"]),\n    data = glob([\"**/*\"], exclude=[\n        # These entries include those put into user-installed dependencies by\n        # data_exclude to avoid non-determinism.\n        \"**/*.py\",\n        \"**/*.pyc\",\n        \"**/*.pyc.*\",  # During pyc creation, temp files named *.pyc.NNN are created\n        \"**/*.dist-info/RECORD\",\n        \"BUILD\",\n        \"WORKSPACE\",\n    ]),\n    # This makes this directory a top-level in the python import\n    # search path for anything that depends on this.\n    imports = [\".\"],\n)\n"
+            }
+          },
+          "pypi__colorama": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "url": "https://files.pythonhosted.org/packages/d1/d6/3965ed04c63042e047cb6a3e6ed1a63a35087b6a609aa3a15ed8ac56c221/colorama-0.4.6-py2.py3-none-any.whl",
+              "sha256": "4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6",
+              "type": "zip",
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nload(\"@rules_python//python:py_library.bzl\", \"py_library\")\n\npy_library(\n    name = \"lib\",\n    srcs = glob([\"**/*.py\"]),\n    data = glob([\"**/*\"], exclude=[\n        # These entries include those put into user-installed dependencies by\n        # data_exclude to avoid non-determinism.\n        \"**/*.py\",\n        \"**/*.pyc\",\n        \"**/*.pyc.*\",  # During pyc creation, temp files named *.pyc.NNN are created\n        \"**/*.dist-info/RECORD\",\n        \"BUILD\",\n        \"WORKSPACE\",\n    ]),\n    # This makes this directory a top-level in the python import\n    # search path for anything that depends on this.\n    imports = [\".\"],\n)\n"
+            }
+          },
+          "pypi__importlib_metadata": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "url": "https://files.pythonhosted.org/packages/2d/0a/679461c511447ffaf176567d5c496d1de27cbe34a87df6677d7171b2fbd4/importlib_metadata-7.1.0-py3-none-any.whl",
+              "sha256": "30962b96c0c223483ed6cc7280e7f0199feb01a0e40cfae4d4450fc6fab1f570",
+              "type": "zip",
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nload(\"@rules_python//python:py_library.bzl\", \"py_library\")\n\npy_library(\n    name = \"lib\",\n    srcs = glob([\"**/*.py\"]),\n    data = glob([\"**/*\"], exclude=[\n        # These entries include those put into user-installed dependencies by\n        # data_exclude to avoid non-determinism.\n        \"**/*.py\",\n        \"**/*.pyc\",\n        \"**/*.pyc.*\",  # During pyc creation, temp files named *.pyc.NNN are created\n        \"**/*.dist-info/RECORD\",\n        \"BUILD\",\n        \"WORKSPACE\",\n    ]),\n    # This makes this directory a top-level in the python import\n    # search path for anything that depends on this.\n    imports = [\".\"],\n)\n"
+            }
+          },
+          "pypi__installer": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "url": "https://files.pythonhosted.org/packages/e5/ca/1172b6638d52f2d6caa2dd262ec4c811ba59eee96d54a7701930726bce18/installer-0.7.0-py3-none-any.whl",
+              "sha256": "05d1933f0a5ba7d8d6296bb6d5018e7c94fa473ceb10cf198a92ccea19c27b53",
+              "type": "zip",
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nload(\"@rules_python//python:py_library.bzl\", \"py_library\")\n\npy_library(\n    name = \"lib\",\n    srcs = glob([\"**/*.py\"]),\n    data = glob([\"**/*\"], exclude=[\n        # These entries include those put into user-installed dependencies by\n        # data_exclude to avoid non-determinism.\n        \"**/*.py\",\n        \"**/*.pyc\",\n        \"**/*.pyc.*\",  # During pyc creation, temp files named *.pyc.NNN are created\n        \"**/*.dist-info/RECORD\",\n        \"BUILD\",\n        \"WORKSPACE\",\n    ]),\n    # This makes this directory a top-level in the python import\n    # search path for anything that depends on this.\n    imports = [\".\"],\n)\n"
+            }
+          },
+          "pypi__more_itertools": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "url": "https://files.pythonhosted.org/packages/50/e2/8e10e465ee3987bb7c9ab69efb91d867d93959095f4807db102d07995d94/more_itertools-10.2.0-py3-none-any.whl",
+              "sha256": "686b06abe565edfab151cb8fd385a05651e1fdf8f0a14191e4439283421f8684",
+              "type": "zip",
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nload(\"@rules_python//python:py_library.bzl\", \"py_library\")\n\npy_library(\n    name = \"lib\",\n    srcs = glob([\"**/*.py\"]),\n    data = glob([\"**/*\"], exclude=[\n        # These entries include those put into user-installed dependencies by\n        # data_exclude to avoid non-determinism.\n        \"**/*.py\",\n        \"**/*.pyc\",\n        \"**/*.pyc.*\",  # During pyc creation, temp files named *.pyc.NNN are created\n        \"**/*.dist-info/RECORD\",\n        \"BUILD\",\n        \"WORKSPACE\",\n    ]),\n    # This makes this directory a top-level in the python import\n    # search path for anything that depends on this.\n    imports = [\".\"],\n)\n"
+            }
+          },
+          "pypi__packaging": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "url": "https://files.pythonhosted.org/packages/49/df/1fceb2f8900f8639e278b056416d49134fb8d84c5942ffaa01ad34782422/packaging-24.0-py3-none-any.whl",
+              "sha256": "2ddfb553fdf02fb784c234c7ba6ccc288296ceabec964ad2eae3777778130bc5",
+              "type": "zip",
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nload(\"@rules_python//python:py_library.bzl\", \"py_library\")\n\npy_library(\n    name = \"lib\",\n    srcs = glob([\"**/*.py\"]),\n    data = glob([\"**/*\"], exclude=[\n        # These entries include those put into user-installed dependencies by\n        # data_exclude to avoid non-determinism.\n        \"**/*.py\",\n        \"**/*.pyc\",\n        \"**/*.pyc.*\",  # During pyc creation, temp files named *.pyc.NNN are created\n        \"**/*.dist-info/RECORD\",\n        \"BUILD\",\n        \"WORKSPACE\",\n    ]),\n    # This makes this directory a top-level in the python import\n    # search path for anything that depends on this.\n    imports = [\".\"],\n)\n"
+            }
+          },
+          "pypi__pep517": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "url": "https://files.pythonhosted.org/packages/25/6e/ca4a5434eb0e502210f591b97537d322546e4833dcb4d470a48c375c5540/pep517-0.13.1-py3-none-any.whl",
+              "sha256": "31b206f67165b3536dd577c5c3f1518e8fbaf38cbc57efff8369a392feff1721",
+              "type": "zip",
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nload(\"@rules_python//python:py_library.bzl\", \"py_library\")\n\npy_library(\n    name = \"lib\",\n    srcs = glob([\"**/*.py\"]),\n    data = glob([\"**/*\"], exclude=[\n        # These entries include those put into user-installed dependencies by\n        # data_exclude to avoid non-determinism.\n        \"**/*.py\",\n        \"**/*.pyc\",\n        \"**/*.pyc.*\",  # During pyc creation, temp files named *.pyc.NNN are created\n        \"**/*.dist-info/RECORD\",\n        \"BUILD\",\n        \"WORKSPACE\",\n    ]),\n    # This makes this directory a top-level in the python import\n    # search path for anything that depends on this.\n    imports = [\".\"],\n)\n"
+            }
+          },
+          "pypi__pip": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "url": "https://files.pythonhosted.org/packages/8a/6a/19e9fe04fca059ccf770861c7d5721ab4c2aebc539889e97c7977528a53b/pip-24.0-py3-none-any.whl",
+              "sha256": "ba0d021a166865d2265246961bec0152ff124de910c5cc39f1156ce3fa7c69dc",
+              "type": "zip",
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nload(\"@rules_python//python:py_library.bzl\", \"py_library\")\n\npy_library(\n    name = \"lib\",\n    srcs = glob([\"**/*.py\"]),\n    data = glob([\"**/*\"], exclude=[\n        # These entries include those put into user-installed dependencies by\n        # data_exclude to avoid non-determinism.\n        \"**/*.py\",\n        \"**/*.pyc\",\n        \"**/*.pyc.*\",  # During pyc creation, temp files named *.pyc.NNN are created\n        \"**/*.dist-info/RECORD\",\n        \"BUILD\",\n        \"WORKSPACE\",\n    ]),\n    # This makes this directory a top-level in the python import\n    # search path for anything that depends on this.\n    imports = [\".\"],\n)\n"
+            }
+          },
+          "pypi__pip_tools": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "url": "https://files.pythonhosted.org/packages/0d/dc/38f4ce065e92c66f058ea7a368a9c5de4e702272b479c0992059f7693941/pip_tools-7.4.1-py3-none-any.whl",
+              "sha256": "4c690e5fbae2f21e87843e89c26191f0d9454f362d8acdbd695716493ec8b3a9",
+              "type": "zip",
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nload(\"@rules_python//python:py_library.bzl\", \"py_library\")\n\npy_library(\n    name = \"lib\",\n    srcs = glob([\"**/*.py\"]),\n    data = glob([\"**/*\"], exclude=[\n        # These entries include those put into user-installed dependencies by\n        # data_exclude to avoid non-determinism.\n        \"**/*.py\",\n        \"**/*.pyc\",\n        \"**/*.pyc.*\",  # During pyc creation, temp files named *.pyc.NNN are created\n        \"**/*.dist-info/RECORD\",\n        \"BUILD\",\n        \"WORKSPACE\",\n    ]),\n    # This makes this directory a top-level in the python import\n    # search path for anything that depends on this.\n    imports = [\".\"],\n)\n"
+            }
+          },
+          "pypi__pyproject_hooks": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "url": "https://files.pythonhosted.org/packages/ae/f3/431b9d5fe7d14af7a32340792ef43b8a714e7726f1d7b69cc4e8e7a3f1d7/pyproject_hooks-1.1.0-py3-none-any.whl",
+              "sha256": "7ceeefe9aec63a1064c18d939bdc3adf2d8aa1988a510afec15151578b232aa2",
+              "type": "zip",
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nload(\"@rules_python//python:py_library.bzl\", \"py_library\")\n\npy_library(\n    name = \"lib\",\n    srcs = glob([\"**/*.py\"]),\n    data = glob([\"**/*\"], exclude=[\n        # These entries include those put into user-installed dependencies by\n        # data_exclude to avoid non-determinism.\n        \"**/*.py\",\n        \"**/*.pyc\",\n        \"**/*.pyc.*\",  # During pyc creation, temp files named *.pyc.NNN are created\n        \"**/*.dist-info/RECORD\",\n        \"BUILD\",\n        \"WORKSPACE\",\n    ]),\n    # This makes this directory a top-level in the python import\n    # search path for anything that depends on this.\n    imports = [\".\"],\n)\n"
+            }
+          },
+          "pypi__setuptools": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "url": "https://files.pythonhosted.org/packages/90/99/158ad0609729111163fc1f674a5a42f2605371a4cf036d0441070e2f7455/setuptools-78.1.1-py3-none-any.whl",
+              "sha256": "c3a9c4211ff4c309edb8b8c4f1cbfa7ae324c4ba9f91ff254e3d305b9fd54561",
+              "type": "zip",
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nload(\"@rules_python//python:py_library.bzl\", \"py_library\")\n\npy_library(\n    name = \"lib\",\n    srcs = glob([\"**/*.py\"]),\n    data = glob([\"**/*\"], exclude=[\n        # These entries include those put into user-installed dependencies by\n        # data_exclude to avoid non-determinism.\n        \"**/*.py\",\n        \"**/*.pyc\",\n        \"**/*.pyc.*\",  # During pyc creation, temp files named *.pyc.NNN are created\n        \"**/*.dist-info/RECORD\",\n        \"BUILD\",\n        \"WORKSPACE\",\n    ]),\n    # This makes this directory a top-level in the python import\n    # search path for anything that depends on this.\n    imports = [\".\"],\n)\n"
+            }
+          },
+          "pypi__tomli": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "url": "https://files.pythonhosted.org/packages/97/75/10a9ebee3fd790d20926a90a2547f0bf78f371b2f13aa822c759680ca7b9/tomli-2.0.1-py3-none-any.whl",
+              "sha256": "939de3e7a6161af0c887ef91b7d41a53e7c5a1ca976325f429cb46ea9bc30ecc",
+              "type": "zip",
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nload(\"@rules_python//python:py_library.bzl\", \"py_library\")\n\npy_library(\n    name = \"lib\",\n    srcs = glob([\"**/*.py\"]),\n    data = glob([\"**/*\"], exclude=[\n        # These entries include those put into user-installed dependencies by\n        # data_exclude to avoid non-determinism.\n        \"**/*.py\",\n        \"**/*.pyc\",\n        \"**/*.pyc.*\",  # During pyc creation, temp files named *.pyc.NNN are created\n        \"**/*.dist-info/RECORD\",\n        \"BUILD\",\n        \"WORKSPACE\",\n    ]),\n    # This makes this directory a top-level in the python import\n    # search path for anything that depends on this.\n    imports = [\".\"],\n)\n"
+            }
+          },
+          "pypi__wheel": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "url": "https://files.pythonhosted.org/packages/7d/cd/d7460c9a869b16c3dd4e1e403cce337df165368c71d6af229a74699622ce/wheel-0.43.0-py3-none-any.whl",
+              "sha256": "55c570405f142630c6b9f72fe09d9b67cf1477fcf543ae5b8dcb1f5b7377da81",
+              "type": "zip",
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nload(\"@rules_python//python:py_library.bzl\", \"py_library\")\n\npy_library(\n    name = \"lib\",\n    srcs = glob([\"**/*.py\"]),\n    data = glob([\"**/*\"], exclude=[\n        # These entries include those put into user-installed dependencies by\n        # data_exclude to avoid non-determinism.\n        \"**/*.py\",\n        \"**/*.pyc\",\n        \"**/*.pyc.*\",  # During pyc creation, temp files named *.pyc.NNN are created\n        \"**/*.dist-info/RECORD\",\n        \"BUILD\",\n        \"WORKSPACE\",\n    ]),\n    # This makes this directory a top-level in the python import\n    # search path for anything that depends on this.\n    imports = [\".\"],\n)\n"
+            }
+          },
+          "pypi__zipp": {
+            "repoRuleId": "@@bazel_tools//tools/build_defs/repo:http.bzl%http_archive",
+            "attributes": {
+              "url": "https://files.pythonhosted.org/packages/da/55/a03fd7240714916507e1fcf7ae355bd9d9ed2e6db492595f1a67f61681be/zipp-3.18.2-py3-none-any.whl",
+              "sha256": "dce197b859eb796242b0622af1b8beb0a722d52aa2f57133ead08edd5bf5374e",
+              "type": "zip",
+              "build_file_content": "package(default_visibility = [\"//visibility:public\"])\n\nload(\"@rules_python//python:py_library.bzl\", \"py_library\")\n\npy_library(\n    name = \"lib\",\n    srcs = glob([\"**/*.py\"]),\n    data = glob([\"**/*\"], exclude=[\n        # These entries include those put into user-installed dependencies by\n        # data_exclude to avoid non-determinism.\n        \"**/*.py\",\n        \"**/*.pyc\",\n        \"**/*.pyc.*\",  # During pyc creation, temp files named *.pyc.NNN are created\n        \"**/*.dist-info/RECORD\",\n        \"BUILD\",\n        \"WORKSPACE\",\n    ]),\n    # This makes this directory a top-level in the python import\n    # search path for anything that depends on this.\n    imports = [\".\"],\n)\n"
+            }
+          }
+        }
+      }
+    },
+    "@@rules_python+//python/uv:uv.bzl%uv": {
+      "general": {
+        "bzlTransitiveDigest": "IgkgxNrtlAec7OnaFrWoCC5NQhHcY/aIz4jsqcNMm8Y=",
+        "usagesDigest": "H8dQoNZcoqP+Mu0tHZTi4KHATzvNkM5ePuEqoQdklIU=",
+        "recordedInputs": [
+          "REPO_MAPPING:rules_python+,bazel_tools bazel_tools",
+          "REPO_MAPPING:rules_python+,platforms platforms"
+        ],
+        "generatedRepoSpecs": {
+          "uv": {
+            "repoRuleId": "@@rules_python+//python/uv/private:uv_toolchains_repo.bzl%uv_toolchains_repo",
+            "attributes": {
+              "toolchain_type": "'@@rules_python+//python/uv:uv_toolchain_type'",
+              "toolchain_names": [
+                "none"
+              ],
+              "toolchain_implementations": {
+                "none": "'@@rules_python+//python:none'"
+              },
+              "toolchain_compatible_with": {
+                "none": [
+                  "@platforms//:incompatible"
+                ]
+              },
+              "toolchain_target_settings": {}
+            }
+          }
+        }
+      }
+    }
+  },
+  "facts": {},
+  "factsVersions": {}
+}

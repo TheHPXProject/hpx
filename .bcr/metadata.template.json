@@ -1,0 +1,22 @@
+{
+  "homepage": "https://hpx.dev",
+  "maintainers": [
+    {
+      "name": "Hartmut Kaiser",
+      "email": "hartmut.kaiser@gmail.com",
+      "github": "hkaiser",
+      "github_user_id": 568063
+    },
+    {
+      "name": "Richard Dong",
+      "email": "rdong8@protonmail.com",
+      "github": "rdong8",
+      "github_user_id": 66289396
+    }
+  ],
+  "repository": [
+    "github:TheHPXProject/hpx"
+  ],
+  "versions": [],
+  "yanked_versions": {}
+}
