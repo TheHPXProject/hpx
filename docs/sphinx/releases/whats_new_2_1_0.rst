@@ -11,6 +11,17 @@
 |hpx| V2.1.0 (TBD)
 ==================
 
+Segmented set intersection
+==========================
+
+``hpx::set_intersection`` and ``hpx::ranges::set_intersection`` now accept
+segmented iterators from distributed containers such as
+``hpx::partitioned_vector``. The first implementation transfers bounded
+blocks between localities and compares them serially on the calling locality.
+Parallel policies do not parallelize the comparison. The destination needs
+space for at least the smaller input range, and partial output remains if an
+error occurs after writing begins (:hpx-issue:`1338`).
+
 Heap algorithms
 ===============
 
@@ -19,6 +30,18 @@ algorithms are available without execution policies (:hpx-issue:`8333`).
 Their ``hpx::ranges`` counterparts accept iterator/sentinel pairs or ranges,
 with optional comparators and projections. The range overloads return a
 ``std::ranges::dangling`` result for non-borrowed temporary ranges.
+
+Distributed set union
+=====================
+
+``hpx::set_union`` accepts sorted ``partitioned_vector`` ranges. With a
+parallel policy and stateless comparator and projections, it counts disjoint
+key intervals on the input localities, then rereads them and sends bounded
+result blocks directly to destination owners. Sequenced policies, stateful
+callables, inputs of at most 1 MiB, one-locality runs, and unsplittable key
+intervals retain the coordinator merge path. The 1 MiB limit is a setup-cost
+heuristic. Inputs must remain unchanged between the count and write passes.
+Output already written is not rolled back if a later operation fails.
 
 Modules in other repositories
 =============================
