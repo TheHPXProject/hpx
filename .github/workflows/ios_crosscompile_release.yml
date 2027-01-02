@@ -1,0 +1,75 @@
+# Copyright (c) 2026 Arpit Khandelwal
+#
+# SPDX-License-Identifier: BSL-1.0
+# Distributed under the Boost Software License, Version 1.0. (See accompanying
+# file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+name: iOS CROSSCOMPILE CI (Release)
+
+on: [pull_request]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Setup
+      shell: bash
+      run: |
+        brew install --overwrite ninja && \
+        brew upgrade cmake
+    - name: Boot iOS Simulator
+      shell: bash
+      run: |
+        SIM_UDID=$(xcrun simctl list devices available -j | python3 -c '
+        import json, sys
+        data = json.load(sys.stdin)
+        for runtime, devices in data.get("devices", {}).items():
+            if "iOS" in runtime:
+                for d in devices:
+                    if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                        print(d["udid"])
+                        sys.exit(0)
+        sys.exit(1)
+        ')
+        echo "SIM_UDID=${SIM_UDID}" >> "$GITHUB_ENV"
+        xcrun simctl boot "${SIM_UDID}"
+        xcrun simctl bootstatus "${SIM_UDID}" -b
+    - name: Configure
+      shell: bash
+      run: |
+        cmake \
+            . \
+            -Bbuild \
+            -GNinja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/iOS.cmake \
+            -DCMAKE_MACOSX_BUNDLE=OFF \
+            -DCMAKE_CROSSCOMPILING_EMULATOR="/usr/bin/xcrun;simctl;spawn;${SIM_UDID}" \
+            -DHPX_WITH_NETWORKING=OFF \
+            -DHPX_WITH_EXAMPLES=OFF \
+            -DHPX_WITH_TESTS=ON \
+            -DHPX_WITH_TESTS_UNIT=ON \
+            -DHPX_WITH_MALLOC=system \
+            -DHPX_WITH_FETCH_BOOST=ON \
+            -DHPX_WITH_FETCH_ASIO=ON \
+            -DHPX_WITH_FETCH_HWLOC=ON
+    - name: Build
+      shell: bash
+      run: |
+        cmake --build build --target \
+            tests.unit.modules.futures.future \
+            tests.unit.modules.threading.thread \
+            -j
+    - name: Test
+      shell: bash
+      run: |
+        ctest \
+            --test-dir build \
+            --output-on-failure \
+            -R "tests\.unit\.modules\.(futures\.future|threading\.thread)$"
