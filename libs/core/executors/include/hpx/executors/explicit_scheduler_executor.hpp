@@ -332,11 +332,17 @@ namespace hpx::execution::experimental {
         // Range shape overload
         template <typename F, typename S, typename... Ts>
             requires(detail::indexable_shape<S>)
-        decltype(auto) bulk_sync_execute(
-            F&& f, S const& input_shape, Ts&&... ts) const
+        auto bulk_sync_execute(F&& f, S const& input_shape, Ts&&... ts) const
         {
-            hpx::this_thread::experimental::sync_wait(bulk_async_execute(
-                HPX_FORWARD(F, f), input_shape, HPX_FORWARD(Ts, ts)...));
+            auto result =
+                hpx::this_thread::experimental::sync_wait(bulk_async_execute(
+                    HPX_FORWARD(F, f), input_shape, HPX_FORWARD(Ts, ts)...));
+            constexpr std::size_t size =
+                hpx::tuple_size<std::decay_t<decltype(*result)>>::value;
+            if constexpr (size != 0)
+            {
+                return hpx::get<0>(HPX_MOVE(result).value());
+            }
         }
 
         // Integral shape overload - passes integral directly to bulk

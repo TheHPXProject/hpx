@@ -8,6 +8,7 @@
 
 #include <iostream>
 #include <iterator>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,23 @@ void reduce_sender_test()
     test_reduce_sender(hpx::launch::async, par_unseq(task), IteratorTag());
 }
 
+void test_reduce_sync_scheduler()
+{
+    namespace ex = hpx::execution::experimental;
+    auto const scheduler =
+        ex::thread_pool_policy_scheduler<hpx::launch>(hpx::launch::async);
+    auto const policy =
+        hpx::execution::par.on(ex::explicit_scheduler_executor(scheduler));
+
+    std::vector<int> values(1000);
+    std::iota(values.begin(), values.end(), 0);
+    auto const expected = std::accumulate(values.begin(), values.end(), 0);
+
+    HPX_TEST_EQ(hpx::reduce(policy, values.begin(), values.end(), 0), expected);
+    HPX_TEST_EQ(
+        hpx::reduce(scheduler, values.begin(), values.end(), 0), expected);
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.count("seed"))
@@ -34,6 +52,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     reduce_sender_test<std::forward_iterator_tag>();
     reduce_sender_test<std::random_access_iterator_tag>();
+    test_reduce_sync_scheduler();
 
     return hpx::local::finalize();
 }
