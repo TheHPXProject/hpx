@@ -14,6 +14,7 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <hpx/parallel/segmented_algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/segmented_algorithms/detail/segmented_policy.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -282,7 +283,8 @@ namespace hpx::parallel::detail {
 // The segmented iterators we support all live in namespace hpx::segmented
 namespace hpx::segmented {
 
-    HPX_CXX_EXPORT template <typename InIter, typename Pred>
+    HPX_CXX_EXPORT template <typename InIter,
+        typename Pred = hpx::parallel::detail::equal_to>
         requires(hpx::traits::is_iterator_v<InIter> &&
             hpx::traits::is_segmented_iterator_v<InIter>)
     InIter hpx_invoke(
@@ -298,21 +300,25 @@ namespace hpx::segmented {
 
         using iterator_traits = hpx::traits::segmented_iterator_traits<InIter>;
 
-        return hpx::parallel::detail::segmented_adjacent_find(
-            hpx::parallel::detail::adjacent_find<
-                typename iterator_traits::local_iterator,
-                typename iterator_traits::local_iterator>(),
-            hpx::execution::seq, first, last, HPX_FORWARD(Pred, pred),
-            hpx::identity_v, std::true_type());
+        return hpx::parallel::detail::run_segmented<
+            hpx::execution::sequenced_policy, InIter>([&] {
+            return hpx::parallel::detail::segmented_adjacent_find(
+                hpx::parallel::detail::adjacent_find<
+                    typename iterator_traits::local_iterator,
+                    typename iterator_traits::local_iterator>(),
+                hpx::execution::seq, first, last, HPX_FORWARD(Pred, pred),
+                hpx::identity_v, std::true_type());
+        });
     }
 
-    HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter, typename Pred>
-        requires(hpx::is_execution_policy_v<ExPolicy> &&
+    HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter,
+        typename Pred = hpx::parallel::detail::equal_to>
+        requires(hpx::parallel::detail::segmented_execution_policy<ExPolicy> &&
             hpx::traits::is_iterator_v<SegIter> &&
             hpx::traits::is_segmented_iterator_v<SegIter>)
     hpx::parallel::util::detail::algorithm_result_t<ExPolicy, SegIter>
     hpx_invoke(hpx::adjacent_find_t, ExPolicy&& policy, SegIter first,
-        SegIter last, Pred&& pred)
+        SegIter last, Pred&& pred = Pred())
     {
         static_assert((std::forward_iterator<SegIter>),
             "Requires at least forward iterator.");
@@ -329,11 +335,27 @@ namespace hpx::segmented {
 
         using iterator_traits = hpx::traits::segmented_iterator_traits<SegIter>;
 
-        return hpx::parallel::detail::segmented_adjacent_find(
-            hpx::parallel::detail::adjacent_find<
-                typename iterator_traits::local_iterator,
-                typename iterator_traits::local_iterator>(),
-            HPX_FORWARD(ExPolicy, policy), first, last, HPX_FORWARD(Pred, pred),
-            hpx::identity_v, is_seq());
+        auto const segmented_policy =
+            hpx::parallel::detail::normalize_segmented_policy(policy);
+        using policy_type = std::decay_t<decltype(segmented_policy)>;
+
+        if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
+                          policy_type>)
+        {
+            return hpx::parallel::detail::async_segmented(hpx::adjacent_find,
+                segmented_policy, first, last, HPX_FORWARD(Pred, pred));
+        }
+        else
+        {
+            return hpx::parallel::detail::run_segmented<policy_type, SegIter>(
+                [&] {
+                    return hpx::parallel::detail::segmented_adjacent_find(
+                        hpx::parallel::detail::adjacent_find<
+                            typename iterator_traits::local_iterator,
+                            typename iterator_traits::local_iterator>(),
+                        segmented_policy, first, last, HPX_FORWARD(Pred, pred),
+                        hpx::identity_v, is_seq());
+                });
+        }
     }
 }    // namespace hpx::segmented

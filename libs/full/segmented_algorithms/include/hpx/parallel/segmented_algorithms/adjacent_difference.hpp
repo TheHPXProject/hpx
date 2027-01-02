@@ -17,11 +17,13 @@
 
 #include <hpx/parallel/segmented_algorithms/detail/capture_dispatch.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/segmented_algorithms/detail/segmented_policy.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <exception>
+#include <functional>
 #include <iterator>
 #include <list>
 #include <type_traits>
@@ -298,9 +300,19 @@ namespace hpx::parallel::detail {
         {
             if (first == dest)
             {
-                return segmented_adjacent_difference(HPX_FORWARD(Algo, algo),
-                    policy, first, last, dest, HPX_FORWARD(Op, op),
-                    std::true_type{});
+                // in place, everything runs sequentially on this locality
+                if constexpr (hpx::is_async_execution_policy_v<
+                                  std::decay_t<ExPolicy>>)
+                {
+                    return async_segmented(hpx::adjacent_difference, policy,
+                        first, last, dest, HPX_FORWARD(Op, op));
+                }
+                else
+                {
+                    return segmented_adjacent_difference(
+                        HPX_FORWARD(Algo, algo), policy, first, last, dest,
+                        HPX_FORWARD(Op, op), std::true_type{});
+                }
             }
         }
 
@@ -494,13 +506,13 @@ namespace hpx::parallel::detail {
 namespace hpx::segmented {
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename FwdIter1,
-        typename FwdIter2, typename Op>
-        requires(hpx::execution_policy<ExPolicy> &&
+        typename FwdIter2, typename Op = std::minus<>>
+        requires(hpx::parallel::detail::segmented_execution_policy<ExPolicy> &&
             hpx::segmented_iterator<FwdIter1> &&
             hpx::segmented_iterator<FwdIter2>)
     hpx::parallel::util::detail::algorithm_result_t<ExPolicy, FwdIter2>
     hpx_invoke(hpx::adjacent_difference_t, ExPolicy&& policy, FwdIter1 first,
-        FwdIter1 last, FwdIter2 dest, Op&& op)
+        FwdIter1 last, FwdIter2 dest, Op&& op = Op())
     {
         static_assert(std::forward_iterator<FwdIter1>,
             "Requires at least forward iterator.");
@@ -518,20 +530,38 @@ namespace hpx::segmented {
         using is_seq = hpx::is_sequenced_execution_policy<ExPolicy>;
         using traits = hpx::traits::segmented_iterator_traits<FwdIter2>;
 
-        return hpx::parallel::detail::segmented_adjacent_difference(
-            hpx::parallel::detail::adjacent_difference<
-                typename traits::local_iterator>(),
-            HPX_FORWARD(ExPolicy, policy), first, last, dest,
-            HPX_FORWARD(Op, op), is_seq());
+        auto const segmented_policy =
+            hpx::parallel::detail::normalize_segmented_policy(policy);
+        using policy_type = std::decay_t<decltype(segmented_policy)>;
+
+        if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
+                          policy_type>)
+        {
+            return hpx::parallel::detail::async_segmented(
+                hpx::adjacent_difference, segmented_policy, first, last, dest,
+                HPX_FORWARD(Op, op));
+        }
+        else
+        {
+            return hpx::parallel::detail::run_segmented<policy_type, FwdIter2>(
+                [&] {
+                    return hpx::parallel::detail::segmented_adjacent_difference(
+                        hpx::parallel::detail::adjacent_difference<
+                            typename traits::local_iterator>(),
+                        segmented_policy, first, last, dest,
+                        HPX_FORWARD(Op, op), is_seq());
+                });
+        }
     }
 
-    HPX_CXX_EXPORT template <typename InIter1, typename InIter2, typename Op>
+    HPX_CXX_EXPORT template <typename InIter1, typename InIter2,
+        typename Op = std::minus<>>
         requires(hpx::traits::is_iterator_v<InIter1> &&
             hpx::traits::is_segmented_iterator_v<InIter1> &&
             hpx::traits::is_iterator_v<InIter2> &&
             hpx::traits::is_segmented_iterator_v<InIter2>)
     InIter2 hpx_invoke(hpx::adjacent_difference_t, InIter1 first, InIter1 last,
-        InIter2 dest, Op&& op)
+        InIter2 dest, Op&& op = Op())
     {
         static_assert(
             std::input_iterator<InIter1>, "Requires at least input iterator.");
@@ -545,10 +575,13 @@ namespace hpx::segmented {
 
         using traits = hpx::traits::segmented_iterator_traits<InIter2>;
 
-        return hpx::parallel::detail::segmented_adjacent_difference(
-            hpx::parallel::detail::adjacent_difference<
-                typename traits::local_iterator>(),
-            hpx::execution::seq, first, last, dest, HPX_FORWARD(Op, op),
-            std::true_type{});
+        return hpx::parallel::detail::run_segmented<
+            hpx::execution::sequenced_policy, InIter2>([&] {
+            return hpx::parallel::detail::segmented_adjacent_difference(
+                hpx::parallel::detail::adjacent_difference<
+                    typename traits::local_iterator>(),
+                hpx::execution::seq, first, last, dest, HPX_FORWARD(Op, op),
+                std::true_type{});
+        });
     }
 }    // namespace hpx::segmented

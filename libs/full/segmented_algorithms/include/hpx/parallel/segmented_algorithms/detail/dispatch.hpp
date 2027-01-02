@@ -11,6 +11,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/algorithms.hpp>
+#include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/distribution_policies.hpp>
 #include <hpx/modules/executors.hpp>
 #include <hpx/modules/naming_base.hpp>
@@ -336,5 +337,74 @@ namespace hpx::parallel::detail {
             throw exception_list(HPX_MOVE(errors));
         }
         return f.get();
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    // The segmented algorithms wait for each segment if the policy is
+    // sequenced. For seq(task), the algorithm has to run as a task of its own:
+    // the caller must not wait, and exceptions are reported by the future.
+    HPX_CXX_EXPORT template <typename ExPolicy>
+    inline constexpr bool is_sequenced_task_policy_v =
+        hpx::is_sequenced_execution_policy_v<std::decay_t<ExPolicy>> &&
+        hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>;
+
+    // Runs the algorithm as a task on the executor of the policy, with the same
+    // policy without the task part.
+    HPX_CXX_EXPORT template <typename Algo, typename ExPolicy, typename... Args>
+    auto async_segmented(Algo algo, ExPolicy const& policy, Args&&... args)
+    {
+        auto task =
+            [algo, policy = hpx::execution::experimental::to_non_task(policy),
+                ... args =
+                    std::decay_t<Args>(HPX_FORWARD(Args, args))]() mutable {
+                return algo(HPX_MOVE(policy), HPX_MOVE(args)...);
+            };
+        using result_type = std::invoke_result_t<decltype(task)&>;
+
+        return util::detail::algorithm_result<ExPolicy, result_type>::get(
+            execution::async_execute(policy.executor(), HPX_MOVE(task)));
+    }
+
+    // Runs a segmented algorithm. What its steps on the calling locality throw
+    // is reported in the same way as the exceptions of the segments.
+    HPX_CXX_EXPORT template <typename ExPolicy, typename Result, typename F>
+    util::detail::algorithm_result_t<ExPolicy, Result> run_segmented(F&& f)
+    {
+        using policy_type =
+            std::decay_t<decltype(hpx::execution::experimental::to_non_task(
+                std::declval<std::decay_t<ExPolicy>>()))>;
+
+        auto run = [](auto&& step) -> Result {
+            try
+            {
+                return step();
+            }
+            catch (...)
+            {
+                return handle_exception<policy_type, Result>::call();
+            }
+        };
+
+        if constexpr (hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>)
+        {
+            hpx::future<Result> result;
+            try
+            {
+                result = f();
+            }
+            catch (...)
+            {
+                result = hpx::make_exceptional_future<Result>(
+                    std::current_exception());
+            }
+            return result.then(
+                hpx::launch::sync, [run](hpx::future<Result>&& r) {
+                    return run([&] { return r.get(); });
+                });
+        }
+        else
+        {
+            return run(HPX_FORWARD(F, f));
+        }
     }
 }    // namespace hpx::parallel::detail
