@@ -282,6 +282,8 @@ namespace hpx { namespace performance_counters { namespace papi {
 
         void list_native()
         {
+            ensure_papi_thread_registered(NS_STR "list_native");
+
             // list available events for each PAPI component
             for (int ci = 0; ci < PAPI_num_components(); ++ci)
             {

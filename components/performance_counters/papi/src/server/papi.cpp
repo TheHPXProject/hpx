@@ -255,6 +255,7 @@ namespace hpx { namespace performance_counters { namespace papi {
                 hpx::util::ignore_all_while_checking il;
                 HPX_UNUSED(il);
 
+                util::ensure_papi_thread_registered(locstr);
                 papi_call(PAPI_event_name_to_code(
                               const_cast<char*>(cpe.countername_.c_str()),
                               const_cast<int*>(&event_)),

@@ -26,6 +26,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -130,6 +131,14 @@ namespace hpx { namespace performance_counters { namespace papi {
                 if (!f(info, std::ref(ec)) || ec)
                     return false;
             }
+
+            // A callback may suspend and resume on a different HPX worker.
+            if constexpr (std::is_same_v<T, util::native_info_gen>)
+            {
+                if (!util::ensure_papi_thread_registered(
+                        NS_STR "discover_papi_counters", ec))
+                    return false;
+            }
         }
         return true;
     }
@@ -158,16 +167,9 @@ namespace hpx { namespace performance_counters { namespace papi {
 
         if (is_bare_papi_query(p))
         {    // discover all available PAPI counters
-            // Library initialization registers its calling thread. Native
-            // enumeration also needs PAPI thread state on this HPX worker.
-            if (int const result = PAPI_register_thread(); result != PAPI_OK)
-            {
-                HPX_THROWS_IF(ec, hpx::error::no_success,
-                    NS_STR "discover_papi_counters",
-                    "could not register discovery thread with PAPI: {}",
-                    PAPI_strerror(result));
+            if (!util::ensure_papi_thread_registered(
+                    NS_STR "discover_papi_counters", ec))
                 return false;
-            }
 
             auto const locality = get_runtime().get_locality_id(ec);
             if (ec)
@@ -188,6 +190,11 @@ namespace hpx { namespace performance_counters { namespace papi {
                 if (!discover_events(cpe, tdesc, cnt_info, gen, f, ec))
                     return false;
             }
+            // Preset discovery callbacks may also have changed the worker.
+            if (!util::ensure_papi_thread_registered(
+                    NS_STR "discover_papi_counters", ec))
+                return false;
+
             // enumerate PAPI native events
             for (int ci = 0; ci < PAPI_num_components(); ++ci)
             {
@@ -212,6 +219,10 @@ namespace hpx { namespace performance_counters { namespace papi {
                         thread_mapper::invalid_index &&
                     !p.countername_.empty())
                 {    // validate specific PAPI event
+                    if (!util::ensure_papi_thread_registered(
+                            NS_STR "discover_papi_counters", ec))
+                        return false;
+
                     int code;
                     if (PAPI_event_name_to_code(
                             const_cast<char*>(p.countername_.c_str()), &code) !=

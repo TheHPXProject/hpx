@@ -40,6 +40,28 @@ int hpx_main()
     auto& mapper = runtime.get_thread_mapper();
     auto const locality = runtime.get_locality_id(hpx::throws);
     auto const prefix = "locality#" + std::to_string(locality) + "/";
+    // Round-trip concrete events when this machine exposes them.
+    std::string const worker = "/papi{" + prefix + "worker-thread#0}/";
+    HPX_TEST(pc::papi::discover_papi_counters(
+        bare_query,
+        [&](pc::counter_info const& info, hpx::error_code&) {
+            if (info.fullname_.starts_with(worker))
+            {
+                bool validated = false;
+                HPX_TEST(pc::papi::discover_papi_counters(
+                    info,
+                    [&](pc::counter_info const& concrete, hpx::error_code&) {
+                        HPX_TEST_EQ(concrete.fullname_, info.fullname_);
+                        validated = true;
+                        return true;
+                    },
+                    pc::discover_counters_mode::full, hpx::throws));
+                HPX_TEST(validated);
+            }
+            return true;
+        },
+        pc::discover_counters_mode::full, hpx::throws));
+
     auto const type = hpx::runtime_local::os_thread_type::custom_thread;
     auto const num_workers = hpx::get_num_worker_threads();
     auto const custom_worker = "worker-thread#" + std::to_string(num_workers);

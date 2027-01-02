@@ -55,6 +55,21 @@ namespace hpx { namespace performance_counters { namespace papi {
             papi_call(rc, info.c_str(), fname, ok);
         }
 
+        /// Register the calling OS thread with PAPI if needed.
+        inline bool ensure_papi_thread_registered(
+            char const* function, hpx::error_code& ec = hpx::throws)
+        {
+            // PAPI looks up the calling thread before creating a registration.
+            if (int const result = PAPI_register_thread(); result != PAPI_OK)
+            {
+                HPX_THROWS_IF(ec, hpx::error::no_success, function,
+                    "could not register calling thread with PAPI: {}",
+                    PAPI_strerror(result));
+                return false;
+            }
+            return true;
+        }
+
         ///////////////////////////////////////////////////////////////////////////
         // generator retrieving information on PAPI events
         class event_info_generator
