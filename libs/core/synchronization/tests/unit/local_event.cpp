@@ -15,6 +15,7 @@
 #include <atomic>
 #include <cstddef>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,54 @@ void local_event_test(event& b, std::atomic<std::size_t>& c)
     ++c;
     // Wait for the event to occur.
     b.wait();
+}
+
+// Regression test for use-after-free when destroying an event immediately
+// after wait() or occurred() observes completion while set() is returning.
+void test_destroy_on_release(std::size_t iterations)
+{
+    // Basic occurred() / reset() sanity check
+    {
+        event e;
+        HPX_TEST(!e.occurred());
+        e.set();
+        HPX_TEST(e.occurred());
+        e.reset();
+        HPX_TEST(!e.occurred());
+    }
+
+    // 1. Destroy immediately after wait() returns.
+    for (std::size_t i = 0; i < iterations * 4; ++i)
+    {
+        auto e = std::make_unique<event>();
+        event* raw = e.get();
+
+        hpx::future<void> f =
+            hpx::async(hpx::launch::async, [raw]() { raw->set(); });
+
+        e->wait();
+        e.reset();    // destroy event immediately while set() returns
+
+        f.get();
+    }
+
+    // 2. Destroy immediately after occurred() returns true.
+    for (std::size_t i = 0; i < iterations * 4; ++i)
+    {
+        auto e = std::make_unique<event>();
+        event* raw = e.get();
+
+        hpx::future<void> f =
+            hpx::async(hpx::launch::async, [raw]() { raw->set(); });
+
+        while (!e->occurred())
+        {
+            hpx::this_thread::yield();
+        }
+        e.reset();    // destroy event immediately while set() returns
+
+        f.get();
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -80,6 +129,8 @@ int hpx_main(variables_map& vm)
         // Make sure that waiting on a set event works.
         e.wait();
     }
+
+    test_destroy_on_release(iterations);
 
     // Initiate shutdown of the runtime system.
     return finalize();
