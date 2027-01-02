@@ -17,6 +17,7 @@
 
 #include <hpx/parallel/segmented_algorithms/detail/capture_dispatch.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/segmented_algorithms/detail/segmented_policy.hpp>
 
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
@@ -506,8 +507,7 @@ namespace hpx::segmented {
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename FwdIter1,
         typename FwdIter2, typename Op = std::minus<>>
-        requires(hpx::execution_policy<ExPolicy> &&
-            !hpx::execution_policy_has_scheduler_executor_v<ExPolicy> &&
+        requires(hpx::parallel::detail::segmented_execution_policy<ExPolicy> &&
             hpx::segmented_iterator<FwdIter1> &&
             hpx::segmented_iterator<FwdIter2>)
     hpx::parallel::util::detail::algorithm_result_t<ExPolicy, FwdIter2>
@@ -530,21 +530,25 @@ namespace hpx::segmented {
         using is_seq = hpx::is_sequenced_execution_policy<ExPolicy>;
         using traits = hpx::traits::segmented_iterator_traits<FwdIter2>;
 
+        auto const segmented_policy =
+            hpx::parallel::detail::normalize_segmented_policy(policy);
+        using policy_type = std::decay_t<decltype(segmented_policy)>;
+
         if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
-                          ExPolicy>)
+                          policy_type>)
         {
             return hpx::parallel::detail::async_segmented(
-                hpx::adjacent_difference, policy, first, last, dest,
+                hpx::adjacent_difference, segmented_policy, first, last, dest,
                 HPX_FORWARD(Op, op));
         }
         else
         {
-            return hpx::parallel::detail::run_segmented<ExPolicy, FwdIter2>(
+            return hpx::parallel::detail::run_segmented<policy_type, FwdIter2>(
                 [&] {
                     return hpx::parallel::detail::segmented_adjacent_difference(
                         hpx::parallel::detail::adjacent_difference<
                             typename traits::local_iterator>(),
-                        HPX_FORWARD(ExPolicy, policy), first, last, dest,
+                        segmented_policy, first, last, dest,
                         HPX_FORWARD(Op, op), is_seq());
                 });
         }

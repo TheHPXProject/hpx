@@ -348,16 +348,21 @@ namespace hpx::parallel::detail {
         hpx::is_sequenced_execution_policy_v<std::decay_t<ExPolicy>> &&
         hpx::is_async_execution_policy_v<std::decay_t<ExPolicy>>;
 
-    // Runs the algorithm as a task, with the same policy without the task part.
+    // Runs the algorithm as a task on the executor of the policy, with the same
+    // policy without the task part.
     HPX_CXX_EXPORT template <typename Algo, typename ExPolicy, typename... Args>
     auto async_segmented(Algo algo, ExPolicy const& policy, Args&&... args)
     {
-        return hpx::async(
+        auto task =
             [algo, policy = hpx::execution::experimental::to_non_task(policy),
                 ... args =
                     std::decay_t<Args>(HPX_FORWARD(Args, args))]() mutable {
                 return algo(HPX_MOVE(policy), HPX_MOVE(args)...);
-            });
+            };
+        using result_type = std::invoke_result_t<decltype(task)&>;
+
+        return util::detail::algorithm_result<ExPolicy, result_type>::get(
+            execution::async_execute(policy.executor(), HPX_MOVE(task)));
     }
 
     // Runs a segmented algorithm. What its steps on the calling locality throw

@@ -14,6 +14,7 @@
 
 #include <hpx/parallel/segmented_algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/segmented_algorithms/detail/reduce.hpp>
+#include <hpx/parallel/segmented_algorithms/detail/segmented_policy.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
@@ -34,8 +35,7 @@ namespace hpx::parallel::detail {
 
     /// \cond NOINTERNAL
 
-    // sequential remote implementation: each segment continues with the result of
-    // the previous one, such that no element has to be converted to T
+    // sequential remote implementation
     template <typename Algo, typename ExPolicy, typename SegIterB,
         typename SegIterE, typename T, typename Reduce>
     util::detail::algorithm_result_t<ExPolicy, T> segmented_reduce(Algo&& algo,
@@ -52,6 +52,29 @@ namespace hpx::parallel::detail {
 
         T overall_result = init;
 
+        auto const reduce_segment = [&](segment_iterator const& segment,
+                                        local_iterator_type beg,
+                                        local_iterator_type end) {
+            using value_type =
+                typename std::iterator_traits<SegIterB>::value_type;
+
+            if constexpr (std::is_same_v<value_type, T>)
+            {
+                // send only the result of this segment
+                overall_result = HPX_INVOKE(red_op, HPX_MOVE(overall_result),
+                    dispatch(traits::get_id(segment), algo, policy,
+                        std::true_type(), beg, end, red_op));
+            }
+            else
+            {
+                // continue with the result of the previous segments, such that
+                // no element has to be converted to T
+                overall_result = dispatch(traits::get_id(segment),
+                    detail::reduce<T>(), policy, std::true_type(), beg, end,
+                    HPX_MOVE(overall_result), red_op);
+            }
+        };
+
         if (sit == send)
         {
             // all elements are on the same partition
@@ -59,9 +82,7 @@ namespace hpx::parallel::detail {
             local_iterator_type end = traits::local(last);
             if (beg != end)
             {
-                overall_result = dispatch(traits::get_id(sit), algo, policy,
-                    std::true_type(), beg, end, HPX_MOVE(overall_result),
-                    red_op);
+                reduce_segment(sit, beg, end);
             }
         }
         else
@@ -71,9 +92,7 @@ namespace hpx::parallel::detail {
             local_iterator_type end = traits::end(sit);
             if (beg != end)
             {
-                overall_result = dispatch(traits::get_id(sit), algo, policy,
-                    std::true_type(), beg, end, HPX_MOVE(overall_result),
-                    red_op);
+                reduce_segment(sit, beg, end);
             }
 
             // handle all of the full partitions
@@ -83,9 +102,7 @@ namespace hpx::parallel::detail {
                 end = traits::end(sit);
                 if (beg != end)
                 {
-                    overall_result = dispatch(traits::get_id(sit), algo, policy,
-                        std::true_type(), beg, end, HPX_MOVE(overall_result),
-                        red_op);
+                    reduce_segment(sit, beg, end);
                 }
             }
 
@@ -94,9 +111,7 @@ namespace hpx::parallel::detail {
             end = traits::local(last);
             if (beg != end)
             {
-                overall_result = dispatch(traits::get_id(sit), algo, policy,
-                    std::true_type(), beg, end, HPX_MOVE(overall_result),
-                    red_op);
+                reduce_segment(sit, beg, end);
             }
         }
 
@@ -213,8 +228,8 @@ namespace hpx ::segmented {
         return hpx::parallel::detail::run_segmented<
             hpx::execution::sequenced_policy, T>([&] {
             return hpx::parallel::detail::segmented_reduce(
-                hpx::parallel::detail::reduce<T>(), hpx::execution::seq, first,
-                last, HPX_FORWARD(T, init), HPX_FORWARD(F, f),
+                hpx::parallel::detail::seg_reduce<T>(), hpx::execution::seq,
+                first, last, HPX_FORWARD(T, init), HPX_FORWARD(F, f),
                 std::true_type{});
         });
     }
@@ -223,8 +238,7 @@ namespace hpx ::segmented {
         typename InIterE,
         typename T = typename std::iterator_traits<InIterB>::value_type,
         typename F = std::plus<>>
-        requires(hpx::execution_policy<ExPolicy> &&
-            !hpx::execution_policy_has_scheduler_executor_v<ExPolicy> &&
+        requires(hpx::parallel::detail::segmented_execution_policy<ExPolicy> &&
             // the parallel version converts the first element of each chunk
             (hpx::is_sequenced_execution_policy_v<ExPolicy> ||
                 std::is_convertible_v<
@@ -249,22 +263,24 @@ namespace hpx ::segmented {
 
         using is_seq = hpx::is_sequenced_execution_policy<ExPolicy>;
 
+        auto const segmented_policy =
+            hpx::parallel::detail::normalize_segmented_policy(policy);
+        using policy_type = std::decay_t<decltype(segmented_policy)>;
+
         if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
-                          ExPolicy>)
+                          policy_type>)
         {
-            return hpx::parallel::detail::async_segmented(hpx::reduce, policy,
-                first, last, HPX_MOVE(init), HPX_FORWARD(F, f));
+            return hpx::parallel::detail::async_segmented(hpx::reduce,
+                segmented_policy, first, last, HPX_MOVE(init),
+                HPX_FORWARD(F, f));
         }
         else
         {
-            using algorithm = std::conditional_t<is_seq::value,
-                hpx::parallel::detail::reduce<T>,
-                hpx::parallel::detail::seg_reduce<T>>;
-
-            return hpx::parallel::detail::run_segmented<ExPolicy, T>([&] {
-                return hpx::parallel::detail::segmented_reduce(algorithm(),
-                    HPX_FORWARD(ExPolicy, policy), first, last,
-                    HPX_FORWARD(T, init), HPX_FORWARD(F, f), is_seq());
+            return hpx::parallel::detail::run_segmented<policy_type, T>([&] {
+                return hpx::parallel::detail::segmented_reduce(
+                    hpx::parallel::detail::seg_reduce<T>(), segmented_policy,
+                    first, last, HPX_FORWARD(T, init), HPX_FORWARD(F, f),
+                    is_seq());
             });
         }
     }

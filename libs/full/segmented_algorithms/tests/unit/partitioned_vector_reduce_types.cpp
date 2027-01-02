@@ -14,13 +14,16 @@
 #include <hpx/hpx_main.hpp>
 #include <hpx/include/partitioned_vector.hpp>
 #include <hpx/include/runtime.hpp>
+#include <hpx/modules/actions_base.hpp>
 #include <hpx/modules/algorithms.hpp>
+#include <hpx/modules/async_distributed.hpp>
 #include <hpx/modules/distribution_policies.hpp>
 #include <hpx/modules/execution.hpp>
 #include <hpx/modules/futures.hpp>
 #include <hpx/modules/segmented_algorithms.hpp>
 #include <hpx/modules/testing.hpp>
 
+#include <atomic>
 #include <type_traits>
 #include <vector>
 
@@ -64,7 +67,39 @@ item_sum operator+(item_sum const& lhs, item_sum const& rhs)
     return item_sum{lhs.value + rhs.value};
 }
 
+// The size of a sum is the number of its elements.
+std::atomic<int> largest_sum(0);
+
+int exchange_largest_sum()
+{
+    return largest_sum.exchange(0);
+}
+HPX_PLAIN_ACTION(exchange_largest_sum, exchange_largest_sum_action)
+
+struct growing
+{
+    int size = 1;
+
+    friend growing operator+(growing const& lhs, growing const& rhs)
+    {
+        growing const sum{lhs.size + rhs.size};
+        int largest = largest_sum;
+        while (largest < sum.size &&
+            !largest_sum.compare_exchange_weak(largest, sum.size))
+        {
+        }
+        return sum;
+    }
+
+    template <typename Archive>
+    void serialize(Archive& ar, unsigned)
+    {
+        ar & size;
+    }
+};
+
 HPX_REGISTER_PARTITIONED_VECTOR(item)
+HPX_REGISTER_PARTITIONED_VECTOR(growing)
 #if defined(HPX_HAVE_STATIC_LINKING)
 HPX_REGISTER_PARTITIONED_VECTOR(double)
 HPX_REGISTER_PARTITIONED_VECTOR(int)
@@ -110,6 +145,29 @@ namespace {
             10, 0.75, hpx::container_layout(4, localities));
         HPX_TEST_EQ(get(hpx::reduce(policy..., v.begin(), v.end(), -1)), 0);
     }
+
+    // If the types are the same, the other localities get only their own
+    // elements, not the sum of the partitions before.
+    template <typename... Policy>
+    void test_reduce_growing(Policy const&... policy)
+    {
+        for (auto const& locality : localities)
+            hpx::async<exchange_largest_sum_action>(locality).get();
+
+        hpx::partitioned_vector<growing> v(
+            40, growing{}, hpx::container_layout(4, localities));
+        HPX_TEST_EQ(
+            get(hpx::reduce(policy..., v.begin(), v.end(), growing{})).size,
+            41);
+
+        for (auto const& locality : localities)
+        {
+            int const largest =
+                hpx::async<exchange_largest_sum_action>(locality).get();
+            if (locality != hpx::find_here())
+                HPX_TEST_LTE(largest, 10);
+        }
+    }
 }    // namespace
 
 int main()
@@ -125,6 +183,11 @@ int main()
     test_reduce_conversion();
     test_reduce_conversion(hpx::execution::seq);
     test_reduce_conversion(hpx::execution::seq(hpx::execution::task));
+
+    test_reduce_growing();
+    test_reduce_growing(hpx::execution::seq);
+    test_reduce_growing(hpx::execution::par);
+    test_reduce_growing(hpx::execution::seq(hpx::execution::task));
 
     localities.clear();
     return hpx::util::report_errors();

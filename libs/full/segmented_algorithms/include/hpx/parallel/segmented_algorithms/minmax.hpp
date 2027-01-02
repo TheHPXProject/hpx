@@ -11,6 +11,7 @@
 #include <hpx/modules/executors.hpp>
 
 #include <hpx/parallel/segmented_algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/segmented_algorithms/detail/segmented_policy.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
@@ -447,8 +448,7 @@ namespace hpx::segmented {
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter,
         typename F = hpx::parallel::detail::less>
-        requires(hpx::execution_policy<ExPolicy> &&
-            !hpx::execution_policy_has_scheduler_executor_v<ExPolicy> &&
+        requires(hpx::parallel::detail::segmented_execution_policy<ExPolicy> &&
             hpx::segmented_iterator<SegIter>)
     hpx::parallel::util::detail::algorithm_result_t<ExPolicy, SegIter>
     hpx_invoke(hpx::min_element_t, ExPolicy&& policy, SegIter first,
@@ -467,21 +467,26 @@ namespace hpx::segmented {
 
         using iterator_traits = hpx::traits::segmented_iterator_traits<SegIter>;
 
+        auto const segmented_policy =
+            hpx::parallel::detail::normalize_segmented_policy(policy);
+        using policy_type = std::decay_t<decltype(segmented_policy)>;
+
         if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
-                          ExPolicy>)
+                          policy_type>)
         {
-            return hpx::parallel::detail::async_segmented(
-                hpx::min_element, policy, first, last, HPX_FORWARD(F, f));
+            return hpx::parallel::detail::async_segmented(hpx::min_element,
+                segmented_policy, first, last, HPX_FORWARD(F, f));
         }
         else
         {
-            return hpx::parallel::detail::run_segmented<ExPolicy, SegIter>([&] {
-                return hpx::parallel::detail::segmented_minormax(
-                    hpx::parallel::detail::min_element<
-                        typename iterator_traits::local_iterator>(),
-                    HPX_FORWARD(ExPolicy, policy), first, last,
-                    HPX_FORWARD(F, f), hpx::identity_v, is_seq());
-            });
+            return hpx::parallel::detail::run_segmented<policy_type, SegIter>(
+                [&] {
+                    return hpx::parallel::detail::segmented_minormax(
+                        hpx::parallel::detail::min_element<
+                            typename iterator_traits::local_iterator>(),
+                        segmented_policy, first, last, HPX_FORWARD(F, f),
+                        hpx::identity_v, is_seq());
+                });
         }
     }
 
@@ -514,8 +519,7 @@ namespace hpx::segmented {
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter,
         typename F = hpx::parallel::detail::less>
-        requires(hpx::execution_policy<ExPolicy> &&
-            !hpx::execution_policy_has_scheduler_executor_v<ExPolicy> &&
+        requires(hpx::parallel::detail::segmented_execution_policy<ExPolicy> &&
             hpx::segmented_iterator<SegIter>)
     hpx::parallel::util::detail::algorithm_result_t<ExPolicy, SegIter>
     hpx_invoke(hpx::max_element_t, ExPolicy&& policy, SegIter first,
@@ -534,21 +538,26 @@ namespace hpx::segmented {
 
         using iterator_traits = hpx::traits::segmented_iterator_traits<SegIter>;
 
+        auto const segmented_policy =
+            hpx::parallel::detail::normalize_segmented_policy(policy);
+        using policy_type = std::decay_t<decltype(segmented_policy)>;
+
         if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
-                          ExPolicy>)
+                          policy_type>)
         {
-            return hpx::parallel::detail::async_segmented(
-                hpx::max_element, policy, first, last, HPX_FORWARD(F, f));
+            return hpx::parallel::detail::async_segmented(hpx::max_element,
+                segmented_policy, first, last, HPX_FORWARD(F, f));
         }
         else
         {
-            return hpx::parallel::detail::run_segmented<ExPolicy, SegIter>([&] {
-                return hpx::parallel::detail::segmented_minormax(
-                    hpx::parallel::detail::max_element<
-                        typename iterator_traits::local_iterator>(),
-                    HPX_FORWARD(ExPolicy, policy), first, last,
-                    HPX_FORWARD(F, f), hpx::identity_v, is_seq());
-            });
+            return hpx::parallel::detail::run_segmented<policy_type, SegIter>(
+                [&] {
+                    return hpx::parallel::detail::segmented_minormax(
+                        hpx::parallel::detail::max_element<
+                            typename iterator_traits::local_iterator>(),
+                        segmented_policy, first, last, HPX_FORWARD(F, f),
+                        hpx::identity_v, is_seq());
+                });
         }
     }
 
@@ -582,8 +591,7 @@ namespace hpx::segmented {
 
     HPX_CXX_EXPORT template <typename ExPolicy, typename SegIter,
         typename F = hpx::parallel::detail::less>
-        requires(hpx::execution_policy<ExPolicy> &&
-            !hpx::execution_policy_has_scheduler_executor_v<ExPolicy> &&
+        requires(hpx::parallel::detail::segmented_execution_policy<ExPolicy> &&
             hpx::segmented_iterator<SegIter>)
     hpx::parallel::util::detail::algorithm_result_t<ExPolicy,
         minmax_element_result<SegIter>>
@@ -605,22 +613,26 @@ namespace hpx::segmented {
 
         using iterator_traits = hpx::traits::segmented_iterator_traits<SegIter>;
 
+        auto const segmented_policy =
+            hpx::parallel::detail::normalize_segmented_policy(policy);
+        using policy_type = std::decay_t<decltype(segmented_policy)>;
+
         if constexpr (hpx::parallel::detail::is_sequenced_task_policy_v<
-                          ExPolicy>)
+                          policy_type>)
         {
-            return hpx::parallel::detail::async_segmented(
-                hpx::minmax_element, policy, first, last, HPX_FORWARD(F, f));
+            return hpx::parallel::detail::async_segmented(hpx::minmax_element,
+                segmented_policy, first, last, HPX_FORWARD(F, f));
         }
         else
         {
-            return hpx::parallel::detail::run_segmented<ExPolicy, result_type>(
-                [&] {
-                    return hpx::parallel::detail::segmented_minmax(
-                        hpx::parallel::detail::minmax_element<
-                            typename iterator_traits::local_iterator>(),
-                        HPX_FORWARD(ExPolicy, policy), first, last,
-                        HPX_FORWARD(F, f), hpx::identity_v, is_seq());
-                });
+            return hpx::parallel::detail::run_segmented<policy_type,
+                result_type>([&] {
+                return hpx::parallel::detail::segmented_minmax(
+                    hpx::parallel::detail::minmax_element<
+                        typename iterator_traits::local_iterator>(),
+                    segmented_policy, first, last, HPX_FORWARD(F, f),
+                    hpx::identity_v, is_seq());
+            });
         }
     }
 }    // namespace hpx::segmented

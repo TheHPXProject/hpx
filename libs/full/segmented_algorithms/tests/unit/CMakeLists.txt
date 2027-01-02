@@ -17,6 +17,7 @@ set(tests
     partitioned_vector_copy
     partitioned_vector_default_functions
     partitioned_vector_equal
+    partitioned_vector_execution_policies
     partitioned_vector_for_each
     partitioned_vector_for_each_double
     partitioned_vector_for_each_n
