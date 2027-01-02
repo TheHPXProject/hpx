@@ -46,6 +46,8 @@ namespace hpx::util::logging::formatter {
         explicit high_precision_time_impl(std::string const& format)
           : high_precision_time(format)
         {
+            // the constructor of the base class can't call the function below
+            high_precision_time_impl::configure(format);
         }
 
         void operator()(std::ostream& to) const override
@@ -87,8 +89,8 @@ namespace hpx::util::logging::formatter {
             util::format_to(to, m_format, local_tm.tm_mday, local_tm.tm_mon + 1,
                 local_tm.tm_year + 1900, local_tm.tm_year % 100,
                 local_tm.tm_hour, local_tm.tm_min, local_tm.tm_sec,
-                millisecs.count() % 1000, microsecs.count() % 1000,
-                nanosecs.count() % 1000);
+                millisecs.count() % 1000, microsecs.count() % 1000000,
+                nanosecs.count() % 1000000000);
         }
 
         /** @brief configure through script
