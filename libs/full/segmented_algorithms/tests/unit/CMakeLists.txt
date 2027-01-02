@@ -15,6 +15,7 @@ set(tests
     partitioned_vector_any_of1
     partitioned_vector_any_of2
     partitioned_vector_copy
+    partitioned_vector_copy_if
     partitioned_vector_equal
     partitioned_vector_for_each
     partitioned_vector_for_each_double
@@ -37,6 +38,7 @@ set(tests
     partitioned_vector_minmax_element2
     partitioned_vector_mismatch
     partitioned_vector_move
+    partitioned_vector_partition_copy
     partitioned_vector_target
     partitioned_vector_transform1
     partitioned_vector_transform2
@@ -70,6 +72,7 @@ set(tests
     partitioned_vector_replace
     partitioned_vector_replace_copy
     partitioned_vector_sort
+    partitioned_vector_unique_copy
 )
 
 set(partitioned_vector_inclusive_scan_PARAMETERS RUN_SERIAL)
