@@ -15,6 +15,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #if defined(HPX_WINDOWS)
@@ -220,6 +221,23 @@ namespace hpx::util {
             return invalid_index;
         }
         return it->second;
+    }
+
+    std::pair<std::uint32_t, bool> thread_mapper::get_preferred_thread_index(
+        std::string const& preferred, std::string const& fallback) const
+    {
+        std::scoped_lock m(mtx_);
+
+        auto const preferred_it = label_map_.find(preferred);
+        if (preferred_it != label_map_.end())
+        {
+            return {preferred_it->second, true};
+        }
+
+        auto const fallback_it = label_map_.find(fallback);
+        return {fallback_it == label_map_.end() ? invalid_index :
+                                                  fallback_it->second,
+            false};
     }
 
     std::uint32_t thread_mapper::get_thread_count() const

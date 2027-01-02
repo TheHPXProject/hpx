@@ -19,6 +19,7 @@
 #include <map>
 #include <string>
 #include <thread>
+#include <utility>
 #endif
 
 #include <hpx/config/warnings_prefix.hpp>
@@ -114,6 +115,11 @@ namespace hpx::util {
         ///////////////////////////////////////////////////////////////////////
         /// Returns the unique index associated with a registered thread label.
         std::uint32_t get_thread_index(std::string const& label) const;
+
+        /// Looks up both labels under one lock, preferring the first.
+        /// Returns the index (or invalid_index) and whether preferred matched.
+        std::pair<std::uint32_t, bool> get_preferred_thread_index(
+            std::string const& preferred, std::string const& fallback) const;
 
         /// Returns the number of registered threads.
         std::uint32_t get_thread_count() const;
