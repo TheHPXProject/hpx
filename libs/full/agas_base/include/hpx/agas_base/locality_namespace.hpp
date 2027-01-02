@@ -45,6 +45,9 @@ namespace hpx::agas {
 
         virtual std::vector<std::uint32_t> localities() = 0;
 
+        // Throws hpx::error::locality_was_disconnected if the locality's
+        // prefix was freed (the locality left), returns empty endpoints for
+        // a prefix that was never allocated.
         virtual parcelset::endpoints_type resolve_locality(
             naming::gid_type const& locality) = 0;
 

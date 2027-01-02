@@ -44,6 +44,33 @@ namespace hpx::components::stubs {
             policy.set_hint(hint);
             return policy;
         }
+
+#if defined(HPX_HAVE_NETWORKING) && !defined(HPX_COMPUTE_DEVICE_CODE)
+        // A distributed promise whose shared state is accessible to the
+        // caller. With forced disconnects, the call is tracked in the shared
+        // state so that a lost locality completes the future and the LCO is
+        // kept alive for a late reply (see parcelset::detail::outstanding_call).
+        class shutdown_promise : public hpx::distributed::promise<void>
+        {
+        public:
+            auto get_shared_state() const
+            {
+                return this->shared_state_;
+            }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+            bool track(std::uint32_t const locality_id) const
+            {
+                return this->shared_state_->track(locality_id);
+            }
+
+            bool claim_completion() const
+            {
+                return this->shared_state_->claim_completion();
+            }
+#endif
+        };
+#endif
     }    // namespace
 
     hpx::future<int> runtime_support::load_components_async(
@@ -99,7 +126,11 @@ namespace hpx::components::stubs {
         // back-parcel is sent explicitly (and synchronously).
         using action_type = server::runtime_support::shutdown_action;
 
+#if defined(HPX_HAVE_NETWORKING)
+        shutdown_promise value;
+#else
         hpx::distributed::promise<void> value;
+#endif
         auto f = value.get_future();
 
         // We need to make it unmanaged to avoid late refcnt requests
@@ -107,29 +138,71 @@ namespace hpx::components::stubs {
             value.get_id().get_gid(), id_type::management_type::unmanaged);
 
 #if defined(HPX_HAVE_NETWORKING)
-        auto callback = [targetgid = targetid.get_gid(),
-                            shared_state = traits::detail::get_shared_state(f)](
-                            std::error_code const& ec,
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // Track the call before the parcel is sent. If the target is about
+        // to leave, the future is already completed with
+        // locality_was_disconnected and the parcel must not be sent.
+        if (std::uint32_t const target_locality =
+                naming::get_locality_id_from_id(targetid);
+            target_locality != agas::get_locality_id())
+        {
+            if (!value.track(target_locality))
+            {
+                return f;
+            }
+        }
+#endif
+
+        auto shared_state = value.get_shared_state();
+        auto callback = [shared_state](std::error_code const& ec,
                             parcelset::parcel const& p) mutable {
             if (ec)
             {
-                if (!parcelset::locality_was_disconnected(
-                        naming::get_locality_id_from_gid(targetgid)))
+                // as in parcelset::make_send_error: the parcel dump
+                // goes into the auxinfo, not into the message that
+                // the future's owner receives as what()
+                std::exception_ptr const exception = hpx::detail::get_exception(
+                    hpx::exception(ec), "runtime_support::shutdown_async",
+                    __FILE__, __LINE__, parcelset::dump_parcel(p));
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+                // The target may have been removed already, completing the
+                // call with locality_was_disconnected. Ignore the late error.
+                if (!shared_state->claim_completion())
                 {
-                    // as in parcelset::make_send_error: the parcel dump
-                    // goes into the auxinfo, not into the message that
-                    // the future's owner receives as what()
-                    std::exception_ptr const exception =
-                        hpx::detail::get_exception(hpx::exception(ec),
-                            "runtime_support::shutdown_async", __FILE__,
-                            __LINE__, parcelset::dump_parcel(p));
+                    return;
+                }
+#endif
+                try
+                {
                     shared_state->set_exception(exception);
+                }
+                catch (hpx::exception const& e)
+                {
+                    // The action may have answered already, ignore the late
+                    // error.
+                    if (e.get_error() != hpx::error::promise_already_satisfied)
+                    {
+                        throw;
+                    }
                 }
             }
         };
 
-        hpx::post_cb<action_type>(targetid, HPX_MOVE(callback), timeout,
-            HPX_MOVE(gid), force_disconnect, notify_timeout);
+        try
+        {
+            hpx::post_cb<action_type>(targetid, HPX_MOVE(callback), timeout,
+                HPX_MOVE(gid), force_disconnect, notify_timeout);
+        }
+        catch (...)
+        {
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+            if (!shared_state->claim_completion())
+            {
+                return f;
+            }
+#endif
+            shared_state->set_exception(std::current_exception());
+        }
 #else
         hpx::post<action_type>(
             targetid, timeout, HPX_MOVE(gid), force_disconnect, notify_timeout);
