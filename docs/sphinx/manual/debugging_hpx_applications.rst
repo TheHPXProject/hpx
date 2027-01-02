@@ -173,13 +173,86 @@ them. For ThreadSanitizer (``-fsanitize=thread``), |hpx| tells the sanitizer
 about each switch: every |hpx| thread runs on its own ThreadSanitizer fiber, and
 a recycled thread gets a new one. Races are then reported with the stacks of
 the |hpx| threads involved, also when a suspended thread resumes on another
-worker thread. Use ``-fsanitize=thread`` for the linker flags as well, including
-``CMAKE_SHARED_LINKER_FLAGS``, and ``HPX_WITH_MALLOC=system``. A switch between
-fibers adds a happens-before edge, so ThreadSanitizer does not see a race
-between two |hpx| threads that only run one after the other on the same
-worker thread. Some synchronization in the |hpx| scheduler (its lock-free queues
-and fences) is not visible to ThreadSanitizer yet, so programs that start the
-|hpx| runtime still get reports from |hpx| itself.
+worker thread. This needs LLVM/clang 9 or GCC 10 or newer, i.e. the fiber
+annotations of ``<sanitizer/tsan_interface.h>``; the build defines
+``HPX_HAVE_THREAD_SANITIZER`` when they are available. ThreadSanitizer is not
+supported on Windows, the Windows fiber backend of |hpx| is not annotated.
+
+Configure a ThreadSanitizer build of |hpx| like this::
+
+    cmake . -Bbuild -GNinja \
+        -DCMAKE_BUILD_TYPE=Debug \
+        -DHPX_WITH_MALLOC=system \
+        -DHPX_WITH_SANITIZERS=On \
+        -DHPX_WITH_STACKOVERFLOW_DETECTION=Off \
+        -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
+        -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread" \
+        -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=thread"
+
+``-fsanitize=thread`` is needed for every link step, since the runtime is linked
+into the test and application executables. Applications that are built against
+this |hpx| have to use the same flags.
+
+Stack sizes
+    ThreadSanitizer keeps a shadow stack and per-fiber state for every frame
+    of every stack, so it needs considerably more stack per |hpx| thread.
+    Sanitizer builds therefore get a default small stack size of 256 kB and a
+    default medium stack size of 1 MB instead of the 64 kB and 128 kB of a
+    native build. That happens when ``HPX_HAVE_THREAD_SANITIZER`` or
+    ``HPX_HAVE_ADDRESS_SANITIZER`` is defined, which
+    ``HPX_WITH_SANITIZERS=On`` arranges for, and it also happens when the
+    compiler reports the sanitizer through ``__has_feature``, i.e. for clang 9
+    and newer and for GCC 14 and newer. With an older GCC, enable the
+    sanitizers through ``HPX_WITH_SANITIZERS=On``: with only
+    ``-fsanitize=thread`` on the command line the stack sizes stay at their
+    native defaults. If your application uses more stack than that, raise it
+    with ``--hpx:ini=hpx.stacks.small_size=<size in bytes>`` rather than by
+    changing the build, so that the same binary keeps working. Stack overflow
+    detection has to stay off (``HPX_WITH_STACKOVERFLOW_DETECTION=Off``), as
+    for the other sanitizers.
+
+Suppressions
+    ``tools/tsan.supp`` is where the suppressions of third-party code belong,
+    like ``tools/asan.supp`` and ``tools/ubsan.supp``. It has no entries at
+    the moment, because nothing that a ThreadSanitizer run of |hpx| reports
+    comes from third-party code. Pass it to ThreadSanitizer with::
+
+        export TSAN_OPTIONS=suppressions=$PWD/tools/tsan.supp:halt_on_error=1
+
+    Add your own suppressions to a copy of that file, with the reason for each
+    entry, and keep the reports of |hpx| itself visible: they are what this
+    build finds.
+
+Limitations
+    - A switch between fibers adds a happens-before edge between the two |hpx|
+      threads involved. That matches what happens on one worker thread, where
+      the scheduler and the |hpx| threads run strictly one after the other, so
+      the scheduler data handed over across a switch is not reported. The price
+      is that a race between two |hpx| threads that only ever run one after the
+      other on the same worker thread is not reported either; races between
+      |hpx| threads on different worker threads are.
+    - ThreadSanitizer does not model ``std::atomic_thread_fence``. Code that
+      synchronizes with a standalone fence instead of an acquire or release
+      operation is reported as racing, and GCC warns about each fence with
+      ``-Wtsan``. |hpx| routes its own fences through
+      ``hpx::atomic_thread_fence``, which is the one place where that warning
+      is suppressed, and prefers ordered atomic operations where they are
+      enough.
+    - The node pool of ``hpx::lockfree::queue`` recycles its nodes: the first
+      word of a node is the atomic ``next`` pointer while the node is in the
+      queue and the plain link of a free-list node while it is back in the
+      pool (``freelist_stack.hpp``, ``tagged_ptr_ptrcompression.hpp``). The
+      tag in that word keeps the algorithm correct, but ThreadSanitizer cannot
+      derive a happens-before edge for those plain accesses, so it reports
+      them (``queue.hpp``, ``tagged_ptr_ptrcompression.hpp``). The reports on
+      the state of a coroutine in ``context_base.hpp`` come from the same
+      hand-over, which goes through those queues: a suspended |hpx| thread is
+      resumed from the queue by another worker thread. A program that starts
+      the |hpx| runtime therefore still gets reports from |hpx| itself. The
+      tests of the |hpx| threads print them and are not gated on them, while
+      the coroutine tests and the negative test run clean; see
+      `#8499 <https://github.com/TheHPXProject/hpx/issues/8499>`_ for the
+      state of that work.
 
 Fuzzing the serialization library
 =================================

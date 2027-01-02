@@ -12,6 +12,7 @@
 #include <hpx/modules/gasnet_base.hpp>
 #include <hpx/modules/logging.hpp>
 #include <hpx/modules/runtime_configuration.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/modules/util.hpp>
 
 #include <asio/ip/host_name.hpp>
@@ -620,7 +621,7 @@ namespace hpx::util {
         // the credit word goes last; on the smp conduit the puts are local
         // memcpy's, so a release fence keeps the credit behind the data on
         // weakly ordered hosts
-        std::atomic_thread_fence(std::memory_order_release);
+        hpx::atomic_thread_fence(std::memory_order_release);
         gex_RMA_PutNBI(tm_, static_cast<gex_Rank_t>(rank), credit_raddr,
             const_cast<void*>(credit_laddr), sizeof(std::uint32_t),
             GEX_EVENT_DEFER, 0);

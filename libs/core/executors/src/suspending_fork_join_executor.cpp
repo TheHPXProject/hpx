@@ -17,6 +17,7 @@
 #include <hpx/modules/thread_support.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/topology.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1274,7 +1275,7 @@ namespace hpx::execution::experimental::detail {
             s.word.store(word, std::memory_order_release);
         }
 
-        std::atomic_thread_fence(std::memory_order_seq_cst);
+        hpx::atomic_thread_fence(std::memory_order_seq_cst);
 
         // Once all items were taken (the region's drained mark), a revocable
         // offer is not worth a wake: the waking thread pays several

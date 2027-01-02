@@ -13,6 +13,7 @@
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/gasnet_base.hpp>
 #include <hpx/modules/parcelport_mailbox.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <atomic>
@@ -195,7 +196,7 @@ namespace hpx::parcelset::policies::gasnet {
                 void* const rcredit = transport_.remote_ptr(dst_, counter);
                 // staging writes must be visible before the put engine reads
                 // them
-                std::atomic_thread_fence(std::memory_order_release);
+                hpx::atomic_thread_fence(std::memory_order_release);
                 transport_.send_credit_src_[dst_] = value;
 #if defined(HPX_GASNET_TWO_PHASE_CREDIT)
                 transport_.send_events_[dst_] = environment::put_batch_nb(
@@ -241,7 +242,7 @@ namespace hpx::parcelset::policies::gasnet {
             HPX_ASSERT(credit_events_[src] == GEX_EVENT_INVALID);
             // our reads of the landing page must complete before the credit put
             // frees the slot
-            std::atomic_thread_fence(std::memory_order_release);
+            hpx::atomic_thread_fence(std::memory_order_release);
             recv_credit_src_[src] = value;
             credit_events_[src] =
                 environment::put_uint32_nb(static_cast<int>(src),

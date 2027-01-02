@@ -94,14 +94,16 @@ namespace hpx::lcos::local::detail {
                 // yielding: yielding is an interruption point, which must not
                 // throw from this destructor.
                 [[maybe_unused]] util::ignore_while_checking const il(&lock_);
+                // The acquire load pairs with the notifying thread's release
+                // store of the flag. A standalone acquire fence would order the
+                // flag against everything the notifying thread wrote before it,
+                // but ThreadSanitizer does not model fences, so the accesses
+                // guarded by the flag would be reported as racing.
                 util::yield_while(
                     [&] {
-                        return e_.resuming_.load(std::memory_order_relaxed);
+                        return e_.resuming_.load(std::memory_order_acquire);
                     },
                     "condition_variable::reset_queue_entry", false);
-
-                // pairs with the notifying thread's release of the flag
-                std::atomic_thread_fence(std::memory_order_acquire);
             }
         }
 
@@ -552,7 +554,7 @@ namespace hpx::lcos::local::detail {
             // The thread that decrements the reference count to zero must
             // perform an acquire to ensure that it doesn't start destructing
             // the object until all previous writes have drained.
-            std::atomic_thread_fence(std::memory_order_acquire);
+            hpx::atomic_thread_fence(std::memory_order_acquire);
 
             delete p;
         }

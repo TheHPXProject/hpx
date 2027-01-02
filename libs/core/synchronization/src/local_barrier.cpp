@@ -5,6 +5,7 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+#include <hpx/modules/type_support.hpp>
 #include <hpx/synchronization/barrier.hpp>
 
 #include <atomic>
@@ -27,7 +28,7 @@ namespace hpx::detail {
             // The thread that decrements the reference count to zero must
             // perform an acquire to ensure that it doesn't start destructing
             // the object until all previous writes have drained.
-            std::atomic_thread_fence(std::memory_order_acquire);
+            hpx::atomic_thread_fence(std::memory_order_acquire);
 
             delete p;
         }

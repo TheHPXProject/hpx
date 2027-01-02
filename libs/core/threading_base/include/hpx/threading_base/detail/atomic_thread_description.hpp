@@ -11,6 +11,7 @@
 #if defined(HPX_HAVE_THREAD_DESCRIPTION)
 
 #include <hpx/modules/tracing.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/threading_base/thread_description.hpp>
 
 #include <cstdint>
@@ -67,7 +68,7 @@ namespace hpx::threads::detail {
 
                 read(seq, desc);
 
-                std::atomic_thread_fence(std::memory_order_acquire);
+                hpx::atomic_thread_fence(std::memory_order_acquire);
                 if (seq_.load(std::memory_order_relaxed) == seq)
                 {
                     break;
@@ -142,7 +143,7 @@ namespace hpx::threads::detail {
             }
 
             // the fields are written after the odd sequence number is visible
-            std::atomic_thread_fence(std::memory_order_release);
+            hpx::atomic_thread_fence(std::memory_order_release);
             return seq;
         }
 

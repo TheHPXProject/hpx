@@ -9,6 +9,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/coroutines/thread_id_type.hpp>
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/type_support.hpp>
 
 #include <atomic>
 #include <cstdio>
@@ -49,7 +50,7 @@ namespace hpx::threads {
                 // The thread that decrements the reference count to zero must
                 // perform an acquire to ensure that it doesn't start destructing
                 // the object until all previous writes have drained.
-                std::atomic_thread_fence(std::memory_order_acquire);
+                hpx::atomic_thread_fence(std::memory_order_acquire);
 
                 // give this object back to the system
                 p->destroy_thread();

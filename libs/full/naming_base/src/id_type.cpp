@@ -7,6 +7,7 @@
 #include <hpx/config.hpp>
 #include <hpx/assert.hpp>
 #include <hpx/modules/memory.hpp>
+#include <hpx/modules/type_support.hpp>
 #include <hpx/naming_base/id_type.hpp>
 
 #include <atomic>
@@ -58,7 +59,7 @@ namespace hpx {
                 // perform an acquire to ensure that it doesn't start
                 // destructing the object until all previous writes have
                 // drained.
-                std::atomic_thread_fence(std::memory_order_acquire);
+                hpx::atomic_thread_fence(std::memory_order_acquire);
 
                 id_type_impl::get_deleter(p->get_management_type())(p);
             }
