@@ -101,12 +101,17 @@ def split(rows, directory):
         by_month.setdefault(month_of(row), []).append(row)
     for month, month_rows in sorted(by_month.items()):
         path = os.path.join(directory, f'{month}.csv')
-        new = not os.path.exists(path)
         with open(path, 'a', newline='') as f:
             writer = csv.DictWriter(f, fieldnames=FIELDS,
                 lineterminator='\n')
-            if new:
+            if f.tell() == 0:
                 writer.writeheader()
+            else:
+                # CSV permits the last record to have no line terminator.
+                with open(path, 'rb') as existing:
+                    existing.seek(-1, os.SEEK_END)
+                    if existing.read(1) not in (b'\n', b'\r'):
+                        f.write('\n')
             writer.writerows(month_rows)
     files = 'file' if len(by_month) == 1 else 'files'
     print(f'{sum(len(r) for r in by_month.values())} rows in '
