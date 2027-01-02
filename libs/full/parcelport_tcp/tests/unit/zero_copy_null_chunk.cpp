@@ -55,7 +55,7 @@ namespace {
     auto const archive_prologue = archive_prologue_bytes();
 
     // Larger than the prologue, so chunk accounting in the archive constructor
-    // stays on this chunk. Zero would not take the null-buffer path.
+    // stays on this chunk. Zero would not take the scratch-buffer path.
     constexpr std::uint64_t zero_copy_chunk_size = 64;
 
     static_assert(zero_copy_chunk_size > sizeof(archive_prologue));
@@ -78,7 +78,7 @@ namespace {
         std::vector<char> message;
         message.reserve((2 * sizeof(std::uint64_t)) +
             (2 * sizeof(std::uint32_t)) + (2 * sizeof(std::uint64_t)) +
-            archive_size);
+            archive_size + static_cast<std::size_t>(zero_copy_chunk_size));
         append_bytes(message, archive_size);
         append_bytes(message, archive_size);
         append_bytes(message, num_zero_copy_chunks);
@@ -87,6 +87,10 @@ namespace {
         append_bytes(message, zero_copy_chunk_size);
         message.insert(
             message.end(), archive_prologue.begin(), archive_prologue.end());
+        // The remaining zero-copy bytes still have to arrive so the
+        // receiver can consume them into scratch buffers and acknowledge.
+        message.insert(message.end(),
+            static_cast<std::size_t>(zero_copy_chunk_size), '\0');
         return message;
     }
 
@@ -163,10 +167,10 @@ int main(int argc, char** argv)
     HPX_TEST(called);
     if (called)
     {
-        auto const expected =
-            ::asio::error::make_error_code(::asio::error::fault);
-        HPX_TEST_EQ(received.value(), expected.value());
-        HPX_TEST(received.category() == expected.category());
+        // A failed decode no longer closes the connection: the chunk
+        // bytes are received into scratch buffers, the message is
+        // dropped, and the receive is acknowledged.
+        HPX_TEST(!received);
     }
 
     client.close();

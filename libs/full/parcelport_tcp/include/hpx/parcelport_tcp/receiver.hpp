@@ -63,6 +63,7 @@ namespace hpx::parcelset::policies::tcp {
           , ack_(false)
           , parcelport_(parcelport)
           , operation_in_flight_(0)
+          , dropped_zero_copy_(false)
         {
         }
 
@@ -98,6 +99,7 @@ namespace hpx::parcelset::policies::tcp {
 #endif
             parcels_.clear();
             chunk_buffers_.clear();
+            dropped_zero_copy_ = false;
 
             // Issue a read operation to read the message size.
             using ::asio::buffer;
@@ -310,6 +312,17 @@ namespace hpx::parcelset::policies::tcp {
 
                     parcels_ = decode_parcels_zero_copy(parcelport_, buffer_);
 
+                    // A failed decode (or a drop during shutdown) returns
+                    // no parcels. Receive the remaining chunk bytes into
+                    // scratch buffers so the stream stays in sync, then
+                    // drop the message and acknowledge it.
+                    if (parcels_.empty())
+                    {
+                        dropped_zero_copy_ = true;
+                        prepare_zero_copy_scratch_buffers(
+                            buffer_, chunk_buffers_);
+                    }
+
                     // note that at this point, buffer_.chunks_ will have
                     // entries for all chunks, including the non-zero-copy ones
 
@@ -334,8 +347,8 @@ namespace hpx::parcelset::policies::tcp {
                             buffer_.transmission_chunks_[zero_copy_chunks++]
                                 .second);
 
-                        // A failed decode leaves this address null. Reading it
-                        // is undefined, so close the connection instead.
+                        // A remaining null address must not be read.
+                        // Close the connection instead.
                         if (chunk_size != 0 && c.data() == nullptr)
                         {
                             handler(::asio::error::make_error_code(
@@ -429,7 +442,14 @@ namespace hpx::parcelset::policies::tcp {
                 void (receiver::*f)(std::error_code const&, Handler) =
                     &receiver::handle_write_ack<Handler>;
 
-                if (parcels_.empty())
+                if (dropped_zero_copy_)
+                {
+                    // Chunk bytes were received into scratch buffers.
+                    // Drop the message and acknowledge it below.
+                    parcels_.clear();
+                    chunk_buffers_.clear();
+                }
+                else if (parcels_.empty())
                 {
                     // decode and handle received data
                     HPX_ASSERT(buffer_.num_chunks_.first == 0 ||
@@ -512,6 +532,7 @@ namespace hpx::parcelset::policies::tcp {
 
         std::vector<parcelset::parcel> parcels_;
         std::vector<parcelset::parcel_data_type> chunk_buffers_;
+        bool dropped_zero_copy_ = false;
     };
 }    // namespace hpx::parcelset::policies::tcp
 

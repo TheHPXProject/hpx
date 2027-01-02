@@ -71,6 +71,7 @@ namespace hpx::parcelset::policies::lci {
         receiver_base::buffer_type buffer;
         std::vector<parcelset::parcel> parcels_;
         std::vector<parcelset::parcel_data_type> chunk_buffers_;
+        bool dropped_zero_copy_ = false;
         parcelport* pp_;
         parcelport::device_t* device_p;
         std::shared_ptr<receiver_connection_sendrecv>* sharedPtr_p;
