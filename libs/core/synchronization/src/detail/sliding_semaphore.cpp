@@ -34,6 +34,12 @@ namespace hpx::lcos::local::detail {
 
         max_difference_ = max_difference;
         lower_limit_ = lower_limit;
+
+        // wake any waiters that may have been released by the new limits
+        if (!cond_.empty(l))
+        {
+            cond_.notify_all_no_unlock(l);
+        }
     }
 
     void sliding_semaphore::wait(
