@@ -2289,8 +2289,6 @@ void test_bulk_after_continues_on_runs_in_parallel()
     }
 }
 
-// TODO: test_completion_scheduler() uses old stdexec API
-#if 0
 void test_completion_scheduler()
 {
     namespace ex = hpx::execution::experimental;
@@ -2340,9 +2338,9 @@ void test_completion_scheduler()
     }
 
     {
-        auto sender = ex::then(
-            ex::bulk(ex::continues_on(ex::just(42), ex::thread_pool_scheduler{}),
-                10, [](int, int) {}),
+        auto sender = ex::then(ex::bulk(ex::continues_on(ex::just(42),
+                                            ex::thread_pool_scheduler{}),
+                                   10, [](int, int) {}),
             [](int) {});
         auto completion_scheduler =
             ex::get_completion_scheduler<ex::set_value_t>(ex::get_env(sender));
@@ -2353,7 +2351,7 @@ void test_completion_scheduler()
     }
 
     {
-        auto sender = ex::bulk(
+        auto sender = ex::bulk_unchunked(
             ex::schedule(ex::thread_pool_scheduler{}), ex::par, 10, [](int) {});
         auto completion_scheduler =
             ex::get_completion_scheduler<ex::set_value_t>(ex::get_env(sender));
@@ -2364,20 +2362,9 @@ void test_completion_scheduler()
     }
 
     {
-        auto sender = ex::bulk(
-            ex::schedule(ex::thread_pool_scheduler{}),
-            hpx::execution::parallel_task_policy{}, 10, [](int) {});
-        auto completion_scheduler =
-            ex::get_completion_scheduler<ex::set_value_t>(ex::get_env(sender));
-        static_assert(
-            std::is_same_v<std::decay_t<decltype(completion_scheduler)>,
-                ex::thread_pool_scheduler>,
-            "the completion scheduler should be a thread_pool_scheduler");
-    }
-
-    {
         auto sender = ex::then(
-            ex::bulk(ex::continues_on(ex::just(42), ex::thread_pool_scheduler{}),
+            ex::bulk_unchunked(
+                ex::continues_on(ex::just(42), ex::thread_pool_scheduler{}),
                 ex::par, 10, [](int, int) {}),
             [](int) {});
         auto completion_scheduler =
@@ -2389,10 +2376,11 @@ void test_completion_scheduler()
     }
 
     {
-        auto sender = ex::bulk(
-            ex::then(ex::continues_on(ex::just(42), ex::thread_pool_scheduler{}),
+        auto sender = ex::bulk_unchunked(
+            ex::then(
+                ex::continues_on(ex::just(42), ex::thread_pool_scheduler{}),
                 [](int i) { return i; }),
-            ex::par, 10, [](int idx, int val) {});
+            ex::par, 10, [](int, int) {});
         auto completion_scheduler =
             ex::get_completion_scheduler<ex::set_value_t>(ex::get_env(sender));
         static_assert(
@@ -2401,7 +2389,6 @@ void test_completion_scheduler()
             "the completion scheduler should be a thread_pool_scheduler");
     }
 }
-#endif    // Disabled - uses old stdexec API
 
 void test_scheduler_copy_avoidance()
 {
@@ -2605,8 +2592,7 @@ int hpx_main()
     test_stdexec_execution_policies();
     test_completion_scheduler_after_continues_on();
     test_bulk_after_continues_on_runs_in_parallel();
-    // TODO: test_completion_scheduler() uses old stdexec API
-    // test_completion_scheduler();
+    test_completion_scheduler();
 
     test_scheduler_copy_avoidance();
     test_sender_receiver_set_error_on_execute_failure();
