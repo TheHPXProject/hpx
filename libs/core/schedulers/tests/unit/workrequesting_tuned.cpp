@@ -373,8 +373,11 @@ int main(int argc, char* argv[])
         });
 
     hpx::local::init_params init_args;
+    // test_wake needs a worker that sleeps: with the sentinel (rule 9 of
+    // scheduling_policy), an idle worker spins instead if no other one does,
+    // which with two workers is often the one the test wakes up
     init_args.cfg = {"hpx.os_threads=4", "hpx.max_idle_loop_count=1000",
-        "hpx.scheduler_tuner=checking",
+        "hpx.scheduler_policy.idle_sentinel=0", "hpx.scheduler_tuner=checking",
         "hpx.scheduler_tuner.checking.my_setting!=1"};
     init_args.rp_callback = [](hpx::resource::partitioner& rp,
                                 hpx::program_options::variables_map const&) {
