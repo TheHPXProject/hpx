@@ -52,6 +52,14 @@ set(shutdown_suspended_pus_PARAMETERS THREADS_PER_LOCALITY 4)
 # the default pool (offset 0) and the other workers in the pool "custom"
 set(worker_thread_num_pools_PARAMETERS THREADS_PER_LOCALITY 2)
 
+# The simulated topology requires CORE objects and unshifted core indices.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux"
+   AND NOT HPX_TOPOLOGY_WITH_ADDITIONAL_HWLOC_TESTING
+   AND NOT HPX_PLATFORM_UC STREQUAL "XEONPHI"
+)
+  list(APPEND tests unequal_cores_used_pus)
+endif()
+
 if(CMAKE_SYSTEM_NAME MATCHES "Linux")
   set(additional_parameters "--hpx:ini=hpx.stacks.use_guard_pages=0")
 endif()
@@ -89,3 +97,12 @@ foreach(test ${tests})
   )
 
 endforeach()
+
+if(TEST tests.unit.modules.resource_partitioner.unequal_cores_used_pus)
+  set_tests_properties(
+    tests.unit.modules.resource_partitioner.unequal_cores_used_pus
+    PROPERTIES
+      ENVIRONMENT
+      "HWLOC_XMLFILE=${PROJECT_SOURCE_DIR}/libs/core/affinity/tests/unit/numa_balanced_unequal_cores.xml"
+  )
+endif()

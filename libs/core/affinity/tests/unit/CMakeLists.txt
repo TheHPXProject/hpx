@@ -11,7 +11,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux"
    AND NOT HPX_TOPOLOGY_WITH_ADDITIONAL_HWLOC_TESTING
    AND NOT HPX_PLATFORM_UC STREQUAL "XEONPHI"
 )
-  list(APPEND tests numa_balanced_affinity numa_balanced_thread_counts)
+  list(APPEND tests first_used_core numa_balanced_affinity
+       numa_balanced_thread_counts
+  )
 endif()
 
 set(parse_affinity_options_PARAMETERS THREADS_PER_LOCALITY 2)
@@ -33,6 +35,15 @@ foreach(test ${tests})
 
   add_hpx_unit_test("modules.affinity" ${test} ${${test}_PARAMETERS})
 endforeach()
+
+if(TEST tests.unit.modules.affinity.first_used_core)
+  set_tests_properties(
+    tests.unit.modules.affinity.first_used_core
+    PROPERTIES
+      ENVIRONMENT
+      "HWLOC_XMLFILE=${CMAKE_CURRENT_SOURCE_DIR}/numa_balanced_unequal_cores.xml"
+  )
+endif()
 
 if(TEST tests.unit.modules.affinity.numa_balanced_affinity)
   set_tests_properties(
