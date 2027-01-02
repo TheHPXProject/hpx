@@ -147,6 +147,16 @@ namespace hpx::parallel::detail {
             iteration_factors::remove;
     };
 
+    // The loop above looks for the first element with find_if (see
+    // sequential_remove_if_helper).
+    template <typename Kind, typename Iter, typename Pred, typename Proj>
+    struct parts_call_with_packs<sequential_remove_if_t<Kind>, Iter, Pred, Proj>
+      : parts_call_with_packs<
+            sequential_find_if_t<hpx::execution::sequenced_policy>, Iter, Pred,
+            Proj>
+    {
+    };
+
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     inline constexpr sequential_remove_if_t<policy_kind_t<ExPolicy>>

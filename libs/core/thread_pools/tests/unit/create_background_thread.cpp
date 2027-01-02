@@ -1,4 +1,4 @@
-//  Copyright (c) 2026 The STE||AR-Group
+//  Copyright (c) 2026-2027 The STE||AR-Group
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -47,7 +47,7 @@ namespace {
             []() -> bool { return true; }      // background
         );
 
-        std::shared_ptr<bool> running;
+        std::shared_ptr<hpx::threads::detail::background_thread_flags> running;
         std::int64_t idle_loop_count = 0;
 
         thread_id_ref_type background_thread;
@@ -56,7 +56,7 @@ namespace {
 
         HPX_TEST(background_thread);
         HPX_TEST(running);
-        HPX_TEST(*running);
+        HPX_TEST(running->running);
 
         // the newly created thread must be flagged as a background thread
         auto* thrd_data = get_thread_id_data(background_thread);
@@ -69,7 +69,7 @@ namespace {
 
         // let the background work item terminate itself as quickly as possible
         // instead of looping indefinitely for the remainder of the test run
-        *running = false;
+        running->running = false;
 
         // forcefully reset the background thread
         hpx::threads::thread_init_data data;

@@ -218,6 +218,13 @@ namespace hpx::parallel {
         struct transform_exclusive_scan
           : public algorithm<transform_exclusive_scan<IterPair>, IterPair>
         {
+            template <typename ExPolicy, typename InIter, typename Sent,
+                typename OutIter, typename Conv, typename T, typename Op>
+            static constexpr bool calls_with_packs =
+                parts_call_with_packs_v<sequential_transform_exclusive_scan_n_t<
+                                            policy_kind_no_unseq_t<ExPolicy>>,
+                    InIter, OutIter, T, Op, Conv>;
+
             constexpr transform_exclusive_scan() noexcept
               : algorithm<transform_exclusive_scan, IterPair>(
                     "transform_exclusive_scan")
@@ -325,9 +332,12 @@ namespace hpx::parallel {
                         dst, part_size - 1, val, op);
                 };
 
-                return util::scan_partitioner<ExPolicy, result_type, T>::call(
-                    HPX_FORWARD(ExPolicy, policy), zip_iterator(first, dest),
-                    count, init,
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    calls_with_packs<ExPolicy, FwdIter1, Sent, FwdIter2, Conv,
+                        T, Op>>;
+                return util::scan_partitioner<ExPolicy, result_type, T, void,
+                    handler>::call(HPX_FORWARD(ExPolicy, policy),
+                    zip_iterator(first, dest), count, init,
                     // step 1 performs first part of scan algorithm
                     with_task_size(HPX_MOVE(f1), size1),
                     // step 2 propagates the partition results from left

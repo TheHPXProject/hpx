@@ -13,6 +13,7 @@
 #include <hpx/modules/executors.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/equal.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/datapar/handle_local_exceptions.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
 #include <hpx/parallel/datapar/loop.hpp>
@@ -235,6 +236,23 @@ namespace hpx::parallel::detail {
                 HPX_FORWARD(Proj2, proj2));
         }
     }
+
+    // (see parts_call_with_packs)
+    template <typename ExPolicy, typename Iter1, typename Iter2, typename F>
+        requires(datapar_equality_applies<ExPolicy, Iter1, Iter2, F>())
+    struct parts_call_with_packs<sequential_equal_t<ExPolicy>, Iter1, Iter2, F>
+      : std::true_type
+    {
+    };
+
+    template <typename ExPolicy, typename Iter1, typename Iter2, typename F,
+        typename Proj1, typename Proj2>
+        requires(
+            datapar_equality_applies<ExPolicy, Iter1, Iter2, F, Proj1, Proj2>())
+    struct parts_call_with_packs<sequential_equal_binary_t<ExPolicy>, Iter1,
+        Iter2, F, Proj1, Proj2> : std::true_type
+    {
+    };
 }    // namespace hpx::parallel::detail
 
 #endif

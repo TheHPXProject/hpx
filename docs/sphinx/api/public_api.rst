@@ -44,90 +44,92 @@ Functions
 
 .. table:: `hpx` functions of header ``hpx/algorithm.hpp``
 
-   =================================================  ==========================================================
-   `hpx` function                                     C++ standard
-   =================================================  ==========================================================
-   :hpx:func:`hpx::adjacent_find`                     :cppreference-generic:`algorithm,adjacent_find`
-   :hpx:func:`hpx::all_of`                            :cppreference-generic:`algorithm,all_any_none_of,all_of`
-   :hpx:func:`hpx::any_of`                            :cppreference-generic:`algorithm,all_any_none_of,any_of`
-   :hpx:func:`hpx::copy`                              :cppreference-generic:`algorithm,copy`
-   :hpx:func:`hpx::copy_if`                           :cppreference-generic:`algorithm,copy,copy_if`
-   :hpx:func:`hpx::copy_n`                            :cppreference-generic:`algorithm,copy_n`
-   :hpx:func:`hpx::count`                             :cppreference-generic:`algorithm,count`
-   :hpx:func:`hpx::count_if`                          :cppreference-generic:`algorithm,count,count_if`
-   :hpx:func:`hpx::ends_with`                         :cppreference-generic:`algorithm/ranges,ends_with`
-   :hpx:func:`hpx::equal`                             :cppreference-generic:`algorithm,equal`
-   :hpx:func:`hpx::fill`                              :cppreference-generic:`algorithm,fill`
-   :hpx:func:`hpx::fill_n`                            :cppreference-generic:`algorithm,fill_n`
-   :hpx:func:`hpx::find`                              :cppreference-generic:`algorithm,find`
-   :hpx:func:`hpx::find_end`                          :cppreference-generic:`algorithm,find_end`
-   :hpx:func:`hpx::find_first_of`                     :cppreference-generic:`algorithm,find_first_of`
-   :hpx:func:`hpx::find_if`                           :cppreference-generic:`algorithm,find,find_if`
-   :hpx:func:`hpx::find_if_not`                       :cppreference-generic:`algorithm,find,find_if_not`
-   :hpx:func:`hpx::for_each`                          :cppreference-generic:`algorithm,for_each`
-   :hpx:func:`hpx::for_each_n`                        :cppreference-generic:`algorithm,for_each_n`
-   :hpx:func:`hpx::generate`                          :cppreference-generic:`algorithm,generate`
-   :hpx:func:`hpx::generate_n`                        :cppreference-generic:`algorithm,generate_n`
-   :hpx:func:`hpx::includes`                          :cppreference-generic:`algorithm,includes`
-   :hpx:func:`hpx::inplace_merge`                     :cppreference-generic:`algorithm,inplace_merge`
-   :hpx:func:`hpx::is_heap`                           :cppreference-generic:`algorithm,is_heap`
-   :hpx:func:`hpx::is_heap_until`                     :cppreference-generic:`algorithm,is_heap_until`
-   :hpx:func:`hpx::is_partitioned`                    :cppreference-generic:`algorithm,is_partitioned`
-   :hpx:func:`hpx::is_sorted`                         :cppreference-generic:`algorithm,is_sorted`
-   :hpx:func:`hpx::is_sorted_until`                   :cppreference-generic:`algorithm,is_sorted_until`
-   :hpx:func:`hpx::lexicographical_compare`           :cppreference-generic:`algorithm,lexicographical_compare`
-   :hpx:func:`hpx::make_heap`                         :cppreference-generic:`algorithm,make_heap`
-   :hpx:func:`hpx::max_element`                       :cppreference-generic:`algorithm,max_element`
-   :hpx:func:`hpx::merge`                             :cppreference-generic:`algorithm,merge`
-   :hpx:func:`hpx::min_element`                       :cppreference-generic:`algorithm,min_element`
-   :hpx:func:`hpx::minmax_element`                    :cppreference-generic:`algorithm,minmax_element`
-   :hpx:func:`hpx::mismatch`                          :cppreference-generic:`algorithm,mismatch`
-   :hpx:func:`hpx::move`                              :cppreference-generic:`algorithm,move`
-   :hpx:func:`hpx::none_of`                           :cppreference-generic:`algorithm,all_any_none_of,none_of`
-   :hpx:func:`hpx::nth_element`                       :cppreference-generic:`algorithm,nth_element`
-   :hpx:func:`hpx::partial_sort`                      :cppreference-generic:`algorithm,partial_sort`
-   :hpx:func:`hpx::partial_sort_copy`                 :cppreference-generic:`algorithm,partial_sort_copy`
-   :hpx:func:`hpx::partition`                         :cppreference-generic:`algorithm,partition`
-   :hpx:func:`hpx::partition_copy`                    :cppreference-generic:`algorithm,partition_copy`
-   :hpx:func:`hpx::pop_heap`                          :cppreference-generic:`algorithm,pop_heap`
-   :hpx:func:`hpx::push_heap`                         :cppreference-generic:`algorithm,push_heap`
-   :hpx:func:`hpx::experimental::reduce_by_key`       `reduce_by_key <https://thrust.github.io/doc/group__reductions_gad5623f203f9b3fdcab72481c3913f0e0.html>`_
-   :hpx:func:`hpx::remove`                            :cppreference-generic:`algorithm,remove`
-   :hpx:func:`hpx::remove_copy`                       :cppreference-generic:`algorithm,remove_copy`
-   :hpx:func:`hpx::remove_copy_if`                    :cppreference-generic:`algorithm,remove_copy,remove_copy_if`
-   :hpx:func:`hpx::remove_if`                         :cppreference-generic:`algorithm,remove,remove_if`
-   :hpx:func:`hpx::replace`                           :cppreference-generic:`algorithm,replace`
-   :hpx:func:`hpx::replace_copy`                      :cppreference-generic:`algorithm,replace_copy`
-   :hpx:func:`hpx::replace_copy_if`                   :cppreference-generic:`algorithm,replace_copy,replace_copy_if`
-   :hpx:func:`hpx::replace_if`                        :cppreference-generic:`algorithm,replace,replace_if`
-   :hpx:func:`hpx::reverse`                           :cppreference-generic:`algorithm,reverse`
-   :hpx:func:`hpx::reverse_copy`                      :cppreference-generic:`algorithm,reverse_copy`
-   :hpx:func:`hpx::rotate`                            :cppreference-generic:`algorithm,rotate`
-   :hpx:func:`hpx::rotate_copy`                       :cppreference-generic:`algorithm,rotate_copy`
-   :hpx:func:`hpx::search`                            :cppreference-generic:`algorithm,search`
-   :hpx:func:`hpx::search_n`                          :cppreference-generic:`algorithm,search_n`
-   :hpx:func:`hpx::set_difference`                    :cppreference-generic:`algorithm,set_difference`
-   :hpx:func:`hpx::set_intersection`                  :cppreference-generic:`algorithm,set_intersection`
-   :hpx:func:`hpx::set_symmetric_difference`          :cppreference-generic:`algorithm,set_symmetric_difference`
-   :hpx:func:`hpx::set_union`                         :cppreference-generic:`algorithm,set_union`
-   :hpx:func:`hpx::shift_left`                        :cppreference-generic:`algorithm,shift,shift_left`
-   :hpx:func:`hpx::shift_right`                       :cppreference-generic:`algorithm,shift,shift_right`
-   :hpx:func:`hpx::sort`                              :cppreference-generic:`algorithm,sort`
-   :hpx:func:`hpx::experimental::sort_by_key`         `sort_by_key <https://thrust.github.io/doc/group__sorting_gabe038d6107f7c824cf74120500ef45ea.html>`_
-   :hpx:func:`hpx::sort_heap`                         :cppreference-generic:`algorithm,sort_heap`
-   :hpx:func:`hpx::radix_sort`                        `IPS2Ra <https://arxiv.org/abs/2009.13569>`_
-   :hpx:func:`hpx::stable_partition`                  :cppreference-generic:`algorithm,stable_partition`
-   :hpx:func:`hpx::stable_sort`                       :cppreference-generic:`algorithm,stable_sort`
-   :hpx:func:`hpx::starts_with`                       :cppreference-generic:`algorithm/ranges,starts_with`
-   :hpx:func:`hpx::swap_ranges`                       :cppreference-generic:`algorithm,swap_ranges`
-   :hpx:func:`hpx::transform`                         :cppreference-generic:`algorithm,transform`
-   :hpx:func:`hpx::unique`                            :cppreference-generic:`algorithm,unique`
-   :hpx:func:`hpx::unique_copy`                       :cppreference-generic:`algorithm,unique_copy`
-   :hpx:func:`hpx::experimental::for_loop`            |cpp19_n4808|_
-   :hpx:func:`hpx::experimental::for_loop_strided`    |cpp19_n4808|_
-   :hpx:func:`hpx::experimental::for_loop_n`          |cpp19_n4808|_
-   :hpx:func:`hpx::experimental::for_loop_n_strided`  |cpp19_n4808|_
-   =================================================  ==========================================================
+   ======================================================  ==========================================================
+   `hpx` function                                          C++ standard
+   ======================================================  ==========================================================
+   :hpx:func:`hpx::adjacent_find`                          :cppreference-generic:`algorithm,adjacent_find`
+   :hpx:func:`hpx::all_of`                                 :cppreference-generic:`algorithm,all_any_none_of,all_of`
+   :hpx:func:`hpx::any_of`                                 :cppreference-generic:`algorithm,all_any_none_of,any_of`
+   :hpx:func:`hpx::copy`                                   :cppreference-generic:`algorithm,copy`
+   :hpx:func:`hpx::copy_if`                                :cppreference-generic:`algorithm,copy,copy_if`
+   :hpx:func:`hpx::copy_n`                                 :cppreference-generic:`algorithm,copy_n`
+   :hpx:func:`hpx::count`                                  :cppreference-generic:`algorithm,count`
+   :hpx:func:`hpx::count_if`                               :cppreference-generic:`algorithm,count,count_if`
+   :hpx:func:`hpx::ends_with`                              :cppreference-generic:`algorithm/ranges,ends_with`
+   :hpx:func:`hpx::equal`                                  :cppreference-generic:`algorithm,equal`
+   :hpx:func:`hpx::experimental::exclusive_scan_by_key`    `exclusive_scan_by_key <https://nvidia.github.io/cccl/unstable/thrust/api/group__segmentedprefixsums.html>`_
+   :hpx:func:`hpx::fill`                                   :cppreference-generic:`algorithm,fill`
+   :hpx:func:`hpx::fill_n`                                 :cppreference-generic:`algorithm,fill_n`
+   :hpx:func:`hpx::find`                                   :cppreference-generic:`algorithm,find`
+   :hpx:func:`hpx::find_end`                               :cppreference-generic:`algorithm,find_end`
+   :hpx:func:`hpx::find_first_of`                          :cppreference-generic:`algorithm,find_first_of`
+   :hpx:func:`hpx::find_if`                                :cppreference-generic:`algorithm,find,find_if`
+   :hpx:func:`hpx::find_if_not`                            :cppreference-generic:`algorithm,find,find_if_not`
+   :hpx:func:`hpx::for_each`                               :cppreference-generic:`algorithm,for_each`
+   :hpx:func:`hpx::for_each_n`                             :cppreference-generic:`algorithm,for_each_n`
+   :hpx:func:`hpx::generate`                               :cppreference-generic:`algorithm,generate`
+   :hpx:func:`hpx::generate_n`                             :cppreference-generic:`algorithm,generate_n`
+   :hpx:func:`hpx::includes`                               :cppreference-generic:`algorithm,includes`
+   :hpx:func:`hpx::experimental::inclusive_scan_by_key`    `inclusive_scan_by_key <https://nvidia.github.io/cccl/unstable/thrust/api/group__segmentedprefixsums.html>`_
+   :hpx:func:`hpx::inplace_merge`                          :cppreference-generic:`algorithm,inplace_merge`
+   :hpx:func:`hpx::is_heap`                                :cppreference-generic:`algorithm,is_heap`
+   :hpx:func:`hpx::is_heap_until`                          :cppreference-generic:`algorithm,is_heap_until`
+   :hpx:func:`hpx::is_partitioned`                         :cppreference-generic:`algorithm,is_partitioned`
+   :hpx:func:`hpx::is_sorted`                              :cppreference-generic:`algorithm,is_sorted`
+   :hpx:func:`hpx::is_sorted_until`                        :cppreference-generic:`algorithm,is_sorted_until`
+   :hpx:func:`hpx::lexicographical_compare`                :cppreference-generic:`algorithm,lexicographical_compare`
+   :hpx:func:`hpx::make_heap`                              :cppreference-generic:`algorithm,make_heap`
+   :hpx:func:`hpx::max_element`                            :cppreference-generic:`algorithm,max_element`
+   :hpx:func:`hpx::merge`                                  :cppreference-generic:`algorithm,merge`
+   :hpx:func:`hpx::min_element`                            :cppreference-generic:`algorithm,min_element`
+   :hpx:func:`hpx::minmax_element`                         :cppreference-generic:`algorithm,minmax_element`
+   :hpx:func:`hpx::mismatch`                               :cppreference-generic:`algorithm,mismatch`
+   :hpx:func:`hpx::move`                                   :cppreference-generic:`algorithm,move`
+   :hpx:func:`hpx::none_of`                                :cppreference-generic:`algorithm,all_any_none_of,none_of`
+   :hpx:func:`hpx::nth_element`                            :cppreference-generic:`algorithm,nth_element`
+   :hpx:func:`hpx::partial_sort`                           :cppreference-generic:`algorithm,partial_sort`
+   :hpx:func:`hpx::partial_sort_copy`                      :cppreference-generic:`algorithm,partial_sort_copy`
+   :hpx:func:`hpx::partition`                              :cppreference-generic:`algorithm,partition`
+   :hpx:func:`hpx::partition_copy`                         :cppreference-generic:`algorithm,partition_copy`
+   :hpx:func:`hpx::pop_heap`                               :cppreference-generic:`algorithm,pop_heap`
+   :hpx:func:`hpx::push_heap`                              :cppreference-generic:`algorithm,push_heap`
+   :hpx:func:`hpx::experimental::reduce_by_key`            `reduce_by_key <https://thrust.github.io/doc/group__reductions_gad5623f203f9b3fdcab72481c3913f0e0.html>`_
+   :hpx:func:`hpx::remove`                                 :cppreference-generic:`algorithm,remove`
+   :hpx:func:`hpx::remove_copy`                            :cppreference-generic:`algorithm,remove_copy`
+   :hpx:func:`hpx::remove_copy_if`                         :cppreference-generic:`algorithm,remove_copy,remove_copy_if`
+   :hpx:func:`hpx::remove_if`                              :cppreference-generic:`algorithm,remove,remove_if`
+   :hpx:func:`hpx::replace`                                :cppreference-generic:`algorithm,replace`
+   :hpx:func:`hpx::replace_copy`                           :cppreference-generic:`algorithm,replace_copy`
+   :hpx:func:`hpx::replace_copy_if`                        :cppreference-generic:`algorithm,replace_copy,replace_copy_if`
+   :hpx:func:`hpx::replace_if`                             :cppreference-generic:`algorithm,replace,replace_if`
+   :hpx:func:`hpx::reverse`                                :cppreference-generic:`algorithm,reverse`
+   :hpx:func:`hpx::reverse_copy`                           :cppreference-generic:`algorithm,reverse_copy`
+   :hpx:func:`hpx::rotate`                                 :cppreference-generic:`algorithm,rotate`
+   :hpx:func:`hpx::rotate_copy`                            :cppreference-generic:`algorithm,rotate_copy`
+   :hpx:func:`hpx::search`                                 :cppreference-generic:`algorithm,search`
+   :hpx:func:`hpx::search_n`                               :cppreference-generic:`algorithm,search_n`
+   :hpx:func:`hpx::set_difference`                         :cppreference-generic:`algorithm,set_difference`
+   :hpx:func:`hpx::set_intersection`                       :cppreference-generic:`algorithm,set_intersection`
+   :hpx:func:`hpx::set_symmetric_difference`               :cppreference-generic:`algorithm,set_symmetric_difference`
+   :hpx:func:`hpx::set_union`                              :cppreference-generic:`algorithm,set_union`
+   :hpx:func:`hpx::shift_left`                             :cppreference-generic:`algorithm,shift,shift_left`
+   :hpx:func:`hpx::shift_right`                            :cppreference-generic:`algorithm,shift,shift_right`
+   :hpx:func:`hpx::sort`                                   :cppreference-generic:`algorithm,sort`
+   :hpx:func:`hpx::experimental::sort_by_key`              `sort_by_key <https://thrust.github.io/doc/group__sorting_gabe038d6107f7c824cf74120500ef45ea.html>`_
+   :hpx:func:`hpx::sort_heap`                              :cppreference-generic:`algorithm,sort_heap`
+   :hpx:func:`hpx::radix_sort`                             `IPS2Ra <https://arxiv.org/abs/2009.13569>`_
+   :hpx:func:`hpx::stable_partition`                       :cppreference-generic:`algorithm,stable_partition`
+   :hpx:func:`hpx::stable_sort`                            :cppreference-generic:`algorithm,stable_sort`
+   :hpx:func:`hpx::starts_with`                            :cppreference-generic:`algorithm/ranges,starts_with`
+   :hpx:func:`hpx::swap_ranges`                            :cppreference-generic:`algorithm,swap_ranges`
+   :hpx:func:`hpx::transform`                              :cppreference-generic:`algorithm,transform`
+   :hpx:func:`hpx::unique`                                 :cppreference-generic:`algorithm,unique`
+   :hpx:func:`hpx::unique_copy`                            :cppreference-generic:`algorithm,unique_copy`
+   :hpx:func:`hpx::experimental::for_loop`                 |cpp19_n4808|_
+   :hpx:func:`hpx::experimental::for_loop_strided`         |cpp19_n4808|_
+   :hpx:func:`hpx::experimental::for_loop_n`               |cpp19_n4808|_
+   :hpx:func:`hpx::experimental::for_loop_n_strided`       |cpp19_n4808|_
+   ======================================================  ==========================================================
 
 .. table:: `hpx::ranges` functions of header ``hpx/algorithm.hpp``
 

@@ -56,6 +56,14 @@ namespace hpx {
     ///   lane of the result is what the call with that lane's values gives,
     /// - its result doesn't depend on how often or in which order it is called.
     ///
+    /// An exception thrown by \a f terminates the program if the algorithm
+    /// calls it with packs, as it does for the unsequenced policies: it can't
+    /// be told which of the values has caused it. This depends on the types
+    /// the algorithm is called with, not on whether a particular call had a
+    /// pack. If the algorithm calls \a f with single values only, the exception
+    /// is reported as the execution policy says. A function that has to report
+    /// errors by throwing shouldn't be marked.
+    ///
     /// The operations HPX knows, as std::plus<>, don't need the mark (see
     /// hpx::traits::is_simd_safe).
     ///

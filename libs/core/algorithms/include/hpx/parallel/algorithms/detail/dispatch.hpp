@@ -82,6 +82,19 @@ namespace hpx::parallel::detail {
     HPX_CXX_CORE_EXPORT template <typename T>
     using local_algorithm_result_t = typename local_algorithm_result<T>::type;
 
+    // Whether the algorithm Derived called with Args calls functions with packs
+    // though the policy doesn't say so: what its member calls_with_packs says
+    // if it has one (see parts_call_with_packs).
+    HPX_CXX_CORE_EXPORT template <typename Derived, typename ExPolicy,
+        typename... Args>
+    concept algorithm_calls_with_packs =
+        requires {
+            Derived::template calls_with_packs<std::decay_t<ExPolicy>,
+                std::decay_t<Args>...>;
+        } &&
+        Derived::template calls_with_packs<std::decay_t<ExPolicy>,
+            std::decay_t<Args>...>;
+
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Derived, typename Result = void>
     struct algorithm
@@ -212,6 +225,12 @@ namespace hpx::parallel::detail {
             catch (...)
             {
                 // this does not return
+                if constexpr (algorithm_calls_with_packs<Derived, ExPolicy,
+                                  Args...>)
+                {
+                    hpx::parallel::detail::exception_list_termination_handler();
+                }
+
                 using policy_type =
                     decltype(hpx::execution::experimental::to_non_task(
                         std::declval<ExPolicy&&>()));

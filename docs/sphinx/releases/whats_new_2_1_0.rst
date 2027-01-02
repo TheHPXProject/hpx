@@ -20,6 +20,14 @@ Their ``hpx::ranges`` counterparts accept iterator/sentinel pairs or ranges,
 with optional comparators and projections. The range overloads return a
 ``std::ranges::dangling`` result for non-borrowed temporary ranges.
 
+Scans by key
+============
+
+The new algorithms ``hpx::experimental::inclusive_scan_by_key`` and
+``hpx::experimental::exclusive_scan_by_key`` scan each group of consecutive
+equal keys on its own. They take the same arguments as the algorithms of the
+same names in Thrust, and execution policies as all algorithms of |hpx|.
+
 Modules in other repositories
 =============================
 
@@ -189,6 +197,19 @@ Breaking changes
   ``set_symmetric_difference`` may now compare the elements twice instead of
   writing the results to a buffer first. This is faster unless the comparison is
   expensive: wrap such a comparison in ``hpx::large_task`` to keep the buffer.
+- An exception thrown by a function that a parallel algorithm calls with vector
+  packs now terminates the program, as it does for
+  ``hpx::execution::unseq`` and ``hpx::execution::par_unseq``: it can't be told
+  which of the elements has caused it. With the vectorizing policies
+  (``hpx::execution::simd``, ``hpx::execution::par_simd``) any exception does so.
+  With the other policies it depends on the types: an exception terminates the
+  program if the algorithm has a vectorized implementation for these types that
+  calls a function marked with ``hpx::simd_safe``, even if a particular call
+  gets by without packs. Marking an operation that HPX knows, for instance
+  ``std::equal_to<>``, makes no difference. Before, the algorithms reported an
+  ``hpx::exception_list``, as they still do in all other cases. Algorithms that
+  run on a scheduler executor report errors through their sender, as before,
+  except for the scans, which terminate the program in these cases as well.
 - The task size facilities (``hpx::threads::task_size``,
   ``hpx::task_size_duration``, ``hpx::bulk_task_size``,
   ``hpx::traits::get_task_size`` and ``hpx::traits::get_task_size_for``) moved
@@ -320,7 +341,9 @@ Breaking changes
   with ``HPX_WITH_FETCH_RVV=ON``. The vector length is fixed at compile time,
   for instance with ``HPX_WITH_DATAPAR_ARCH=RVV512``; unless cross-compiling,
   it is detected if it isn't given. It is the default backend on RISC-V where
-  the library is found or fetched and the vector length is known.
+  the library is found or fetched and the vector length is known. With GCC 15
+  and ``HPX_WITH_DATAPAR_ARCH=RVV0_7_1`` it supports the version 0.7.1 of
+  the vector extension as well, for instance on the T-Head C920 (experimental).
 - Without C++26 ``std::simd``, ``STD_EXPERIMENTAL_SIMD`` is the default backend
   of the data-parallel algorithms where the standard library supports
   ``<experimental/simd>`` (libstdc++, except on RISC-V). Otherwise it is

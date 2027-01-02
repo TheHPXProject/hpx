@@ -1489,6 +1489,15 @@ namespace hpx::parallel {
         {
             static constexpr bool uses_legacy_futures = true;
 
+            // (the sequential algorithm calls the predicate with packs only
+            // if it can write packs to the outputs as well)
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename OutIter1, typename OutIter2, typename Pred,
+                typename Proj = hpx::identity>
+            static constexpr bool calls_with_packs = parts_call_with_packs_v<
+                sequential_partition_copy_t<policy_kind_t<ExPolicy>>, Iter,
+                OutIter1, OutIter2, Pred, Proj>;
+
             constexpr partition_copy() noexcept
               : algorithm<partition_copy, IterTuple>("partition_copy")
             {
@@ -1535,8 +1544,14 @@ namespace hpx::parallel {
                 output_positions init(position_true::start(dest_true),
                     position_false::start(dest_false));
 
+                // step 1 may count with packs whatever the outputs are
+                using handler = util::detail::handle_part_exceptions_t<ExPolicy,
+                    parts_call_with_packs_v<
+                        sequential_partition_copy_t<policy_kind_t<ExPolicy>>,
+                        FwdIter1, Pred, Proj>>;
                 using scan_partitioner_type = util::scan_partitioner<ExPolicy,
-                    hpx::tuple<FwdIter1, FwdIter2, FwdIter3>, output_positions>;
+                    hpx::tuple<FwdIter1, FwdIter2, FwdIter3>, output_positions,
+                    void, handler>;
                 using policy_type = std::decay_t<ExPolicy>;
 
                 // an iteration has the size of the predicate called with an

@@ -1,4 +1,4 @@
-//  Copyright (c) 2023-2026 Hartmut Kaiser
+//  Copyright (c) 2023-2027 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -24,7 +24,7 @@ namespace hpx::threads::detail {
     void create_background_thread(thread_id_ref_type& background_thread,
         threads::policies::scheduler_base& scheduler_base,
         std::size_t const num_thread, scheduling_callbacks const& callbacks,
-        std::shared_ptr<bool>& background_running,
+        std::shared_ptr<background_thread_flags>& background_running,
         std::int64_t& idle_loop_count)
     {
         // The background thread goes to the scheduler directly, so it misses
@@ -37,16 +37,17 @@ namespace hpx::threads::detail {
             threads::thread_placement_hint::none,
             threads::thread_execution_hint::none);
 
-        background_running = std::make_shared<bool>(true);
+        background_running = std::make_shared<background_thread_flags>();
 
         // The references captured below point into the scheduling loop of the
         // worker creating this thread. background_thread is read only by the
         // first statement of the thread function and idle_loop_count is
-        // written only while *background_running is true. After this thread
-        // was given to the scheduler (see call_and_create_background_thread
-        // and stop_background_thread) it may run on another worker after the
-        // creating scheduling loop has exited, so callbacks has to stay valid
-        // until a background_() call in flight at that point returns.
+        // written only while background_running->running is true. After this
+        // thread was given to the scheduler (see
+        // call_and_create_background_thread and stop_background_thread) it may
+        // run on another worker after the creating scheduling loop has exited,
+        // so callbacks has to stay valid until a background_() call in flight
+        // at that point returns.
         thread_init_data background_init(
             [&, background_running, keep_alive = thread_id_ref_type()](
                 thread_restart_state) mutable -> thread_result_type {
@@ -57,14 +58,17 @@ namespace hpx::threads::detail {
                 // preventing premature teardown of a "given back to scheduler"
                 // thread.
                 keep_alive = background_thread;
-                while (*background_running)
+                while (background_running->running)
                 {
-                    if (callbacks.background_())
+                    background_running->in_round = true;
+                    bool const did_work = callbacks.background_();
+                    background_running->in_round = false;
+                    if (did_work)
                     {
                         // we only update the idle_loop_count if
                         // background_running is true. If it was false, this
                         // task was given back to the scheduler.
-                        if (*background_running)
+                        if (background_running->running)
                         {
                             idle_loop_count = 0;
                         }
@@ -74,7 +78,7 @@ namespace hpx::threads::detail {
                     // scheduler doesn't poll any more: its last yield isn't
                     // the end of a round and stays in a recording.
                     hpx::execution_base::this_thread::yield(
-                        *background_running ?
+                        background_running->running ?
                             hpx::tracing::detail::background_work_round :
                             "background_work (given back)");
                 }
@@ -171,7 +175,13 @@ namespace hpx::threads::detail {
         bool store_state(thread_state& newstate) noexcept
         {
             disable_restore();
-            if (thread_->restore_state(prev_state_, orig_state_))
+
+            // From here on another worker may resume the thread. Release
+            // everything this worker has written while it executed the thread,
+            // above all the thread's saved context and its stack. This pairs
+            // with the acquire of whoever reads the new state.
+            if (thread_->restore_state(prev_state_, orig_state_,
+                    std::memory_order_relaxed, std::memory_order_release))
             {
                 newstate = prev_state_;
                 return true;
@@ -332,7 +342,8 @@ namespace hpx::threads::detail {
         std::size_t const num_thread, background_work_exec_time& exec_time,
         hpx::execution_base::this_thread::detail::agent_storage*
             context_storage,
-        scheduling_callbacks const& callbacks, std::shared_ptr<bool>& running,
+        scheduling_callbacks const& callbacks,
+        std::shared_ptr<background_thread_flags>& running,
         std::int64_t& idle_loop_count)
     {
         if (!call_background_thread(background_thread, next_thrd,
@@ -344,7 +355,7 @@ namespace hpx::threads::detail {
             HPX_ASSERT(background_thread);
             HPX_ASSERT(running);
 
-            *running = false;
+            running->running = false;
             scheduler_base.decrement_background_thread_count();
 
             // Create a new one that will replace the current such we avoid
@@ -364,11 +375,11 @@ namespace hpx::threads::detail {
         std::size_t const num_thread, background_work_exec_time& exec_time,
         hpx::execution_base::this_thread::detail::agent_storage*
             context_storage,
-        std::shared_ptr<bool>& running)
+        std::shared_ptr<background_thread_flags>& running)
     {
         HPX_ASSERT(background_thread);
         HPX_ASSERT(running);
-        *running = false;
+        running->running = false;
 
         // do background work in parcel layer and in agas
         bool const has_exited = call_background_thread(background_thread,

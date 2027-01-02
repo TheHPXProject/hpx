@@ -425,6 +425,13 @@ namespace hpx::parallel::detail {
         }
     }
 
+    // (see parts_call_with_packs)
+    template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
+        requires(datapar_copy_if_auto_applies<ExPolicy, Iter, Pred, Proj>())
+    struct parts_call_with_packs<sequential_copy_if_t<ExPolicy>, Iter, Pred,
+        Proj> : std::true_type
+    {
+    };
 }    // namespace hpx::parallel::detail
 
 #endif

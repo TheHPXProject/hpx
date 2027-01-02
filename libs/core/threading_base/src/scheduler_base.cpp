@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2026 Hartmut Kaiser
+//  Copyright (c) 2007-2027 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -868,13 +868,23 @@ namespace hpx::threads::policies {
         return check_waiting_workers();
     }
 
-    void scheduler_base::resume_work() noexcept
+    bool scheduler_base::resume_work() noexcept
     {
+        // Not once all may leave: the others don't come back, and the
+        // background threads they end then can look like threads that are left.
+        std::uint64_t value = workers_in_loop_.load(std::memory_order_relaxed);
+        do
+        {
+            if ((value & all_may_leave) != 0)
+                return false;
+        } while (!workers_in_loop_.compare_exchange_weak(
+            value, value + 1 + change_unit, std::memory_order_relaxed));
+
         // Before this worker touches any queue. The fence makes sure that
         // whoever sees what it does from now on, even through a relaxed change
         // of a counter, also sees this one, see check_waiting_workers.
-        workers_in_loop_.fetch_add(1 + change_unit, std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_release);
+        return true;
     }
 
     bool scheduler_base::check_waiting_workers()
@@ -908,10 +918,7 @@ namespace hpx::threads::policies {
             bool const threads_left =
                 get_thread_count() > get_background_thread_count();
             if (threads_left)
-            {
-                resume_work();
-                return false;
-            }
+                return !resume_work();
 
             // Did a worker go on, or a creation end while the threads were
             // counted? If the count was affected by it, this sees the change:

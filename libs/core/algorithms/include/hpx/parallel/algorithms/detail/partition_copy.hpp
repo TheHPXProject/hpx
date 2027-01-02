@@ -393,6 +393,14 @@ namespace hpx::parallel::detail {
             iteration_factors::partition_copy;
     };
 
+    // The parts are counted with sequential_count.
+    template <typename Kind, typename Iter, typename Pred, typename Proj>
+    struct parts_call_with_packs<sequential_partition_copy_t<Kind>, Iter, Pred,
+        Proj>
+      : parts_call_with_packs<sequential_count_t<Kind>, Iter, Pred, Proj>
+    {
+    };
+
 // The kind keeps the unsequenced policies apart: sequential_count has
 // unsequenced loops.
 #if !defined(HPX_COMPUTE_DEVICE_CODE)

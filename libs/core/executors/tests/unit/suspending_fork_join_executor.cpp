@@ -1163,6 +1163,11 @@ void test_nested_use()
 {
     std::cerr << "test_nested_use\n";
 
+    if (hpx::get_num_worker_threads() < 2)
+    {
+        return;    // the regions run on the calling thread
+    }
+
     suspending_fork_join_executor const exec;
     std::atomic<std::size_t> caught{0};
 
@@ -1368,6 +1373,11 @@ void test_largest_first_core()
 void test_nostack_rejected()
 {
     std::cerr << "test_nostack_rejected\n";
+
+    if (hpx::get_num_worker_threads() < 2)
+    {
+        return;    // the executor creates no threads
+    }
 
     suspending_fork_join_executor const exec(
         hpx::threads::thread_priority::bound,

@@ -506,6 +506,14 @@ namespace hpx::parallel::detail {
                 first, flags, count);
         }
     }
+
+    // (see parts_call_with_packs)
+    template <typename ExPolicy, typename Iter, typename Pred, typename Proj>
+        requires(datapar_remove_if_applies<ExPolicy, Iter, Pred, Proj>())
+    struct parts_call_with_packs<sequential_remove_if_t<ExPolicy>, Iter, Pred,
+        Proj> : std::true_type
+    {
+    };
 }    // namespace hpx::parallel::detail
 
 #endif

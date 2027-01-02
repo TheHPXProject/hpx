@@ -1423,6 +1423,21 @@ namespace hpx::execution::experimental {
             std::uint32_t level;
         };
 
+        // The body of the parallel region that runs the jobs of one step of a
+        // graph: an index for each job, starting with the given one.
+        HPX_CXX_CORE_EXPORT struct dependent_step_jobs
+        {
+            void operator()(
+                std::size_t const first, std::size_t const last) const
+            {
+                body->run(first_job + static_cast<std::uint32_t>(first),
+                    first_job + static_cast<std::uint32_t>(last));
+            }
+
+            hpx::parallel::execution::detail::erased_body const* body;
+            std::uint32_t first_job;
+        };
+
         // The shared data of a shared_suspending_fork_join_executor: the one
         // instance for the pool of the calling thread and the given
         // configuration, created on first use. Returns nullptr if the
@@ -1813,9 +1828,10 @@ namespace hpx::execution::experimental {
         // hpx::parallel::execution::bulk_sync_execute_dependent). The graph
         // runs in one region of as many shares as its widest level has jobs
         // (at most the executor's processing units), so that the other
-        // processing units stay free for other regions. The shared executor
-        // runs the graph on its parallel_executor if not enough of them are
-        // free.
+        // processing units stay free for other regions. A graph whose nodes
+        // each wait for the one before runs as a region for each node instead.
+        // The shared executor runs the graph on its parallel_executor if not
+        // enough of them are free.
         template <typename F,
             hpx::execution::experimental::static_job_graph Graph,
             typename... Ts>
@@ -1859,6 +1875,34 @@ namespace hpx::execution::experimental {
                     detail::run_region_independent(parallel_exec_,
                         detail::region_body(level_jobs),
                         order.jobs_of_level(level).size());
+                }
+                return;
+            }
+
+            // If each node waits for the one before it, no job can start before
+            // all jobs of the node before have run. The nodes then run as one
+            // region after the other: starting a region costs less than
+            // handing the jobs of a node to shares that wait for them. An
+            // exception ends the operation after the region that threw it.
+            if (std::ranges::all_of(
+                    std::views::iota(std::uint32_t(0), graph.nodes()),
+                    [&](std::uint32_t const node) {
+                        return graph.level(node) == node;
+                    }))
+            {
+                hpx::parallel::execution::detail::graph_body<
+                    std::remove_reference_t<F>&,
+                    std::remove_reference_t<Ts>&...>
+                body(f, ts...);
+                hpx::parallel::execution::detail::erased_body jobs;
+                jobs.set_body(body);
+
+                for (std::uint32_t node = 0; node != graph.nodes(); ++node)
+                {
+                    std::uint32_t const first = graph.first_job(node);
+                    detail::dependent_step_jobs const step{&jobs, first};
+                    run_erased_region(detail::region_body(step),
+                        graph.last_job(node) - first);
                 }
                 return;
             }

@@ -26,6 +26,16 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+
+        // Whether an exception thrown by an algorithm run with the given policy
+        // terminates the program. Elements that are handled interleaved or as
+        // packs leave no way to tell which of them threw the exception and what
+        // happened to the others.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy>
+        inline constexpr bool terminates_on_exceptions_v =
+            hpx::is_unsequenced_execution_policy_v<ExPolicy> ||
+            hpx::is_vectorpack_execution_policy_v<ExPolicy>;
+
         HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Result = void,
             typename Enable = void>
         struct handle_exception_impl;
@@ -34,7 +44,7 @@ namespace hpx::parallel {
         struct handle_exception_impl<ExPolicy, Result,
             std::enable_if_t<!hpx::is_async_execution_policy_v<ExPolicy> &&
                 !hpx::execution_policy_has_scheduler_executor_v<ExPolicy> &&
-                !hpx::is_unsequenced_execution_policy_v<ExPolicy>>>
+                !terminates_on_exceptions_v<ExPolicy>>>
         {
             using type = Result;
 
@@ -90,7 +100,7 @@ namespace hpx::parallel {
         struct handle_exception_impl<ExPolicy, Result,
             std::enable_if_t<hpx::is_async_execution_policy_v<ExPolicy> &&
                 !hpx::execution_policy_has_scheduler_executor_v<ExPolicy> &&
-                !hpx::is_unsequenced_execution_policy_v<ExPolicy>>>
+                !terminates_on_exceptions_v<ExPolicy>>>
         {
             using type = future<Result>;
 
@@ -160,13 +170,13 @@ namespace hpx::parallel {
         exception_list_termination_handler();
 
         ///////////////////////////////////////////////////////////////////////
-        // any exceptions thrown by algorithms executed with an unsequenced
-        // policy are to call terminate.
+        // any exceptions thrown by algorithms executed with an unsequenced or a
+        // vectorpack policy are to call terminate.
         template <typename ExPolicy, typename Result>
         struct handle_exception_impl<ExPolicy, Result,
             std::enable_if_t<!hpx::is_async_execution_policy_v<ExPolicy> &&
                 !hpx::execution_policy_has_scheduler_executor_v<ExPolicy> &&
-                hpx::is_unsequenced_execution_policy_v<ExPolicy>>>
+                terminates_on_exceptions_v<ExPolicy>>>
         {
             using type = Result;
 
@@ -191,7 +201,7 @@ namespace hpx::parallel {
         struct handle_exception_impl<ExPolicy, Result,
             std::enable_if_t<hpx::is_async_execution_policy_v<ExPolicy> &&
                 !hpx::execution_policy_has_scheduler_executor_v<ExPolicy> &&
-                hpx::is_unsequenced_execution_policy_v<ExPolicy>>>
+                terminates_on_exceptions_v<ExPolicy>>>
         {
             using type = future<Result>;
 

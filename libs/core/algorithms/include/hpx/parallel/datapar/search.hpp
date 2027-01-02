@@ -15,6 +15,7 @@
 #include <hpx/parallel/algorithms/detail/advance_to_sentinel.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/search.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/datapar/find.hpp>
 #include <hpx/parallel/datapar/iterator_helpers.hpp>
 #include <hpx/parallel/datapar/known_operations.hpp>
@@ -424,6 +425,16 @@ namespace hpx::parallel::detail {
                 HPX_FORWARD(Proj, proj));
         }
     }
+
+    // (see parts_call_with_packs)
+    template <typename ExPolicy, typename Iter1, typename Iter2, typename Pred,
+        typename Proj1, typename Proj2>
+        requires(datapar_equality_applies<ExPolicy, Iter1, Iter2, Pred, Proj1,
+            Proj2>())
+    struct parts_call_with_packs<sequential_search_t<ExPolicy>, Iter1, Iter2,
+        Pred, Proj1, Proj2> : std::true_type
+    {
+    };
 }    // namespace hpx::parallel::detail
 
 #endif

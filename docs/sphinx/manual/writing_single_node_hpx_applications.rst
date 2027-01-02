@@ -1303,9 +1303,19 @@ Parallel algorithms
    * * :hpx:func:`hpx::exclusive_scan`
      * Does an exclusive parallel scan over a range of elements.
      * :cppreference-algorithm:`exclusive_scan`
+   * * :hpx:func:`hpx::experimental::exclusive_scan_by_key`
+     * Does an exclusive parallel scan over each group of consecutive elements with
+       matching keys. The key sequence ``{1,1,1,2,3,3}`` and value sequence
+       ``{2,3,4,5,6,7}`` give ``{0,2,5,0,0,6}``.
+     *
    * * :hpx:func:`hpx::inclusive_scan`
      * Does an inclusive parallel scan over a range of elements.
      * :cppreference-algorithm:`inclusive_scan`
+   * * :hpx:func:`hpx::experimental::inclusive_scan_by_key`
+     * Does an inclusive parallel scan over each group of consecutive elements with
+       matching keys. The key sequence ``{1,1,1,2,3,3}`` and value sequence
+       ``{2,3,4,5,6,7}`` give ``{2,5,9,5,6,13}``.
+     *
    * * :hpx:func:`hpx::reduce`
      * Sums up a range of elements.
      * :cppreference-algorithm:`reduce`

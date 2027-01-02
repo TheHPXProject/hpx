@@ -166,6 +166,14 @@ namespace hpx::parallel::detail {
                 std::forward<PredProj>(pred_projected));
         }
     }
+
+    // (see parts_call_with_packs)
+    template <typename ExPolicy, typename ZipIter, typename PredProj>
+        requires(datapar_equality_applies_zip_v<ExPolicy, ZipIter, PredProj>)
+    struct parts_call_with_packs<sequential_adjacent_find_t<ExPolicy>, ZipIter,
+        PredProj> : std::true_type
+    {
+    };
 }    // namespace hpx::parallel::detail
 
 #endif
