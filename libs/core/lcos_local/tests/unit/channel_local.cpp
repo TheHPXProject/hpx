@@ -8,6 +8,7 @@
 #include <hpx/init.hpp>
 #include <hpx/modules/lcos_local.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/thread.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -16,6 +17,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -210,6 +212,74 @@ void channel_range_void()
     }
 
     HPX_TEST_EQ(received_elements.load(), 3);
+}
+
+// The loop also ends if the channel is closed while the loop waits for the next
+// element. Returns whether the loop was waiting when the channel was closed.
+template <typename Channel>
+bool try_channel_range_close_while_waiting()
+{
+    Channel queue;
+    std::atomic<int> received_elements(0);
+    std::atomic<bool> threw(false);
+
+    hpx::future<void> consumer = hpx::async([&]() {
+        try
+        {
+            for (auto const& elem : queue)
+            {
+                (void) elem;
+                ++received_elements;
+            }
+        }
+        catch (hpx::exception const&)
+        {
+            threw = true;
+        }
+    });
+
+    for (int i = 0; i != 3; ++i)
+    {
+        if constexpr (std::is_same_v<Channel, hpx::lcos::local::channel<>>)
+        {
+            queue.set();
+        }
+        else
+        {
+            queue.set(i);
+        }
+
+        // the next element is set only after this one was received; don't wait
+        // forever if the loop has ended early
+        while (received_elements != i + 1 && !consumer.is_ready())
+        {
+            hpx::this_thread::yield();
+        }
+        HPX_TEST_EQ(received_elements.load(), i + 1);
+    }
+
+    // let the loop wait for an element that never comes
+    hpx::this_thread::sleep_for(std::chrono::milliseconds(10));
+    std::size_t const cancelled = queue.close();
+    consumer.get();
+
+    HPX_TEST_EQ(received_elements.load(), 3);
+    HPX_TEST(!threw);
+
+    return cancelled != 0;
+}
+
+template <typename Channel>
+void channel_range_close_while_waiting()
+{
+    // The loop may not have reached the wait yet when the channel is closed,
+    // try again with a new channel then.
+    bool closed_while_waiting = false;
+    for (int i = 0; i != 100 && !closed_while_waiting; ++i)
+    {
+        closed_while_waiting = try_channel_range_close_while_waiting<Channel>();
+    }
+    HPX_TEST(closed_while_waiting);
 }
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -580,6 +650,10 @@ int hpx_main()
     dispatch_work();
     channel_range();
     channel_range_void();
+    channel_range_close_while_waiting<hpx::lcos::local::channel<int>>();
+    channel_range_close_while_waiting<hpx::lcos::local::channel<>>();
+    channel_range_close_while_waiting<
+        hpx::lcos::local::one_element_channel<int>>();
 
     deadlock_test();
     closed_channel_get();
