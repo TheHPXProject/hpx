@@ -318,6 +318,7 @@ namespace hpx::parallel::detail {
         HPX_HOST_DEVICE HPX_FORCEINLINE constexpr auto operator()(
             T1&& t1, T2&& t2) const
             noexcept(noexcept(std::declval<T1>() < std::declval<T2>()))
+                -> decltype(std::declval<T1>() < std::declval<T2>())
         {
             return HPX_FORWARD(T1, t1) < HPX_FORWARD(T2, t2);
         }
@@ -329,6 +330,7 @@ namespace hpx::parallel::detail {
         HPX_HOST_DEVICE HPX_FORCEINLINE constexpr auto operator()(
             T1&& t1, T2&& t2) const
             noexcept(noexcept(std::declval<T1>() > std::declval<T2>()))
+                -> decltype(std::declval<T1>() > std::declval<T2>())
         {
             return HPX_FORWARD(T1, t1) > HPX_FORWARD(T2, t2);
         }

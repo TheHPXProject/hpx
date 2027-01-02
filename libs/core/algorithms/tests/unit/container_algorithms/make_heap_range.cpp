@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <numeric>
@@ -571,6 +572,73 @@ void make_heap_bad_alloc_test()
     test_make_heap_bad_alloc<std::random_access_iterator_tag>();
 }
 
+void make_heap_projection_test()
+{
+    struct order
+    {
+        int price;
+    };
+
+    struct dual_compare
+    {
+        bool operator()(order const& a, order const& b) const
+        {
+            return a.price < b.price;
+        }
+        order const& operator()(order const& a) const
+        {
+            // NOLINTNEXTLINE(bugprone-return-const-ref-from-parameter)
+            return a;
+        }
+    };
+
+    std::uniform_int_distribution<int> dist(0, 100);
+    std::vector<order> base;
+    base.reserve(1000);
+    for (int i = 0; i < 1000; ++i)
+    {
+        base.push_back(order{dist(gen)});
+    }
+
+    auto v1 = base;
+    hpx::ranges::make_heap(v1, &order::price);
+    HPX_TEST(std::ranges::is_heap(v1, std::ranges::less{}, &order::price));
+
+    auto v2 = base;
+    hpx::ranges::make_heap(v2.begin(), v2.end(), &order::price);
+    HPX_TEST(std::ranges::is_heap(v2, std::ranges::less{}, &order::price));
+
+    auto v3 = base;
+    hpx::ranges::make_heap(hpx::execution::seq, v3, &order::price);
+    HPX_TEST(std::ranges::is_heap(v3, std::ranges::less{}, &order::price));
+
+    auto v4 = base;
+    hpx::ranges::make_heap(hpx::execution::par, v4, &order::price);
+    HPX_TEST(std::ranges::is_heap(v4, std::ranges::less{}, &order::price));
+
+    auto v5 = base;
+    hpx::ranges::make_heap(
+        hpx::execution::par, v5.begin(), v5.end(), &order::price);
+    HPX_TEST(std::ranges::is_heap(v5, std::ranges::less{}, &order::price));
+
+    auto v6 = base;
+    hpx::ranges::make_heap(v6, std::ranges::greater{}, &order::price);
+    HPX_TEST(std::ranges::is_heap(v6, std::ranges::greater{}, &order::price));
+
+    auto v7 = base;
+    hpx::ranges::make_heap(
+        hpx::execution::par, v7, std::ranges::greater{}, &order::price);
+    HPX_TEST(std::ranges::is_heap(v7, std::ranges::greater{}, &order::price));
+
+    auto v8 = base;
+    hpx::ranges::make_heap(v8, dual_compare{});
+    HPX_TEST(std::ranges::is_heap(v8, std::ranges::less{}, &order::price));
+
+    auto v9 = base;
+    hpx::ranges::make_heap(hpx::execution::par, v9, dual_compare{});
+    HPX_TEST(std::ranges::is_heap(v9, std::ranges::less{}, &order::price));
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.count("seed"))
@@ -585,6 +653,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     make_heap_test2();
     make_heap_exception_test();
     make_heap_bad_alloc_test();
+    make_heap_projection_test();
 
     return hpx::local::finalize();
 }
