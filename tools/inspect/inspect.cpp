@@ -39,7 +39,6 @@ char const* hpx_no_inspect = "hpx-"
 #include <string>
 #include <vector>
 
-#include "boost/program_options.hpp"
 #include "function_hyper.hpp"
 
 #include <stdio.h>    // for popen, pclose
