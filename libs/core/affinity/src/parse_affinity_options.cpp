@@ -841,7 +841,7 @@ namespace hpx::threads::detail {
                 }
 
                 std::size_t const num_core_pus =
-                    t.get_number_of_core_pus(num_core);
+                    t.get_number_of_core_pus(num_core + used_cores);
                 std::size_t pu_index = next_pu_index[num_core];
                 bool use_pu = false;
 
@@ -917,7 +917,7 @@ namespace hpx::threads::detail {
             for (std::size_t num_core = 0; num_core < num_cores; ++num_core)
             {
                 std::size_t const num_core_pus =
-                    t.get_number_of_core_pus(num_core);
+                    t.get_number_of_core_pus(num_core + used_cores);
                 std::size_t pu_index = next_pu_index[num_core];
                 bool use_pu = false;
 

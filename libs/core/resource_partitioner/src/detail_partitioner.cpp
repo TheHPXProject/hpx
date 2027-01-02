@@ -368,6 +368,7 @@ namespace hpx::resource::detail {
         threads::topology const& topo = get_topology();
 
         std::size_t pid = 0;
+        std::size_t core_offset = 0;
         std::size_t num_numa_nodes = topo.get_number_of_numa_nodes();
         if (num_numa_nodes == 0)
             num_numa_nodes = topo.get_number_of_sockets();
@@ -391,7 +392,8 @@ namespace hpx::resource::detail {
                 nd.cores_.emplace_back(j, &nd);
                 core& c = nd.cores_.back();
 
-                std::size_t const core_pus = topo.get_number_of_core_pus(j);
+                std::size_t const core_pus =
+                    topo.get_number_of_core_pus(core_offset + j);
                 c.pus_.reserve(core_pus);
 
                 bool core_contains_exposed_pus = false;
@@ -426,6 +428,7 @@ namespace hpx::resource::detail {
                     nd.cores_.pop_back();
                 }
             }
+            core_offset += numa_node_cores;
 
             if (!numa_domain_contains_exposed_cores)
             {
