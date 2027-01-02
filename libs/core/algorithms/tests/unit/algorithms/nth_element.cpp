@@ -9,16 +9,20 @@
 #include <hpx/algorithm.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/thread.hpp>
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <iostream>
 #include <iterator>
 #include <numeric>
 #include <random>
 #include <ranges>
+#include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "test_utils.hpp"
@@ -458,6 +462,194 @@ void nth_element_small_range_test()
         });
 }
 
+////////////////////////////////////////////////////////////////////////////
+// With par(task), the partitioning runs on the policy's executor: the future
+// is returned before it is done. The comparator waits until the future was
+// returned, so a partitioning that ran on the calling thread would wait for
+// the deadline and fail the test instead of hanging.
+template <typename Call>
+void test_nth_element_task_returns_early(Call call)
+{
+    std::vector<std::size_t> c(TEST_SIZE);
+    std::iota(std::begin(c), std::end(c), std::size_t(0));
+    std::shuffle(std::begin(c), std::end(c), gen);
+
+    std::atomic<bool> returned(false);
+    std::atomic<bool> timed_out(false);
+    auto const deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    auto comp = [&](std::size_t a, std::size_t b) {
+        while (!returned.load(std::memory_order_acquire))
+        {
+            if (std::chrono::steady_clock::now() > deadline)
+            {
+                timed_out = true;
+                break;
+            }
+            hpx::this_thread::yield();
+        }
+        return a < b;
+    };
+
+    std::size_t const nth = TEST_SIZE / 3;
+    auto f = call(std::begin(c),
+        std::begin(c) + static_cast<std::ptrdiff_t>(nth), std::end(c), comp);
+    returned.store(true, std::memory_order_release);
+    f.get();
+
+    HPX_TEST(!timed_out.load());
+    HPX_TEST_EQ(c[nth], nth);
+}
+
+void nth_element_task_returns_early_test()
+{
+    using namespace hpx::execution;
+    test_nth_element_task_returns_early(
+        [](auto first, auto nth, auto last, auto comp) {
+            return hpx::nth_element(par(task), first, nth, last, comp);
+        });
+}
+
+////////////////////////////////////////////////////////////////////////////
+// With par(task), errors while setting up the task go into the returned
+// future, as errors of the partitioning do. Copying the policy for the task
+// copies its executor parameters; once armed, the copy constructor of these
+// parameters throws (once).
+std::atomic<bool> throw_on_copy_armed(false);
+
+struct throw_on_copy_parameters
+{
+    throw_on_copy_parameters() = default;
+
+    throw_on_copy_parameters(throw_on_copy_parameters const&)
+    {
+        if (throw_on_copy_armed.exchange(false))
+        {
+            throw std::runtime_error("throw_on_copy_parameters");
+        }
+    }
+
+    throw_on_copy_parameters(throw_on_copy_parameters&&) = default;
+    throw_on_copy_parameters& operator=(
+        throw_on_copy_parameters const&) = default;
+    throw_on_copy_parameters& operator=(throw_on_copy_parameters&&) = default;
+};
+
+template <>
+struct hpx::execution::experimental::is_executor_parameters<
+    throw_on_copy_parameters> : std::true_type
+{
+};
+
+void nth_element_task_setup_exception_test()
+{
+    using namespace hpx::execution;
+
+    std::vector<std::size_t> c(TEST_SIZE);
+    std::iota(std::begin(c), std::end(c), std::size_t(0));
+    std::shuffle(std::begin(c), std::end(c), gen);
+
+    auto policy = par(task).with(throw_on_copy_parameters());
+    std::size_t const nth = TEST_SIZE / 3;
+
+    throw_on_copy_armed = true;
+    bool caught_on_call = false;
+    bool caught_on_get = false;
+    try
+    {
+        auto f = hpx::nth_element(policy, std::begin(c),
+            std::begin(c) + static_cast<std::ptrdiff_t>(nth), std::end(c));
+        try
+        {
+            f.get();
+        }
+        catch (hpx::exception_list const& e)
+        {
+            caught_on_get = true;
+            HPX_TEST_EQ(e.size(), std::size_t(1));
+        }
+        catch (...)
+        {
+            HPX_TEST(false);
+        }
+    }
+    catch (...)
+    {
+        caught_on_call = true;
+    }
+    throw_on_copy_armed = false;
+
+    HPX_TEST(!caught_on_call);
+    HPX_TEST(caught_on_get);
+}
+
+////////////////////////////////////////////////////////////////////////////
+// Elements that can be moved but not copied: par and par(task) partition
+// around the pivot in place (see detail::pivot_element), the first element
+// included. The move constructor is user-provided, so that the type isn't
+// trivially copyable (detail::pivot_element copies those).
+struct move_only
+{
+    explicit move_only(std::size_t v) noexcept
+      : value(v)
+    {
+    }
+
+    move_only(move_only const&) = delete;
+    move_only(move_only&& other) noexcept
+      : value(other.value)
+    {
+    }
+    move_only& operator=(move_only const&) = delete;
+    move_only& operator=(move_only&&) = default;
+
+    friend bool operator<(move_only const& lhs, move_only const& rhs) noexcept
+    {
+        return lhs.value < rhs.value;
+    }
+
+    std::size_t value;
+};
+
+template <typename Call>
+void test_nth_element_move_only(Call call)
+{
+    std::size_t const size = TEST_SIZE;
+    for (std::size_t const nth : {std::size_t(0), size / 3, size - 1})
+    {
+        std::vector<std::size_t> order(size);
+        std::iota(std::begin(order), std::end(order), std::size_t(0));
+        std::shuffle(std::begin(order), std::end(order), gen);
+
+        std::vector<move_only> c;
+        c.reserve(size);
+        for (std::size_t const v : order)
+        {
+            c.emplace_back(v);
+        }
+
+        auto const pos = std::begin(c) + static_cast<std::ptrdiff_t>(nth);
+        call(std::begin(c), pos, std::end(c));
+
+        HPX_TEST_EQ(pos->value, nth);
+        HPX_TEST(std::none_of(
+            std::begin(c), pos, [&](move_only const& v) { return *pos < v; }));
+        HPX_TEST(std::none_of(
+            pos, std::end(c), [&](move_only const& v) { return v < *pos; }));
+    }
+}
+
+void nth_element_move_only_test()
+{
+    using namespace hpx::execution;
+    test_nth_element_move_only([](auto first, auto nth, auto last) {
+        hpx::nth_element(par, first, nth, last);
+    });
+    test_nth_element_move_only([](auto first, auto nth, auto last) {
+        hpx::nth_element(par(task), first, nth, last).get();
+    });
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -469,6 +661,9 @@ int hpx_main(hpx::program_options::variables_map& vm)
 
     nth_element_test();
     nth_element_small_range_test();
+    nth_element_task_returns_early_test();
+    nth_element_task_setup_exception_test();
+    nth_element_move_only_test();
     nth_element_exception_test();
     nth_element_bad_alloc_test();
     return hpx::local::finalize();
