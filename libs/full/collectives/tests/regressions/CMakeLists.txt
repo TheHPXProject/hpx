@@ -16,6 +16,7 @@ if(HPX_WITH_NETWORKING)
       collectives_early_generation
       collectives_unresolved_communicator
       exclusive_scan_6636
+      global_barrier_detached_9008
       multiple_gather_ops_2001
       reduce_vector_bool
       trivially_copyable_all_gather
@@ -33,6 +34,7 @@ if(HPX_WITH_NETWORKING)
                                                      TIMEOUT 120
   )
   set(exclusive_scan_6636_PARAMETERS LOCALITIES 2)
+  set(global_barrier_detached_9008_PARAMETERS THREADS_PER_LOCALITY 4)
   set(multiple_gather_ops_2001_PARAMETERS LOCALITIES 2)
   set(reduce_vector_bool_2001_PARAMETERS LOCALITIES 2)
   set(channel_communicator_6881_PARAMETERS LOCALITIES 3 THREADS_PER_LOCALITY 2

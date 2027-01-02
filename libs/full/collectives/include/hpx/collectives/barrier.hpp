@@ -86,6 +86,9 @@ namespace hpx { namespace distributed {
     ///
     /// \note This function currently does not support dynamic connection
     /// and disconnection of localities.
+    ///
+    /// \throws hpx::exception with hpx::error::invalid_status if the runtime
+    ///         has already detached the global barrier during shutdown.
     static void synchronize();
 
 }}    // namespace hpx::distributed
@@ -101,6 +104,7 @@ namespace hpx { namespace distributed {
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/futures.hpp>
+#include <hpx/modules/synchronization.hpp>
 
 #include <hpx/collectives/argument_types.hpp>
 #include <hpx/collectives/create_communicator.hpp>
@@ -377,6 +381,9 @@ namespace hpx::distributed {
         static void synchronize();
 
     private:
+        using communicator_type = std::variant<hpx::collectives::communicator,
+            hpx::collectives::hierarchical_communicator>;
+
         enum class force_flat_tag
         {
             tag
@@ -388,7 +395,11 @@ namespace hpx::distributed {
             force_flat_tag);
 
         void create_communicator(bool force_flat);
+
         [[nodiscard]] bool is_released() const noexcept;
+        [[nodiscard]] communicator_type get_communicator() const;
+        communicator_type exchange_communicator(
+            communicator_type comm) noexcept;
 
         std::string base_name_;
         std::size_t num_ = 0;
@@ -396,9 +407,9 @@ namespace hpx::distributed {
         std::size_t cut_off_ = 0;
         mutable std::atomic<std::size_t> generation_{0};
 
-        std::variant<hpx::collectives::communicator,
-            hpx::collectives::hierarchical_communicator>
-            comm_;
+        // The global barrier may be detached while other threads use it
+        mutable hpx::spinlock comm_mtx_;
+        communicator_type comm_;
     };
 }    // namespace hpx::distributed
 
