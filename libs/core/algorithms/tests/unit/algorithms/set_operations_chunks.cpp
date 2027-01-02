@@ -13,6 +13,7 @@
 #include <hpx/execution.hpp>
 #include <hpx/init.hpp>
 #include <hpx/modules/testing.hpp>
+#include <hpx/modules/topology.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -23,12 +24,27 @@
 #include <iterator>
 #include <random>
 #include <ranges>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
 
 unsigned int seed = std::random_device{}();
 std::mt19937 gen(seed);
+
+// Elements that compare equal are different ones: the results tell which of them
+// was taken.
+struct item
+{
+    int value;
+    unsigned int id;
+
+    friend bool operator<(item const& x, item const& y)
+    {
+        return x.value < y.value;
+    }
+    friend bool operator==(item const&, item const&) = default;
+};
 
 template <typename T>
 T make_value(int const i)
@@ -38,6 +54,10 @@ T make_value(int const i)
         // (sorted as the numbers are, too long for the small string buffer)
         std::string const digits = std::to_string(i);
         return std::string(32 - digits.size(), '0') + digits;
+    }
+    else if constexpr (std::is_same_v<T, item>)
+    {
+        return item{i, static_cast<unsigned int>(gen())};
     }
     else
     {
@@ -303,6 +323,74 @@ void test_values(Policy const& policy)
         [](auto... args) { std::set_symmetric_difference(args...); });
 }
 
+// Inputs whose results don't fit into the caches.
+template <typename Policy>
+void test_large_inputs(Policy const& policy)
+{
+    auto const& topo = hpx::threads::create_topology();
+    std::size_t const cache_size =
+        topo.get_cache_size(topo.get_thread_affinity_mask(0), 3);
+    std::size_t const size = cache_size / sizeof(int) + 1000;
+    if (size > 20000000)
+    {
+        return;    // would take too long
+    }
+
+    auto const make = [size](int const step) {
+        std::vector<int> v(size);
+        int value = 0;
+        std::ranges::generate(v, [&] {
+            value += static_cast<int>(gen() % step);
+            return value;
+        });
+        return v;
+    };
+    test_operations(policy, make(3), make(4), std::less<int>());
+}
+
+// The comparison throws late: where the results are written, if the operation
+// runs a second time for that.
+template <typename T, typename Policy>
+void test_exceptions(Policy const& policy)
+{
+    auto const a = make_input<T>(10000, 5000);
+    auto const b = make_input<T>(10000, 5000);
+    std::vector<T> result(a.size() + b.size());
+
+    std::atomic<std::size_t> calls(0);
+    std::size_t limit = static_cast<std::size_t>(-1);
+    auto const less = [&](T const& x, T const& y) {
+        if (++calls > limit)
+        {
+            throw std::runtime_error("test");
+        }
+        return x < y;
+    };
+    auto const run = [&](auto const& p) {
+        return hpx::set_union(
+            p, a.begin(), a.end(), b.begin(), b.end(), result.begin(), less);
+    };
+
+    run(policy);
+    limit = calls / 10 * 9;
+
+    auto const test = [&](auto const& f) {
+        calls = 0;
+        bool caught = false;
+        try
+        {
+            f();
+        }
+        catch (hpx::exception_list const&)
+        {
+            caught = true;
+        }
+        HPX_TEST(caught);
+    };
+    test([&] { run(policy); });
+    test([&] { run(policy(hpx::execution::task)).get(); });
+}
+
 template <typename Executor>
 void test_executor(Executor const& exec)
 {
@@ -315,10 +403,15 @@ void test_executor(Executor const& exec)
     test_inputs<int>(policy.with(ex::auto_chunk_size()));
     test_inputs<int>(policy.with(ex::guided_chunk_size(10)));
     test_inputs<std::string>(policy.with(ex::static_chunk_size(97)));
+    test_inputs<item>(policy);
+    test_inputs<item>(policy.with(ex::static_chunk_size(97)));
     test_inputs<int>(policy.with(ex::num_cores(2)));
     test_includes_requirements(policy);
     test_includes_requirements(policy.with(ex::static_chunk_size(97)));
     test_values(policy.with(ex::static_chunk_size(97)));
+    test_large_inputs(policy);
+    test_exceptions<int>(policy.with(ex::static_chunk_size(97)));
+    test_exceptions<item>(policy.with(ex::static_chunk_size(97)));
 
     if (hpx::get_num_worker_threads() > 1)
     {

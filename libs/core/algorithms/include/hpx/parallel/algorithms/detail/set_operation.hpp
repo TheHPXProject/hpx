@@ -14,6 +14,7 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/pack_traversal.hpp>
 #include <hpx/modules/threading_base.hpp>
+#include <hpx/modules/topology.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
@@ -91,6 +92,65 @@ namespace hpx::parallel::detail {
 
         using type = std::conditional_t<keeps_references,
             rewritable_ref<value_type>, value_type>;
+
+        // Whether the operation may run twice instead of using a buffer. The
+        // buffer stays for elements that own resources: those are expensive to
+        // copy, and to compare as well.
+        static constexpr bool may_run_twice =
+            std::is_trivially_destructible_v<value_type>;
+    };
+
+    // The size of the largest cache a core uses, it may share it with others.
+    HPX_CXX_CORE_EXPORT inline std::size_t last_level_cache_size()
+    {
+        static std::size_t const size = [] {
+            auto const& topo = hpx::threads::create_topology();
+            auto const mask = topo.get_thread_affinity_mask(0);
+            std::size_t result = 0;
+            for (int level = 1; level != 6; ++level)
+            {
+                result = (std::max) (result, topo.get_cache_size(mask, level));
+            }
+            return result;
+        }();
+        return size;
+    }
+
+    // An output iterator that only counts the elements written to it.
+    HPX_CXX_CORE_EXPORT struct counting_output_iterator
+    {
+        struct ignore_element
+        {
+            template <typename T>
+            constexpr ignore_element const& operator=(T&&) const noexcept
+            {
+                return *this;
+            }
+        };
+
+        using iterator_category = std::output_iterator_tag;
+        using value_type = void;
+        using difference_type = std::ptrdiff_t;
+        using pointer = void;
+        using reference = ignore_element;
+
+        constexpr ignore_element operator*() const noexcept
+        {
+            return {};
+        }
+
+        constexpr counting_output_iterator& operator++() noexcept
+        {
+            ++count;
+            return *this;
+        }
+
+        constexpr counting_output_iterator operator++(int) noexcept
+        {
+            return {count++};
+        }
+
+        std::size_t count = 0;
     };
 
     // The elements one chunk of a set operation has produced.
@@ -99,8 +159,10 @@ namespace hpx::parallel::detail {
         // they are at the destination already
         static constexpr std::size_t in_place = static_cast<std::size_t>(-1);
 
+        // (kept small, all cores search for theirs in the second step)
         std::size_t first = 0;     // the first iteration of the chunk
-        std::size_t start = 0;     // where they are in the buffer
+        std::size_t start = 0;     // where they are in the buffer; without one
+                                   // the number of iterations of the chunk
         std::size_t len = 0;       // their number
         std::size_t target = 0;    // where they go in the destination
     };
@@ -109,6 +171,10 @@ namespace hpx::parallel::detail {
     // chunk of the input. An iteration is an element of one of the two inputs.
     // A chunk of them stands for its share of the first input and for the
     // elements of the second one that belong there.
+    //
+    // The chunks write their results to a buffer. Without one they only count
+    // them, and the second step runs the operation again: writing to memory used
+    // for the first time takes longer than that.
     //
     // The steps are named types: with the sender types in the names of lambdas,
     // the debug information of the scheduler executors' loops takes gigabytes.
@@ -119,6 +185,8 @@ namespace hpx::parallel::detail {
     {
         using buffer_type =
             typename set_operations_buffer<Iter1, Iter2, Iter3>::type;
+        static constexpr bool may_run_twice =
+            set_operations_buffer<Iter1, Iter2, Iter3>::may_run_twice;
         using position = std::pair<std::size_t, std::size_t>;
 
         Iter1 first1;
@@ -126,7 +194,7 @@ namespace hpx::parallel::detail {
         Iter2 first2;
         std::size_t len2;
         Iter3 dest;
-        std::shared_ptr<buffer_type[]> buffer;
+        std::shared_ptr<buffer_type[]> buffer;    // may be empty
         HPX_NO_UNIQUE_ADDRESS F f;
         HPX_NO_UNIQUE_ADDRESS Proj1 proj1;
         HPX_NO_UNIQUE_ADDRESS Proj2 proj2;
@@ -192,33 +260,53 @@ namespace hpx::parallel::detail {
                     static_cast<std::size_t>(std::distance(dest, last))};
             }
 
-            auto const [begin1, begin2] = split(*it);
-            auto const [end1, end2] = split(*it + part_size);
-            if (begin1 == end1 && begin2 == end2)
+            position const begin = split(*it);
+            position const end = split(*it + part_size);
+            if (begin == end)
             {
                 return {};
             }
 
+            if (!buffer)
+            {
+                return {*it, part_size,
+                    run(begin, end, counting_output_iterator{}).count};
+            }
+
             // the chunks before this one produce no more elements than fit
             // before start
-            std::size_t const start = Operation::max_results(begin1, begin2);
+            std::size_t const start =
+                Operation::max_results(begin.first, begin.second);
             buffer_type* const out = buffer.get() + start;
-            buffer_type* const last =
-                Operation{}(first1 + begin1, first1 + end1, first2 + begin2,
-                    first2 + end2, out, f, proj1, proj2);
-            return {*it, start, static_cast<std::size_t>(last - out)};
+            return {*it, start,
+                static_cast<std::size_t>(run(begin, end, out) - out)};
+        }
+
+        // Runs the operation again for a chunk that has counted its results.
+        void write_results(set_chunk_data const& data)
+        {
+            run(split(data.first), split(data.first + data.start),
+                std::next(dest, data.target));
+        }
+
+    private:
+        template <typename Out>
+        Out run(position const& begin, position const& end, Out out)
+        {
+            return Operation{}(first1 + begin.first, first1 + end.first,
+                first2 + begin.second, first2 + end.second, out, f, proj1,
+                proj2);
         }
     };
 
-    // Copies the results of the chunks that start with one of the iterations
-    // [*it, *it + count) from the buffer.
-    HPX_CXX_CORE_EXPORT template <typename Iter3, typename Buffer>
-    struct set_results_copy
+    // Writes the results of the chunks that start with one of the iterations
+    // [*it, *it + count) to the destination.
+    HPX_CXX_CORE_EXPORT template <typename Chunk>
+    struct write_set_results
     {
         // the chunks that have produced any elements, in order
         std::vector<set_chunk_data> const& results;
-        Buffer const* buffer;
-        Iter3 dest;
+        Chunk const& chunk;
 
         void operator()(hpx::util::counting_iterator<std::size_t> const it,
             std::size_t const count, std::size_t = 0) const
@@ -230,30 +318,43 @@ namespace hpx::parallel::detail {
                         return data.first < i;
                     });
             };
-            std::for_each(first_result(*it), first_result(*it + count),
-                [this](set_chunk_data const& data) {
-                    Buffer const* const begin = buffer + data.start;
-                    std::copy(
-                        begin, begin + data.len, std::next(dest, data.target));
-                });
+            auto const first_chunk = first_result(*it);
+            auto const last_chunk = first_result(*it + count);
+
+            if (chunk.buffer)
+            {
+                std::for_each(first_chunk, last_chunk,
+                    [this](set_chunk_data const& data) {
+                        auto const* const begin =
+                            chunk.buffer.get() + data.start;
+                        std::copy(begin, begin + data.len,
+                            std::next(chunk.dest, data.target));
+                    });
+            }
+            else if constexpr (Chunk::may_run_twice)
+            {
+                // (a copy, as the comparison may not be callable concurrently)
+                std::for_each(first_chunk, last_chunk,
+                    [operation = chunk](set_chunk_data const& data) mutable {
+                        operation.write_results(data);
+                    });
+            }
         }
     };
 
-    // The second step of the parallel set operations: copy the results of the
+    // The second step of the parallel set operations: write the results of the
     // chunks to the destination, on the executor of the first step and with its
     // parameters. It has the iterations of the first step and their size, so
-    // that it is split the same way: the cores mostly copy what they have
+    // that it is split the same way: the cores mostly write what they have
     // produced themselves, which is still in their caches.
     HPX_CXX_CORE_EXPORT template <typename Executor, typename Parameters,
-        bool Parallel, typename Iter1, typename Iter2, typename Iter3>
+        bool Parallel, typename Iter1, typename Iter2, typename Iter3,
+        typename Chunk>
     struct set_operation_results
     {
-        using buffer_type =
-            typename set_operations_buffer<Iter1, Iter2, Iter3>::type;
-
         HPX_NO_UNIQUE_ADDRESS Executor exec;
         HPX_NO_UNIQUE_ADDRESS Parameters params;
-        std::shared_ptr<buffer_type[]> buffer;
+        Chunk chunk;
         Iter1 last1;
         Iter2 last2;
         Iter3 dest;
@@ -268,22 +369,21 @@ namespace hpx::parallel::detail {
             results.reserve(std::size(chunks));
 
             std::size_t total = 0;
-            for (set_chunk_data const& chunk : chunks)
+            for (set_chunk_data const& data : chunks)
             {
-                if (chunk.len != 0 && chunk.start != set_chunk_data::in_place)
+                if (data.len != 0 && data.start != set_chunk_data::in_place)
                 {
-                    results.push_back(chunk);
+                    results.push_back(data);
                     results.back().target = total;
                 }
-                total += chunk.len;
+                total += data.len;
             }
 
             if (!results.empty())
             {
                 hpx::util::counting_iterator<std::size_t> const first(
                     std::size_t(0));
-                set_results_copy<Iter3, buffer_type> const copy_results{
-                    results, buffer.get(), dest};
+                write_set_results<Chunk> const write_results{results, chunk};
 
                 if constexpr (Parallel)
                 {
@@ -291,12 +391,12 @@ namespace hpx::parallel::detail {
                     util::foreach_partitioner<decltype(policy)>::call(policy,
                         first, count,
                         hpx::threads::detail::with_task_size(
-                            copy_results, size),
+                            write_results, size),
                         [](auto last) { return last; });
                 }
                 else
                 {
-                    copy_results(first, count);
+                    write_results(first, count);
                 }
             }
 
@@ -319,8 +419,8 @@ namespace hpx::parallel::detail {
         Proj2&& proj2)
     {
         using result_type = util::in_in_out_result<Iter1, Iter2, Iter3>;
-        using buffer_type =
-            typename set_operations_buffer<Iter1, Iter2, Iter3>::type;
+        using buffer_traits = set_operations_buffer<Iter1, Iter2, Iter3>;
+        using buffer_type = typename buffer_traits::type;
 
         // Scheduler-executor (S/R) policies copy sequentially: the parallel
         // path would instantiate index_queue_jobs_state whose D0/D1 destructors
@@ -341,22 +441,32 @@ namespace hpx::parallel::detail {
                 iteration_factors::set_operation, f, first1,
                 detail::writes(dest));
 
+        // The first use of a large buffer takes longer than running the
+        // operation twice, unless the comparison is known to be expensive (see
+        // hpx::large_task). For numbers a buffer that stays in the caches is the
+        // fastest.
+        std::size_t const max_results = Operation::max_results(len1, len2);
+        bool const run_twice = copy_in_parallel &&
+            buffer_traits::may_run_twice &&
+            size.size <= hpx::threads::task_size::nano &&
+            (!std::is_scalar_v<typename buffer_traits::value_type> ||
+                max_results > last_level_cache_size() / sizeof(buffer_type));
         std::shared_ptr<buffer_type[]> buffer(
-            new buffer_type[Operation::max_results(len1, len2)]);
+            run_twice ? nullptr : new buffer_type[max_results]);
 
         using executor_type = std::decay_t<decltype(policy.executor())>;
         using parameters_type = std::decay_t<decltype(policy.parameters())>;
+        using chunk_type = set_operation_chunk<Operation, Iter1, Iter2, Iter3,
+            std::decay_t<F>, std::decay_t<Proj1>, std::decay_t<Proj2>>;
+
+        chunk_type f1{first1, len1, first2, len2, dest, HPX_MOVE(buffer),
+            HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
+            HPX_FORWARD(Proj2, proj2)};
         set_operation_results<executor_type, parameters_type, copy_in_parallel,
-            Iter1, Iter2, Iter3>
-            f2{policy.executor(), policy.parameters(), buffer,
+            Iter1, Iter2, Iter3, chunk_type>
+            f2{policy.executor(), policy.parameters(), f1,
                 std::next(first1, len1), std::next(first2, len2), dest,
                 len1 + len2, size};
-
-        set_operation_chunk<Operation, Iter1, Iter2, Iter3, std::decay_t<F>,
-            std::decay_t<Proj1>, std::decay_t<Proj2>>
-            f1{first1, len1, first2, len2, dest, HPX_MOVE(buffer),
-                HPX_FORWARD(F, f), HPX_FORWARD(Proj1, proj1),
-                HPX_FORWARD(Proj2, proj2)};
 
         return util::partitioner<ExPolicy, result_type, set_chunk_data>::call(
             HPX_FORWARD(ExPolicy, policy),
