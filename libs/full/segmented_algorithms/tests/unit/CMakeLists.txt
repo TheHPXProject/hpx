@@ -70,6 +70,8 @@ set(tests
     partitioned_vector_replace
     partitioned_vector_replace_copy
     partitioned_vector_sort
+    partitioned_vector_set_symmetric_difference
+    partitioned_vector_set_union
 )
 
 set(partitioned_vector_inclusive_scan_PARAMETERS RUN_SERIAL)
@@ -112,6 +114,8 @@ if(NOT HPX_WITH_NETWORKING)
     partitioned_vector_merge_regressions_int
     partitioned_vector_merge_regressions_projected
     partitioned_vector_merge_regressions_records
+    partitioned_vector_set_symmetric_difference
+    partitioned_vector_set_union
   )
 endif()
 
