@@ -9,8 +9,6 @@
 //  http://www.boost.org/LICENSE_1_0.txt)
 //  ? -- this is a test.
 
-#include <hpx/config.hpp>
-
 #include "ascii_check.hpp"
 #include "function_hyper.hpp"
 

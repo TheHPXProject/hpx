@@ -11,8 +11,73 @@ on:
     types: [labeled, closed]
   issue_comment:
     types: [created]
+  workflow_run:
+    workflows: [Inspect, Check Formatting]
+    types: [completed]
 
 jobs:
+  # A pull request that fails one of the quick checks needs a new commit anyway:
+  # stop its other runs, they would only keep the runners busy.
+  cancel-after-failed-check:
+    if: |
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel the Other Runs for the Same Commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          FAILED_ID: ${{ github.event.workflow_run.id }}
+          FAILED_NAME: ${{ github.event.workflow_run.name }}
+          WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          # These come from the fork: use them as environment variables only
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_REPO_ID: ${{ github.event.workflow_run.head_repository.id }}
+          # The quick checks go on, so that one push can fix all their findings
+          KEEP: >-
+            ["Inspect", "Check Formatting", "Check Circular Dependencies",
+            "Check Modules CMakeLists"]
+        run: |
+          set -euo pipefail
+
+          # This job may have waited for a runner for a while. Since then the
+          # check may have been started again, or reopening the PR may have
+          # started a new run of it for the same commit.
+          LATEST=$(gh api \
+            "/repos/$GH_REPO/actions/workflows/$WORKFLOW_ID/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" \
+            --jq '[.workflow_runs[]
+              | select(.head_branch == env.HEAD_BRANCH
+                  and (.head_repository.id | tostring) == env.HEAD_REPO_ID)]
+              | max_by(.id) | "\(.id) \(.conclusion)"')
+          if [ "$LATEST" != "$FAILED_ID failure" ]; then
+            echo "'$FAILED_NAME' was started again, nothing to cancel."
+            exit 0
+          fi
+
+          RUN_IDS=$(gh api --paginate \
+            "/repos/$GH_REPO/actions/runs?head_sha=$HEAD_SHA&event=pull_request&per_page=100" \
+            --jq '.workflow_runs[]
+              | select(.status != "completed"
+                  and .head_branch == env.HEAD_BRANCH
+                  and (.head_repository.id | tostring) == env.HEAD_REPO_ID
+                  and (.name as $name | env.KEEP | fromjson | index($name) | not))
+              | .id')
+
+          if [ -z "$RUN_IDS" ]; then
+            echo "No active runs found to cancel."
+            exit 0
+          fi
+          echo "'$FAILED_NAME' failed, cancelling the other runs for $HEAD_SHA:"
+          for ID in $RUN_IDS; do
+            echo "Cancelling run $ID..."
+            gh run cancel "$ID" || echo "Failed to cancel run $ID (it might have already finished)"
+          done
+
   cancel-all:
     # Trigger if the PR is merged or closed (GitHub lets its runs go on), if
     # label 'cancel-ci' is added, OR if a comment contains '/cancel-ci'

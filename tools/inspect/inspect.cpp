@@ -3,7 +3,7 @@
 //  Copyright Beman Dawes 2002.
 //  Copyright Rene Rivera 2004-2006.
 //  Copyright Gennaro Prota 2006.
-//  Copyright Hartmut Kaiser 2014-2016.
+//  Copyright Hartmut Kaiser 2014-2027.
 
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0.
@@ -23,20 +23,20 @@ char const* hpx_no_inspect = "hpx-"
 //  Directories with a file name of the hpx_no_inspect value are not inspected.
 //  Files that contain the hpx_no_inspect value are not inspected.
 
-#include <hpx/config.hpp>
-#include <hpx/modules/filesystem.hpp>
-#include <hpx/modules/program_options.hpp>
-
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <list>
 #include <memory>
 #include <set>
+#include <stdexcept>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "function_hyper.hpp"
@@ -58,6 +58,7 @@ char const* hpx_no_inspect = "hpx-"
 #include "apple_macro_check.hpp"
 #include "ascii_check.hpp"
 #include "assert_macro_check.hpp"
+#include "command_line.hpp"
 #include "copyright_check.hpp"
 #include "crlf_check.hpp"
 #include "deprecated_include_check.hpp"
@@ -88,12 +89,12 @@ char const* hpx_no_inspect = "hpx-"
 #include "boost/test/included/prg_exec_monitor.hpp"
 #endif
 
-namespace fs = hpx::filesystem;
+namespace fs = std::filesystem;
 
 using namespace boost::inspect;
 
 namespace {
-    fs::path search_root = fs::initial_path();
+    fs::path search_root = fs::current_path();
     fs::path search_root_git = search_root;
     std::string search_root_commit;
     std::string search_root_blob_prefix;
@@ -445,7 +446,7 @@ namespace {
             // no point in checking doxygen xml output
             local.find("doc/xml") != 0 && local.find("doc\\xml") != 0 &&
             // ignore if tag file present
-            !hpx::filesystem::exists(pth / hpx_no_inspect);
+            !std::filesystem::exists(pth / hpx_no_inspect);
     }
 
     //  library_from_content  ----------------------------------------------------//
@@ -701,7 +702,7 @@ namespace {
                     current.rel_path != itr->rel_path)
                 {
                     out << "\n";
-                    out << itr->rel_path;
+                    out << html_encode(itr->rel_path);
                     first_sep = true;
                 }
                 if (current.library != itr->library ||
@@ -717,7 +718,9 @@ namespace {
                     else if (itr->line_number)
                         sep = "<br>&nbsp;&nbsp;&nbsp; ";
                     else
-                        sep = ", ";
+                        // the tag separates the problems, a message may
+                        // contain a comma as well
+                        sep = "<wbr>, ";
 
                     // print the message
                     if (itr->line_number)
@@ -726,13 +729,9 @@ namespace {
                         path const& full_path = itr->library;
                         string link = linelink(full_path, line);
                         out << sep << itr->msg << "(line " << link << ") ";
-                        //Since the brackets are not used in inspect besides for formatting
-                        //html_encode is unnecessary
-                        //out << sep << "(line " << link << ") " << html_encode(itr->msg);
                     }
                     else
                         out << sep << itr->msg;
-                    //else out << sep << html_encode(itr->msg);
 
                     first_sep = false;
                 }
@@ -1014,9 +1013,12 @@ void print_output(std::ostream& out, inspector_list const& inspectors);
 
 int cpp_main(int argc_param, char* argv_param[])
 {
-    using namespace hpx::program_options;
-    options_description desc_commandline(
-        "Usage: inspect [dir [dir ...]] [options]");
+    bool help = false;
+    bool text = false;
+    bool brief = false;
+    bool all = false;
+    std::string output_path("-");
+    std::string limit_text("90");
 
     bool license_ck = false;
     bool spdx_license_ck = false;
@@ -1041,123 +1043,102 @@ int cpp_main(int argc_param, char* argv_param[])
     bool deprecated_names_ck = false;
     bool module_std_include_ck = false;
 
-    // clang-format off
-    desc_commandline.add_options()
-        ("help,h", "print some command line help")
-        ("output,o", value<std::string>(),
-            "the filename to write the output to (default: stdout)")
-        ("text,t", "write a text file (default: html)")
-        ("brief,b", "write a short report only (default: comprehensive)")
-        ("limit,l", value<std::size_t>(),
-            "set limit to the length check tool (default: 90)")
+    boost::inspect::command_line options;
+    options.add_switch("help", 'h', help, "print some command line help");
+    options.add_value("output", 'o', output_path,
+        "the filename to write the output to (default: stdout)");
+    options.add_switch("text", 't', text, "write a text file (default: html)");
+    options.add_switch("brief", 'b', brief,
+        "write a short report only (default: comprehensive)");
+    options.add_value("limit", 'l', limit_text,
+        "set limit to the length check tool (default: 90)");
+    options.add_switch("license", 0, license_ck,
+        "check for Boost license violations (default: off)");
+    options.add_switch("spdx_license", 0, spdx_license_ck,
+        "check for SPDX license violations (default: off)");
+    options.add_switch("copyright", 0, copyright_ck,
+        "check for copyright violations (default: off)");
+    options.add_switch("crlf", 0, crlf_ck,
+        "check for crlf (line endings) violations (default: off)");
+    options.add_switch("end", 0, end_ck,
+        "check for missing newline at end of file violations (default: "
+        "off)");
+    options.add_switch("link", 0, link_ck,
+        "check for unlinked files violations (default: off)");
+    options.add_switch("path_name", 0, path_name_ck,
+        "check for path name violations (default: off)");
+    options.add_switch(
+        "tab", 0, tab_ck, "check for tab violations (default: off)");
+    options.add_switch("ascii", 0, ascii_ck,
+        "check for non-ascii character usage violations (default: off)");
+    options.add_switch("apple_macro", 0, apple_ck,
+        "check for apple macro violations (default: off)");
+    options.add_switch("windows_macro", 0, windows_ck,
+        "check for windows macro violations (default: off)");
+    options.add_switch("assert_macro", 0, assert_ck,
+        "check for plain assert usage violations (default: off)");
+    options.add_switch("deprecated_macro", 0, deprecated_ck,
+        "check for deprecated Boost configuration macro usage "
+        "violations (default: off)");
+    options.add_switch("minmax", 0, minmax_ck,
+        "check for minmax usage violations (default: off)");
+    options.add_switch("unnamed", 0, unnamed_ck,
+        "check for unnamed namespace usage violations (default: off)");
+    options.add_switch("whitespace", 0, whitespace_ck,
+        "check for endline whitespace violations (default: off)");
+    options.add_switch("length", 0, length_ck,
+        "check for exceeding character limit (default: off)");
+    options.add_switch("include", 0, include_ck,
+        "check for certain #include's (default: off)");
+    options.add_switch("pragma_once", 0, pragma_once_ck,
+        "check for #pragma once (default: off)");
+    options.add_switch("deprecated_include", 0, deprecated_include_ck,
+        "check for deprecated #include's (default: off)");
+    options.add_switch("deprecated_name", 0, deprecated_names_ck,
+        "check for deprecated names usage violations (default: off)");
+    options.add_switch("module_std_include", 0, module_std_include_ck,
+        "check for unguarded standard library #include's in converted "
+        "modules (default: off)");
+    options.add_switch("all", 'a', all,
+        "check for all violations (default: no checks are performed)");
 
-        ("license", value<bool>(&license_ck)->implicit_value(true)->zero_tokens(),
-            "check for Boost license violations (default: off)")
-        ("spdx_license", value<bool>(&spdx_license_ck)->implicit_value(true)->zero_tokens(),
-            "check for SPDX license violations (default: off)")
-        ("copyright", value<bool>(&copyright_ck)->implicit_value(true)->zero_tokens(),
-            "check for copyright violations (default: off)")
-        ("crlf", value<bool>(&crlf_ck)->implicit_value(true)->zero_tokens(),
-            "check for crlf (line endings) violations (default: off)")
-        ("end", value<bool>(&end_ck)->implicit_value(true)->zero_tokens(),
-            "check for missing newline at end of file violations (default: off)")
-        ("link", value<bool>(&link_ck)->implicit_value(true)->zero_tokens(),
-            "check for unlinked files violations (default: off)")
-        ("path_name", value<bool>(&path_name_ck)->implicit_value(true)->zero_tokens(),
-            "check for path name violations (default: off)")
-        ("tab", value<bool>(&tab_ck)->implicit_value(true)->zero_tokens(),
-            "check for tab violations (default: off)")
-        ("ascii", value<bool>(&ascii_ck)->implicit_value(true)->zero_tokens(),
-            "check for non-ascii character usage violations (default: off)")
-        ("apple_macro", value<bool>(&apple_ck)->implicit_value(true)->zero_tokens(),
-            "check for apple macro violations (default: off)")
-        ("windows_macro", value<bool>(&windows_ck)->implicit_value(true)->zero_tokens(),
-            "check for windows macro violations (default: off)")
-        ("assert_macro", value<bool>(&assert_ck)->implicit_value(true)->zero_tokens(),
-            "check for plain assert usage violations (default: off)")
-        ("deprecated_macro", value<bool>(&deprecated_ck)->implicit_value(true)->zero_tokens(),
-            "check for deprecated Boost configuration macro usage violations "
-            "(default: off)")
-        ("minmax", value<bool>(&minmax_ck)->implicit_value(true)->zero_tokens(),
-            "check for minmax usage violations (default: off)")
-        ("unnamed", value<bool>(&unnamed_ck)->implicit_value(true)->zero_tokens(),
-            "check for unnamed namespace usage violations (default: off)")
-        ("whitespace", value<bool>(&whitespace_ck)->implicit_value(true)->zero_tokens(),
-            "check for endline whitespace violations (default: off)")
-        ("length", value<bool>(&length_ck)->implicit_value(true)->zero_tokens(),
-            "check for exceeding character limit (default: off)")
-        ("include", value<bool>(&include_ck)->implicit_value(true)->zero_tokens(),
-            "check for certain #include's (default: off)")
-        ("pragma_once", value<bool>(&pragma_once_ck)->implicit_value(true)->zero_tokens(),
-            "check for #pragma once (default: off)")
-        ("deprecated_include",
-            value<bool>(&deprecated_include_ck)->implicit_value(true)->zero_tokens(),
-            "check for deprecated #include's (default: off)")
-        ("deprecated_name",
-            value<bool>(&deprecated_names_ck)->implicit_value(true)->zero_tokens(),
-            "check for deprecated names usage violations (default: off)")
-        ("module_std_include",
-            value<bool>(&module_std_include_ck)->implicit_value(true)->zero_tokens(),
-            "check for unguarded standard library #include's in converted "
-            "modules (default: off)")
+    std::vector<std::string> const directories = options.parse(
+        std::vector<std::string>(argv_param + 1, argv_param + argc_param));
 
-        ("all,a", "check for all violations (default: no checks are performed)")
-        ;
-    // clang-format on
-
-    positional_options_description pd;
-    pd.add("hpx:positional", -1);
-
-    options_description cmdline;
-    cmdline.add(desc_commandline);
-    cmdline.add_options()("hpx:positional",
-        value<std::vector<std::string>>()->composing(), "positional options");
-
-    variables_map vm;
-    parsed_options opts(command_line_parser(argc_param, argv_param)
-            .options(cmdline)
-            .positional(pd)
-            .style(command_line_style::unix_style)
-            .run());
-    store(opts, vm);
-    notify(vm);
-
-    std::size_t limit;
-
-    if (vm.count("limit"))
+    if (help)
     {
-        limit = vm["limit"].as<std::size_t>();
-    }
-    else
-    {
-        limit = 90;
-    }
-
-    if (vm.count("help"))
-    {
-        std::clog << desc_commandline << std::endl;
+        std::clog << "Usage: inspect [dir [dir ...]] [options]:\n";
+        options.print(std::clog);
         return 0;
     }
 
+    std::size_t limit = 0;
+    char const* const limit_end = limit_text.data() + limit_text.size();
+    auto const parsed = std::from_chars(limit_text.data(), limit_end, limit);
+    if (parsed.ec != std::errc() || parsed.ptr != limit_end)
+    {
+        throw std::invalid_argument(
+            "the option '--limit' needs a number, not '" + limit_text + "'");
+    }
+
     std::vector<fs::path> search_roots;
-    if (vm.count("hpx:positional"))
+    for (std::string const& directory : directories)
     {
-        for (auto const& s :
-            vm["hpx:positional"].as<std::vector<std::string>>())
-            search_roots.push_back(fs::canonical(s, fs::initial_path()));
+        // relative to the current directory
+        search_roots.push_back(fs::canonical(directory));
     }
-    else
+    if (search_roots.empty())
     {
-        search_roots.push_back(fs::canonical(fs::initial_path()));
+        search_roots.push_back(fs::canonical(fs::current_path()));
     }
 
-    if (vm.count("text"))
+    if (text)
+    {
         display_format = display_text;
-
-    if (vm.count("text"))
         display_mode = display_brief;
+    }
 
-    if (vm.count("all"))
+    if (all)
     {
         license_ck = true;
         spdx_license_ck = true;
@@ -1182,10 +1163,6 @@ int cpp_main(int argc_param, char* argv_param[])
         deprecated_names_ck = true;
         module_std_include_ck = true;
     }
-
-    std::string output_path("-");
-    if (vm.count("output"))
-        output_path = vm["output"].as<std::string>();
 
     // since this is in its own block; reporting will happen
     // automatically, from each registered inspector, when
@@ -1444,4 +1421,5 @@ int main(int argc, char* argv[])
     {
         std::cerr << "caught unknown exception\n";
     }
+    return 1;
 }

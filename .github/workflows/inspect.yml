@@ -25,8 +25,11 @@ jobs:
         steps:
             - uses: actions/checkout@v7
 
-            - name: Test Inspect JUnit converter
-              run: python3 tools/inspect/test_inspect_to_junit.py
+            - name: Test the scripts that convert the report
+              shell: bash
+              run: |
+                  python3 tools/inspect/test_inspect_to_junit.py
+                  python3 tools/inspect/test_inspect_to_summary.py
 
             - name: Setup HPX workspace
               shell: bash
@@ -34,76 +37,46 @@ jobs:
                   mkdir -p /hpx/source /hpx/build
                   cp -r $GITHUB_WORKSPACE/. /hpx/source/
 
-            - name: Configure (Running CMake)
-              shell: bash
-              timeout-minutes: 30
-              working-directory: /hpx/build
-              run: |
-                  cmake --version
-
-                  cmake \
-                    /hpx/source \
-                    -G "Ninja" \
-                    -DCMAKE_BUILD_TYPE=Debug \
-                    -DHPX_WITH_MALLOC=system \
-                    -DHPX_WITH_FETCH_ASIO=Off \
-                    -DHPX_WITH_GIT_COMMIT=${{ github.sha }} \
-                    -DHPX_WITH_GIT_BRANCH="${{ github.ref_name }}" \
-                    -DHPX_WITH_GIT_TAG="${{ github.ref_type == 'tag' && github.ref_name || '' }}" \
-                    -DHPX_WITH_TOOLS=On \
-                    -DCMAKE_CXX_FLAGS="-fcolor-diagnostics" \
-                    -DHPX_WITH_TESTS_HEADERS=On \
-                    -DHPX_WITH_COMPILER_WARNINGS=On \
-                    -DHPX_WITH_COMPILER_WARNINGS_AS_ERRORS=On \
-                    -DHPX_WITH_DEPRECATION_WARNINGS=On \
-                    -DCMAKE_CXX_CLANG_TIDY=clang-tidy-20 \
-                    -DHPX_WITH_THREAD_LOCAL_STORAGE=On \
-                    -DHPX_WITH_STACKTRACES_STATIC_SYMBOLS=On \
-                    -DHPX_WITH_STACKTRACES_DEMANGLE_SYMBOLS=Off \
-                    -DHPX_WITH_TESTS_DEBUG_LOG=On \
-                    -DHPX_WITH_TESTS_DEBUG_LOG_DESTINATION=/hpx/build/debug-log.txt \
-                    -DHPX_WITH_SPINLOCK_DEADLOCK_DETECTION=On \
-                    -DHPX_WITH_CHECK_MODULE_DEPENDENCIES=On \
-                    -DHPX_LOGGING_WITH_SEPARATE_DESTINATIONS=Off \
-                    -DHPX_WITH_THREAD_DEBUG_INFO=On \
-                    -DHPX_COMMAND_LINE_HANDLING_WITH_JSON_CONFIGURATION_FILES=On \
-                    -DHPX_WITH_FETCH_JSON=On \
-                    -DCMAKE_EXPORT_COMPILE_COMMANDS=On \
-                    -DHPX_WITH_DOCUMENTATION=Off \
-                    -DHPX_WITH_TESTS_COMMAND_LINE=--hpx:queuing=local-workrequesting-fifo \
-                    -DHPX_WITH_TESTS_MAX_THREADS_PER_LOCALITY=2
-
+            # inspect doesn't depend on HPX, there is no need to configure HPX
             - name: Building Inspect Tool
               shell: bash
-              working-directory: /hpx/build
+              timeout-minutes: 10
               run: |
-                ninja -j$(nproc) tools.inspect
+                  cmake --version
+                  cmake -S /hpx/source/tools/inspect -B /hpx/build -G Ninja \
+                    -DCMAKE_BUILD_TYPE=Release \
+                    -DCMAKE_CXX_FLAGS="-fcolor-diagnostics -Wall -Wextra -Werror"
+                  cmake --build /hpx/build
 
             - name: Running Inspect Tool
               shell: bash
+              timeout-minutes: 20
               working-directory: /hpx/build
               run: |
-                ./bin/inspect --all --output=./hpx_inspect_report.html /hpx/source
+                  ./inspect --all --output=./hpx_inspect_report.html /hpx/source
 
-            - name: Convert inspect HTML output to XML
+            # the problems appear on the page of the workflow run and at the
+            # lines of the pull request
+            - name: Show the problems
               if: always()
               shell: bash
               working-directory: /hpx/build
               run: |
-                mkdir -p /report
-                /hpx/source/tools/inspect/inspect_to_junit.py \
-                    ./hpx_inspect_report.html \
-                    /report/hpx_inspect.xml
-            
+                  if [ -f ./hpx_inspect_report.html ]; then
+                    python3 /hpx/source/tools/inspect/inspect_to_summary.py \
+                      ./hpx_inspect_report.html
+                  fi
+
+            # not zipped, so that the browser can show the report
             - name: Upload inspect report
               if: always()
               uses: actions/upload-artifact@v7
               with:
-                name: hpx-inspect-report
                 path: /hpx/build/hpx_inspect_report.html
+                archive: false
 
             - name: Upload inspect binary
               uses: actions/upload-artifact@v7
               with:
                 name: inspect-binary
-                path: /hpx/build/bin/inspect
+                path: /hpx/build/inspect

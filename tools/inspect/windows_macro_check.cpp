@@ -6,16 +6,13 @@
 //  (See accompanying file LICENSE_1_0.txt or copy at
 //  http://www.boost.org/LICENSE_1_0.txt)
 
-#include <hpx/config.hpp>
-#include <hpx/modules/filesystem.hpp>
-
+#include "windows_macro_check.hpp"
 #include <functional>
 #include <string>
 #include "boost/regex.hpp"
 #include "function_hyper.hpp"
-#include "windows_macro_check.hpp"
 
-namespace fs = hpx::filesystem;
+namespace fs = std::filesystem;
 
 namespace {
     // Names the Windows SDK headers (windef.h, minwindef.h, winnt.h,
