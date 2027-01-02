@@ -116,8 +116,8 @@ void test_merge_move_policy_async(ExPolicy policy)
 
 int hpx_main()
 {
-    if constexpr (std::forward_iterator<std::move_iterator<
-                      std::vector<std::string>::iterator>>)
+    if constexpr (std::forward_iterator<
+                      std::move_iterator<std::vector<std::string>::iterator>>)
     {
         test_merge_move(
             [](auto first1, auto last1, auto first2, auto last2, auto dest) {
