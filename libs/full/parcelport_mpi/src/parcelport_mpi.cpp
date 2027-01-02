@@ -266,7 +266,8 @@ namespace hpx::parcelset {
             // Stop the handling of connections.
             void do_stop()
             {
-                while (do_background_work(0, parcelport_background_mode::all))
+                while (do_background_work(0, parcelport_background_mode::all) ||
+                    receiver_.drain_work())
                 {
                     // The peer may be waiting here as well, for the rest of a
                     // message this locality has given up on.

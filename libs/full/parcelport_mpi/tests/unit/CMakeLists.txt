@@ -8,11 +8,16 @@ if(NOT HPX_WITH_NETWORKING)
   return()
 endif()
 
-set(tests abandoned_sends send_immediate_reuse tag_provider)
+set(tests abandoned_sends receiver_fast_path send_immediate_reuse tag_provider)
 
 set(abandoned_sends_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 1 PARCELPORTS
                                mpi
 )
+
+set(receiver_fast_path_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 4
+                                  PARCELPORTS mpi
+)
+set(receiver_fast_path_ARGS --hpx:ini=hpx.parcel.mpi.sendimm!=1)
 
 set(send_immediate_reuse_PARAMETERS LOCALITIES 3 THREADS_PER_LOCALITY 2
                                     PARCELPORTS mpi
@@ -41,6 +46,17 @@ foreach(test ${tests})
     ARGS ${${test}_ARGS}
   )
 endforeach()
+
+# exercise receiver_fast_path with max_header_receives=1 and ack_handshake=1
+add_hpx_unit_test(
+  "modules.parcelport_mpi" receiver_fast_path_single_slot
+  EXECUTABLE receiver_fast_path
+  PSEUDO_DEPS_NAME receiver_fast_path ${receiver_fast_path_PARAMETERS}
+  RUN_SERIAL
+  ARGS --hpx:ini=hpx.parcel.mpi.sendimm!=1
+       --hpx:ini=hpx.parcel.mpi.max_header_receives!=1
+       --hpx:ini=hpx.parcel.mpi.ack_handshake!=1
+)
 
 # and with the acknowledgment handshakes
 add_hpx_unit_test(
