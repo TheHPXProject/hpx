@@ -38,6 +38,7 @@ if(HPX_WITH_DATAPAR)
       find_datapar
       find_if_kernel_datapar
       find_kernel_datapar
+      find_first_of_short_needles_datapar
       find_last_datapar
       findend_datapar
       findfirstof_datapar

@@ -43,10 +43,14 @@ if(HPX_WITH_DATAPAR)
     benchmarks
     benchmark_copy_if
     benchmark_search
+    benchmark_find_first_of
     benchmark_search_n
     benchmark_lexicographical_compare
     benchmark_is_sorted
     benchmark_datapar_algorithms
+  )
+  set(benchmark_find_first_of_PARAMETERS THREADS_PER_LOCALITY 1 ARGS
+                                         --max-size=128 --iterations=1
   )
   # only to see that it runs (the driver is benchmark_datapar_algorithms.hpp,
   # which other libraries use with their executors as well)
