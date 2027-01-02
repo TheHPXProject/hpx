@@ -177,6 +177,8 @@ namespace hpx::threads {
                 return "local-workrequesting-lifo";
             case resource::scheduling_policy::local_workrequesting_mc:
                 return "local-workrequesting-mc";
+            case resource::scheduling_policy::local_workrequesting_tuned_fifo:
+                return "local-workrequesting-tuned-fifo";
             case resource::scheduling_policy::static_:
                 return "static";
             case resource::scheduling_policy::static_priority:
@@ -213,7 +215,7 @@ namespace hpx::threads {
         }
 
         // The name of a pool's section of the idle tuning table,
-        // hpx.idle_tuning.<scheduler>.<tuner>. For the tuned scheduler the
+        // hpx.idle_tuning.<scheduler>.<tuner>. For the tuned schedulers the
         // tuner is the part of hpx.scheduler_tuner that decides idle
         // settings: adaptive-spin if it is listed, otherwise static (the
         // other parts don't change what the idle settings should be); "none"
@@ -226,14 +228,16 @@ namespace hpx::threads {
             if (scheduler == nullptr)
                 return {};
 
-            std::string tuner("none");
-            if (policy ==
-                resource::scheduling_policy::local_priority_tuned_fifo)
-            {
-                tuner = policies::idle_tuning_tuner(
+            bool const tuned = policy ==
+                    resource::scheduling_policy::local_priority_tuned_fifo ||
+                policy ==
+                    resource::scheduling_policy::
+                        local_workrequesting_tuned_fifo;
+            std::string const tuner = tuned ?
+                policies::idle_tuning_tuner(
                     hpx::util::get_entry_as<std::string>(
-                        cfg, "hpx.scheduler_tuner", "static"));
-            }
+                        cfg, "hpx.scheduler_tuner", "static")) :
+                std::string("none");
             return std::string("hpx.idle_tuning.") + scheduler + "." + tuner;
         }
 
@@ -1244,6 +1248,11 @@ namespace hpx::threads {
 
             case resource::scheduling_policy::local_workrequesting_mc:
                 create_scheduler_local_workrequesting_mc(
+                    thread_pool_init, thread_queue_init, numa_sensitive);
+                break;
+
+            case resource::scheduling_policy::local_workrequesting_tuned_fifo:
+                create_scheduler_local_workrequesting_tuned_fifo(
                     thread_pool_init, thread_queue_init, numa_sensitive);
                 break;
 

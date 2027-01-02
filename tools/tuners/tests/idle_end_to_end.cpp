@@ -16,6 +16,7 @@
 //
 // HPX_TUNE_EXECUTABLE and HPX_TUNE_TEST_DIRECTORY are set by CMake.
 
+#include <hpx/config.hpp>
 #include <hpx/modules/format.hpp>
 #include <hpx/modules/testing.hpp>
 #include <hpx/modules/threading_base.hpp>
@@ -320,6 +321,64 @@ int main()
         "max_idle_backoff_time = 3000\n");
     steps.add("13: a legacy none row for the tuned scheduler, not checked",
         run_check(legacy_none) == 0);
+
+#if defined(HPX_HAVE_WORK_REQUESTING_SCHEDULERS)
+    // 14: the tuned work-requesting scheduler without a tuner gets the
+    // runtime's default tuner as well, never "none", and its rows are checked
+    // with its pools
+    std::string const wr_default =
+        directory + "/idle_e2e_workrequesting_default_tuner.ini";
+    steps.add("14: the tuned work-requesting scheduler without a tuner, "
+              "written",
+        run_tool("--idle --repeats 3 --idle-runs 0 --configuration "
+                 "local-workrequesting-tuned-fifo --output " +
+            in_quotes(wr_default)) == 0);
+    std::string const wr_default_text = read_file(wr_default);
+    steps.add("14: the row of the runtime's default tuner",
+        wr_default_text.find(hpx::util::format(
+            "[hpx.idle_tuning.local-workrequesting-tuned-fifo.{}]",
+            expected_tuner)) != std::string::npos &&
+            wr_default_text.find("local-workrequesting-tuned-fifo.none") ==
+                std::string::npos);
+    // --check also passes a row it skips, so the report has to show that the
+    // row was compared with what the scheduler's pool read back
+    std::string const wr_report =
+        directory + "/idle_e2e_workrequesting_checked.json";
+    steps.add("14: the tuned work-requesting scheduler's rows, checked",
+        run_check(wr_default, " --report " + in_quotes(wr_report)) == 0);
+    steps.add("14: the check compared the row with the scheduler's pool",
+        read_file(wr_report).find(hpx::util::format(
+            "local-workrequesting-tuned-fifo.{}, pool default of",
+            expected_tuner)) != std::string::npos);
+
+    // the children run with another longest step than the row says: the check
+    // has to fail, on that value
+    std::string const wr_fail_report =
+        directory + "/idle_e2e_workrequesting_must_fail.json";
+    steps.add("14: another value than the file says, the check fails",
+        run_check(wr_default,
+            hpx::util::format(" --check-ini=hpx.idle_tuning."
+                              "local-workrequesting-tuned-fifo.{}."
+                              "max_idle_backoff_time=12345 --report ",
+                expected_tuner) +
+                in_quotes(wr_fail_report)) != 0);
+    steps.add("14: the failure names the value",
+        read_file(wr_fail_report)
+                .find("max_idle_backoff_time 12345, the row for any size "
+                      "says") != std::string::npos);
+
+    // 15: the tuned work-requesting scheduler with a tuner named
+    std::string const wr_static =
+        directory + "/idle_e2e_workrequesting_static.ini";
+    steps.add("15: the tuned work-requesting scheduler with a tuner, written",
+        run_tool("--idle --repeats 3 --idle-runs 0 --configuration "
+                 "local-workrequesting-tuned-fifo:static --output " +
+            in_quotes(wr_static)) == 0);
+    steps.add("15: the row of that tuner",
+        read_file(wr_static).find(
+            "[hpx.idle_tuning.local-workrequesting-tuned-fifo.static]") !=
+            std::string::npos);
+#endif
 
     steps.summarize();
     return hpx::util::report_errors();
