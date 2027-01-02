@@ -37,17 +37,25 @@ namespace hpx::lcos::local {
         }
 
         /// \brief Check if the event has occurred.
+        ///
+        /// \returns true if the event has occurred and set() has finished
+        ///          notifying waiters and released the internal lock; may
+        ///          return false while set() is completing notification or
+        ///          under lock contention from other callers.
         bool occurred() const noexcept
         {
-            return event_.load(std::memory_order_acquire);
+            if (!event_.load(std::memory_order_acquire))
+            {
+                return false;
+            }
+
+            std::unique_lock<mutex_type> l(mtx_, std::try_to_lock);
+            return l.owns_lock() && event_.load(std::memory_order_acquire);
         }
 
         /// \brief Wait for the event to occur.
         void wait()
         {
-            if (event_.load(std::memory_order_acquire))
-                return;
-
             std::unique_lock<mutex_type> l(mtx_);
             wait_locked(l);
         }
@@ -55,9 +63,8 @@ namespace hpx::lcos::local {
         /// \brief Release all threads waiting on this semaphore.
         void set()
         {
-            event_.store(true, std::memory_order_release);
-
             std::unique_lock<mutex_type> l(mtx_);
+            event_.store(true, std::memory_order_release);
 
             // 26115: Failing to release lock 'this->mtx_.data_'
 #if defined(HPX_MSVC)
@@ -96,7 +103,7 @@ namespace hpx::lcos::local {
             cond_.notify_all(HPX_MOVE(l));
         }
 
-        mutex_type mtx_;    ///< This mutex protects the queue.
+        mutable mutex_type mtx_;    ///< This mutex protects the queue.
         local::detail::condition_variable cond_;
 
         std::atomic<bool> event_;
