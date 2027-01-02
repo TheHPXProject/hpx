@@ -763,8 +763,8 @@ namespace hpx {
         // clang-format off
             requires (
                 hpx::is_execution_policy_v<ExPolicy> &&
-                hpx::traits::is_iterator_v<FwdIter1> &&
-                hpx::traits::is_iterator_v<FwdIter2> &&
+                std::forward_iterator<FwdIter1> &&
+                std::forward_iterator<FwdIter2> &&
                 hpx::is_invocable_v<Pred,
                     typename std::iterator_traits<FwdIter1>::value_type,
                     typename std::iterator_traits<FwdIter2>::value_type
@@ -788,8 +788,8 @@ namespace hpx {
         // clang-format off
             requires (
                 hpx::is_execution_policy_v<ExPolicy> &&
-                hpx::traits::is_iterator_v<FwdIter1> &&
-                hpx::traits::is_iterator_v<FwdIter2>
+                std::forward_iterator<FwdIter1> &&
+                std::forward_iterator<FwdIter2>
             )
         // clang-format on
         static decltype(auto) invoke_default(ExPolicy&& policy, FwdIter1 first1,
@@ -811,8 +811,8 @@ namespace hpx {
         // clang-format off
             requires (
                 hpx::is_execution_policy_v<ExPolicy> &&
-                hpx::traits::is_iterator_v<FwdIter1> &&
-                hpx::traits::is_iterator_v<FwdIter2> &&
+                std::forward_iterator<FwdIter1> &&
+                std::forward_iterator<FwdIter2> &&
                 hpx::is_invocable_v<Pred,
                     typename std::iterator_traits<FwdIter1>::value_type,
                     typename std::iterator_traits<FwdIter2>::value_type
@@ -836,8 +836,8 @@ namespace hpx {
         // clang-format off
             requires (
                 hpx::is_execution_policy_v<ExPolicy> &&
-                hpx::traits::is_iterator_v<FwdIter1> &&
-                hpx::traits::is_iterator_v<FwdIter2>
+                std::forward_iterator<FwdIter1> &&
+                std::forward_iterator<FwdIter2>
             )
         // clang-format on
         static decltype(auto) invoke_default(
@@ -856,8 +856,8 @@ namespace hpx {
         template <typename FwdIter1, typename FwdIter2, typename Pred>
         // clang-format off
             requires (
-                hpx::traits::is_iterator_v<FwdIter1> &&
-                hpx::traits::is_iterator_v<FwdIter2> &&
+                std::forward_iterator<FwdIter1> &&
+                std::forward_iterator<FwdIter2> &&
                 hpx::is_invocable_v<Pred,
                     typename std::iterator_traits<FwdIter1>::value_type,
                     typename std::iterator_traits<FwdIter2>::value_type
@@ -880,8 +880,8 @@ namespace hpx {
         template <typename FwdIter1, typename FwdIter2>
         // clang-format off
             requires (
-                hpx::traits::is_iterator_v<FwdIter1> &&
-                hpx::traits::is_iterator_v<FwdIter2>
+                std::forward_iterator<FwdIter1> &&
+                std::forward_iterator<FwdIter2>
             )
         // clang-format on
         static bool invoke_default(
@@ -901,8 +901,8 @@ namespace hpx {
         template <typename FwdIter1, typename FwdIter2, typename Pred>
         // clang-format off
            requires (
-                hpx::traits::is_iterator_v<FwdIter1> &&
-                hpx::traits::is_iterator_v<FwdIter2> &&
+                std::forward_iterator<FwdIter1> &&
+                std::forward_iterator<FwdIter2> &&
                 hpx::is_invocable_v<Pred,
                     typename std::iterator_traits<FwdIter1>::value_type,
                     typename std::iterator_traits<FwdIter2>::value_type
@@ -924,8 +924,8 @@ namespace hpx {
         template <typename FwdIter1, typename FwdIter2>
         // clang-format off
             requires (
-                hpx::traits::is_iterator_v<FwdIter1> &&
-                hpx::traits::is_iterator_v<FwdIter2>
+                std::forward_iterator<FwdIter1> &&
+                std::forward_iterator<FwdIter2>
             )
         // clang-format on
         static bool invoke_default(

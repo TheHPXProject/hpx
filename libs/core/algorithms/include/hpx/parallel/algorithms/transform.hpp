@@ -994,8 +994,11 @@ namespace hpx {
         template <typename FwdIter1, typename FwdIter2, typename F>
         // clang-format off
             requires (
-                hpx::traits::is_iterator_v<FwdIter1> &&
-                hpx::traits::is_iterator_v<FwdIter2>
+                std::input_iterator<FwdIter1> &&
+                (std::forward_iterator<FwdIter2> ||
+                    std::output_iterator<FwdIter2,
+                        std::invoke_result_t<F&,
+                            hpx::traits::iter_reference_t<FwdIter1>>>)
             )
         // clang-format on
         static FwdIter2 invoke_default(
@@ -1016,8 +1019,12 @@ namespace hpx {
         // clang-format off
             requires (
                 hpx::is_execution_policy_v<ExPolicy> &&
-                hpx::traits::is_iterator_v<FwdIter1> &&
-                hpx::traits::is_iterator_v<FwdIter2>
+                std::forward_iterator<FwdIter1> &&
+                (std::forward_iterator<FwdIter2> ||
+                    (hpx::is_sequenced_execution_policy_v<ExPolicy> &&
+                        std::output_iterator<FwdIter2,
+                            std::invoke_result_t<F&,
+                                hpx::traits::iter_reference_t<FwdIter1>>>))
             )
         // clang-format on
         static decltype(auto) invoke_default(ExPolicy&& policy, FwdIter1 first,
@@ -1036,9 +1043,15 @@ namespace hpx {
         template <typename FwdIter1, typename FwdIter2, typename FwdIter3,
             typename F>
         // clang-format off
-            requires(hpx::traits::is_iterator_v<FwdIter1> &&
-                hpx::traits::is_iterator_v<FwdIter2> &&
-                hpx::traits::is_iterator_v<FwdIter3>)
+            requires (
+                std::input_iterator<FwdIter1> &&
+                std::input_iterator<FwdIter2> &&
+                (std::forward_iterator<FwdIter3> ||
+                    std::output_iterator<FwdIter3,
+                        std::invoke_result_t<F&,
+                            hpx::traits::iter_reference_t<FwdIter1>,
+                            hpx::traits::iter_reference_t<FwdIter2>>>)
+            )
         // clang-format on
         static FwdIter3 invoke_default(FwdIter1 first1, FwdIter1 last1,
             FwdIter2 first2, FwdIter3 dest, F f)
@@ -1062,17 +1075,22 @@ namespace hpx {
         // clang-format off
             requires (
                 hpx::is_execution_policy_v<ExPolicy> &&
-                hpx::traits::is_iterator_v<FwdIter1> &&
-                hpx::traits::is_iterator_v<FwdIter2> &&
-                hpx::traits::is_iterator_v<FwdIter3>
+                std::forward_iterator<FwdIter1> &&
+                std::forward_iterator<FwdIter2> &&
+                (std::forward_iterator<FwdIter3> ||
+                    (hpx::is_sequenced_execution_policy_v<ExPolicy> &&
+                        std::output_iterator<FwdIter3,
+                            std::invoke_result_t<F&,
+                                hpx::traits::iter_reference_t<FwdIter1>,
+                                hpx::traits::iter_reference_t<FwdIter2>>>))
             )
         // clang-format on
         static decltype(auto) invoke_default(ExPolicy&& policy, FwdIter1 first1,
             FwdIter1 last1, FwdIter2 first2, FwdIter3 dest, F f)
         {
-            static_assert(
-                std::input_iterator<FwdIter1> && std::input_iterator<FwdIter2>,
-                "Requires at least input iterator.");
+            static_assert(std::forward_iterator<FwdIter1> &&
+                    std::forward_iterator<FwdIter2>,
+                "Requires at least forward iterator.");
 
             using proj_id = hpx::identity;
             using result_type = hpx::parallel::util::in_in_out_result<FwdIter1,
