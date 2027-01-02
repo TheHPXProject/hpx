@@ -64,12 +64,53 @@ else()
           "${FETCHCONTENT_BASE_DIR}/hwloc_installed"
       )
       if(NOT Hwloc_BUILD_INSTALLED)
-        execute_process(
-          COMMAND
-            sh -c
-            "cd ${FETCHCONTENT_BASE_DIR}/hwloc-src && ./configure --prefix=${HPX_HWLOC_BUILD_DIR_INSTALLATION_PATH} && make -j && make install"
-          RESULT_VARIABLE _hwloc_build_result
-        )
+        if("${CMAKE_SYSTEM_NAME}" STREQUAL "iOS")
+          if("${CMAKE_OSX_SYSROOT}" MATCHES "[Ii][Pp]hone[Ss]imulator")
+            set(_hwloc_ios_version_flag "-mios-simulator-version-min")
+          else()
+            set(_hwloc_ios_version_flag "-miphoneos-version-min")
+          endif()
+          if(IS_DIRECTORY "${CMAKE_OSX_SYSROOT}")
+            set(_hwloc_sysroot "${CMAKE_OSX_SYSROOT}")
+          else()
+            execute_process(
+              COMMAND xcrun --sdk ${CMAKE_OSX_SYSROOT} --show-sdk-path
+              OUTPUT_VARIABLE _hwloc_sysroot
+              OUTPUT_STRIP_TRAILING_WHITESPACE
+              RESULT_VARIABLE _xcrun_result
+            )
+            if(NOT _xcrun_result EQUAL 0)
+              hpx_error(
+                "Failed to resolve iOS SDK path for '${CMAKE_OSX_SYSROOT}' using xcrun (${_xcrun_result})"
+              )
+            endif()
+          endif()
+          if("${CMAKE_OSX_ARCHITECTURES}" STREQUAL "arm64")
+            set(_hwloc_host "aarch64-apple-darwin")
+          elseif("${CMAKE_OSX_ARCHITECTURES}" STREQUAL "x86_64")
+            set(_hwloc_host "x86_64-apple-darwin")
+          else()
+            hpx_error(
+              "Unsupported CMAKE_OSX_ARCHITECTURES '${CMAKE_OSX_ARCHITECTURES}' for fetched hwloc on iOS"
+            )
+          endif()
+          set(_hwloc_configure_cmd
+              "cd ${FETCHCONTENT_BASE_DIR}/hwloc-src && ./configure --host=${_hwloc_host} --prefix=${HPX_HWLOC_BUILD_DIR_INSTALLATION_PATH} --disable-shared --enable-static --disable-libxml2 CC=\"${CMAKE_C_COMPILER}\" CFLAGS=\"-arch ${CMAKE_OSX_ARCHITECTURES} ${_hwloc_ios_version_flag}=${CMAKE_OSX_DEPLOYMENT_TARGET}\" && make -j && make install"
+          )
+          execute_process(
+            COMMAND ${CMAKE_COMMAND} -E env "SDKROOT=${_hwloc_sysroot}" sh -c
+                    "${_hwloc_configure_cmd}"
+            RESULT_VARIABLE _hwloc_build_result
+          )
+        else()
+          set(_hwloc_configure_cmd
+              "cd ${FETCHCONTENT_BASE_DIR}/hwloc-src && ./configure --prefix=${HPX_HWLOC_BUILD_DIR_INSTALLATION_PATH} && make -j && make install"
+          )
+          execute_process(
+            COMMAND sh -c "${_hwloc_configure_cmd}"
+            RESULT_VARIABLE _hwloc_build_result
+          )
+        endif()
         if(NOT _hwloc_build_result EQUAL 0)
           hpx_error(
             "Building the fetched hwloc failed (${_hwloc_build_result}), see the hwloc output above"
@@ -90,7 +131,12 @@ else()
         ${HWLOC_ROOT}/include
         CACHE INTERNAL ""
     )
-    if(APPLE)
+    if("${CMAKE_SYSTEM_NAME}" STREQUAL "iOS")
+      set(Hwloc_LIBRARY
+          ${HWLOC_ROOT}/lib/libhwloc.a
+          CACHE INTERNAL ""
+      )
+    elseif(APPLE)
       set(Hwloc_LIBRARY
           ${HWLOC_ROOT}/lib/libhwloc.dylib
           CACHE INTERNAL ""
