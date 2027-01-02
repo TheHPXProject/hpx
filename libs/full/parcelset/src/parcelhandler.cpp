@@ -698,6 +698,10 @@ namespace hpx::parcelset {
             if (it->first.first == dest)
             {
                 removed.push_back(HPX_MOVE(it->second));
+                if (removed.back())
+                {
+                    std::erase(active_handlers_, removed.back());
+                }
                 it = handlers_.erase(it);
             }
             else
@@ -904,23 +908,20 @@ namespace hpx::parcelset {
         {
             std::unique_lock<mutex_type> l(handlers_mtx_, std::try_to_lock);
 
-            if (l.owns_lock() && !handlers_.empty())
+            if (l.owns_lock() && !active_handlers_.empty())
             {
                 using parcelset::policies::message_handler;
                 constexpr message_handler::flush_mode flush_mode =
                     message_handler::flush_mode_background_work;
 
-                message_handler_map handlers = handlers_;
+                auto handlers = active_handlers_;
                 unlock_guard<std::unique_lock<mutex_type>> ul(l);
 
-                for (auto& handler : handlers | std::views::values)
+                for (auto const& handler : handlers)
                 {
-                    if (handler)
-                    {
-                        did_some_work =
-                            handler->flush(flush_mode, stop_buffering) ||
-                            did_some_work;
-                    }
+                    did_some_work =
+                        handler->flush(flush_mode, stop_buffering) ||
+                        did_some_work;
                 }
 
                 // a handler removed meanwhile is released here, before the
@@ -971,9 +972,11 @@ namespace hpx::parcelset {
 
         // Release all message handlers after unlocking, see remove_handler.
         message_handler_map handlers;
+        std::vector<std::shared_ptr<policies::message_handler>> active_handlers;
         {
             std::scoped_lock<mutex_type> l(handlers_mtx_);
             handlers.swap(handlers_);
+            active_handlers.swap(active_handlers_);
         }
     }
 
@@ -1930,8 +1933,20 @@ namespace hpx::parcelset {
                 return nullptr;    // no message handler available
             }
 
+            // Reserve first: if push_back threw after the emplace, background
+            // work would never flush this handler.
+            // Double the capacity to avoid a reallocation for every handler.
+            if (active_handlers_.size() == active_handlers_.capacity())
+            {
+                active_handlers_.reserve(
+                    (std::max) (std::size_t(8), 2 * active_handlers_.size()));
+            }
             std::pair<message_handler_map::iterator, bool> const r =
                 handlers_.emplace(handler_key_type(loc, action), p);
+            if (r.second)
+            {
+                active_handlers_.push_back(p);
+            }
 
             l.unlock();
             if (!r.second)
