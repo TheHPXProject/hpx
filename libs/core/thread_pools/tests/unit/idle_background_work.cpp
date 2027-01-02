@@ -7,8 +7,9 @@
 // An idle worker with background work (a parcelport poller) must not spin
 // through the backoff as the sentinel without running the background work:
 // it returns to the scheduling loop as the sentinel instead, so the background
-// work keeps polling while the worker is idle. The idle period is still counted
-// for a tuner once the worker finds work.
+// work keeps polling while the worker is idle. The backoff periods it stays
+// awake through are counted for a tuner, and the period that ends when the
+// worker finds work is counted in the step its idle time ends in.
 
 #include <hpx/config.hpp>
 #include <hpx/init.hpp>
@@ -101,8 +102,9 @@ namespace {
 }    // namespace
 
 // The only worker is idle while this thread is suspended, as the sentinel that
-// polls its background work. Its idle periods are counted once each, and those
-// longer than all backoff steps together in the last step.
+// polls its background work. The periods it stays awake through are counted as
+// they complete, and the idle period ends in the last step when it is longer
+// than all backoff steps together.
 int tuned_main()
 {
     auto* scheduler = hpx::threads::get_self_id_data()->get_scheduler_base();
@@ -141,7 +143,9 @@ int tuned_main()
         hpx::this_thread::suspend(std::chrono::milliseconds(10));
     }
     HPX_TEST_LT(std::uint32_t(0), long_sentinel_periods.load());
-    HPX_TEST_EQ(sentinel_periods.load(), sentinel_found_work.load());
+    // The long idle before the work arrived took several backoff periods,
+    // which were counted before the one in which the work was found.
+    HPX_TEST_LT(sentinel_found_work.load(), sentinel_periods.load());
 
     return hpx::local::finalize();
 }

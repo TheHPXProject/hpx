@@ -413,8 +413,8 @@ namespace hpx::threads::policies {
         //
         // A sentinel that polls its background work in the rounds is counted
         // here in both modes, as a sentinel that found work, by the time it
-        // was idle: its steps don't last their periods, so their number says
-        // nothing about the time.
+        // was idle. The periods it stayed awake through before are counted
+        // as they completed (see report_polling_sentinel_periods).
         //
         // Without a tuner (fixed rules) this is empty.
         void on_found_work([[maybe_unused]] std::size_t const num_thread,
@@ -434,6 +434,10 @@ namespace hpx::threads::policies {
                     if (auto const idle_us =
                             this->polling_sentinel_idle_time(num_thread))
                     {
+                        // Report the periods that completed before the work
+                        // arrived, then the period the work ended.
+                        this->report_polling_sentinel_periods(
+                            num_thread, rules_);
                         rules_.on_sentinel(num_thread,
                             rules_.step_of_idle_time(num_thread, *idle_us),
                             true);

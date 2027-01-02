@@ -124,6 +124,12 @@ namespace hpx::threads::detail {
         background_work& operator=(background_work const&) = delete;
         background_work& operator=(background_work&&) = delete;
 
+        // whether this worker does background work at all
+        [[nodiscard]] constexpr bool enabled() const noexcept
+        {
+            return enabled_;
+        }
+
         // whether the background thread exists: it is stopped before the
         // worker leaves its scheduling loop
         [[nodiscard]] bool has_thread() const noexcept

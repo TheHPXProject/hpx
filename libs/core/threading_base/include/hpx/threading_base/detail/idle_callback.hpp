@@ -244,14 +244,26 @@ namespace hpx::threads::policies {
                 may_become_sentinel = rules.idle_sentinel();
             }
 
+#if defined(HPX_HAVE_NETWORKING)
+            // The pool may have turned the sentinel off: a polling sentinel
+            // gives the role up before it goes to sleep.
+            if (data.polling_sentinel && !may_become_sentinel)
+            {
+                if constexpr (Rules::counts)
+                {
+                    report_polling_sentinel_periods(num_thread, rules);
+                }
+                release_idle_sentinel(num_thread);
+            }
+#endif
+
             std::size_t no_sentinel = 0;
 #if defined(HPX_HAVE_NETWORKING)
             bool const background_work = has_background_work(num_thread);
             if (may_become_sentinel &&
                 (data.polling_sentinel ||
-                    sentinel_.data_.worker.compare_exchange_strong(
-                        no_sentinel, num_thread + 1,
-                        std::memory_order_relaxed)))
+                    sentinel_.data_.worker.compare_exchange_strong(no_sentinel,
+                        num_thread + 1, std::memory_order_relaxed)))
 #else
             if (may_become_sentinel &&
                 sentinel_.data_.worker.compare_exchange_strong(
@@ -268,25 +280,48 @@ namespace hpx::threads::policies {
                     // empty round. Keep the sentinel role so the other
                     // workers can go to sleep; it is given up in
                     // reset_idle_backoff() once this worker finds work, before
-                    // it suspends, and when its scheduling loop exits.
+                    // it suspends, and when it waits for leaving.
                     //
                     // The step count goes on, but the steps don't last their
-                    // periods anymore. For a tuner, remember when this
-                    // started: the scheduler's on_found_work counts the idle
-                    // period by the time it took.
+                    // periods anymore. For a tuner, count the backoff periods
+                    // the worker stays awake through as they complete; the
+                    // scheduler's on_found_work counts the period the work
+                    // ends in by the time the worker was idle.
                     if constexpr (Rules::counts)
                     {
                         auto& timing = sentinel_timing_data_[num_thread].data_;
                         if (!timing.sentinel_timed)
                         {
+                            auto const now = std::chrono::steady_clock::now();
                             timing.sentinel_idle_before =
                                 rules.sleeps_at_once(num_thread) ?
                                 static_cast<double>(count) *
                                     static_cast<double>(step.period.count()) :
                                 rules.idle_time_before_step(num_thread, count);
-                            timing.sentinel_start =
-                                std::chrono::steady_clock::now();
+                            timing.sentinel_start = now;
+                            timing.sentinel_step =
+                                rules.sleeps_at_once(num_thread) ?
+                                static_cast<std::uint32_t>(
+                                    scheduler_tuning_counters::steps - 1) :
+                                (std::min) (count,
+                                    static_cast<std::uint32_t>(
+                                        scheduler_tuning_counters::steps - 1));
+                            timing.sentinel_next = now +
+                                std::chrono::duration_cast<
+                                    std::chrono::steady_clock::duration>(
+                                    std::chrono::duration<double, std::micro>(
+                                        polling_sentinel_step_period(
+                                            timing.sentinel_step,
+                                            rules.max_idle_period(
+                                                num_thread))));
                             timing.sentinel_timed = true;
+                        }
+                        else
+                        {
+                            // Count the periods that have completed since
+                            // the last look, so the tuner sees the time the
+                            // polling sentinel stayed awake.
+                            report_polling_sentinel_periods(num_thread, rules);
                         }
                     }
                     data.polling_sentinel = true;

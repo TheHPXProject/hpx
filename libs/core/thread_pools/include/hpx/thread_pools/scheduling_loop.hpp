@@ -362,14 +362,25 @@ namespace hpx::threads::detail {
 
             // a waiting worker doesn't poll
             background.release_polling_role();
+#if defined(HPX_HAVE_NETWORKING)
+            // A waiting worker gives the polling sentinel role up and has
+            // no background work while it waits, so it doesn't take it
+            // again in the idle callback.
+            scheduler_.release_idle_sentinel(num_thread_);
+            scheduler_.set_has_background_work(num_thread_, false);
+#endif
             waiting_ = scheduler_.SchedulingPolicy::wait_for_leaving();
             return true;
         }
 
         // Start the background work again if this worker has stopped it to wait,
         // but there were threads again.
-        HPX_NOINLINE static void restart(background_work& background)
+        HPX_NOINLINE void restart(background_work& background)
         {
+#if defined(HPX_HAVE_NETWORKING)
+            scheduler_.set_has_background_work(
+                num_thread_, background.enabled());
+#endif
             if (!background.has_thread())
                 background.start();
         }
@@ -406,7 +417,6 @@ namespace hpx::threads::detail {
         };
         auto publish_on_exit =
             hpx::experimental::scope_exit(publish_loop_counts);
-
 
 #ifdef HPX_HAVE_THREAD_IDLE_RATES
         idle_collect_rate idle_rate(counters.tfunc_time_, counters.exec_time_);

@@ -789,8 +789,9 @@ namespace hpx::threads::policies {
         /// the sentinel's spin, which lasts the longest period).
         ///
         /// A sentinel with background work doesn't spin, it goes on with its
-        /// scheduling loop until it finds work. It is counted once then, by
-        /// the scheduler's on_found_work, in the step its idle time ends in
+        /// scheduling loop until it finds work. Each backoff period it stays
+        /// awake through is counted as it completes, and the period in which
+        /// it finds work is counted here, in the step its idle time ends in
         /// on the ladder.
         void on_sentinel(std::size_t const worker, std::uint32_t const step,
             bool const found_work) const noexcept

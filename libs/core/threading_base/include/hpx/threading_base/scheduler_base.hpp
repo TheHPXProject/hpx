@@ -423,6 +423,50 @@ namespace hpx::threads::policies {
                     std::chrono::steady_clock::now() - timing.sentinel_start)
                     .count();
         }
+
+        /// The nominal period the adaptive-spin tuner charges for a period
+        /// a polling sentinel stayed awake in the given step. The last step
+        /// also counts all later ones, which reach the maximum period.
+        [[nodiscard]] static double polling_sentinel_step_period(
+            std::uint32_t const step, double const max_period) noexcept
+        {
+            if (step + 1 >= scheduler_tuning_counters::steps)
+            {
+                return max_period;
+            }
+            return (std::min) (std::ldexp(1.0,
+                                   static_cast<int>(
+                                       (std::min) (step, std::uint32_t(30)))),
+                max_period);
+        }
+
+        /// Report the complete backoff periods a polling sentinel has stayed
+        /// awake through to the tuner, up to now. Called by the worker itself
+        /// only.
+        template <typename Rules>
+        void report_polling_sentinel_periods(
+            std::size_t const num_thread, Rules const& rules) const noexcept
+        {
+            auto& timing = sentinel_timing_data_[num_thread].data_;
+            if (!timing.sentinel_timed)
+            {
+                return;
+            }
+            auto const now = std::chrono::steady_clock::now();
+            while (now >= timing.sentinel_next)
+            {
+                rules.on_sentinel(num_thread, timing.sentinel_step, false);
+                if (timing.sentinel_step + 1 < scheduler_tuning_counters::steps)
+                {
+                    ++timing.sentinel_step;
+                }
+                timing.sentinel_next += std::chrono::duration_cast<
+                    std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double, std::micro>(
+                        polling_sentinel_step_period(timing.sentinel_step,
+                            rules.max_idle_period(num_thread))));
+            }
+        }
 #endif
 
         /// Whether fast idle mode was switched on for any worker (by
@@ -541,7 +585,7 @@ namespace hpx::threads::policies {
         /// Release the idle sentinel role if this worker owns it. A worker
         /// keeps the role across ordinary idle rounds only when it has
         /// background work (see idle_callback), and gives it up when it finds
-        /// work, before it suspends, or when its scheduling loop exits. Other
+        /// work, before it suspends, or when it waits for leaving. Other
         /// workers cannot own the role here, so they do not read the
         /// sentinel's cache line.
         void release_idle_sentinel(
@@ -1159,6 +1203,7 @@ namespace hpx::threads::policies {
             // fast_idle_entries_ when the worker last asked (see
             // fast_idle_mode_entered)
             mutable std::uint32_t fast_idle_entries = 0;
+
             pu_mutex_type wait_mtx;
             std::condition_variable wait_cond;
         };
@@ -1173,16 +1218,19 @@ namespace hpx::threads::policies {
             wait_count_data_;
 #if defined(HPX_HAVE_NETWORKING)
         // for a tuner: whether the time of the polling sentinel is running,
-        // when it started, and the time (us) of the backoff steps the worker
-        // took before that. Kept apart from idle_backoff_data so a busy
-        // worker does not touch it.
+        // when it started, the time (us) of the backoff steps the worker
+        // took before that, and the step and time its next period ends.
+        // Kept apart from idle_backoff_data so a busy worker does not touch
+        // it.
         struct sentinel_timing_data
         {
             bool sentinel_timed = false;
             std::chrono::steady_clock::time_point sentinel_start;
+            std::chrono::steady_clock::time_point sentinel_next;
             double sentinel_idle_before = 0.0;
+            std::uint32_t sentinel_step = 0;
         };
-        std::vector<util::aligned_line_data<sentinel_timing_data>>
+        mutable std::vector<util::aligned_line_data<sentinel_timing_data>>
             sentinel_timing_data_;
 #endif
 
@@ -1340,12 +1388,6 @@ namespace hpx::threads::policies {
         // are threads again, but never for each thread they run.
         static constexpr std::uint64_t workers_in_loop_mask = 0xffff;
         static constexpr std::uint64_t all_may_leave = std::uint64_t(1) << 16;
-        static constexpr std::uint64_t outside_creation_unit = std::uint64_t(1)
-            << 17;
-        static constexpr std::uint64_t change_unit = std::uint64_t(1) << 40;
-        static constexpr std::uint64_t outside_creations_mask =
-            change_unit - outside_creation_unit;
-        std::atomic<std::uint64_t> workers_in_loop_{0};
         static constexpr std::uint64_t outside_creation_unit = std::uint64_t(1)
             << 17;
         static constexpr std::uint64_t change_unit = std::uint64_t(1) << 40;
