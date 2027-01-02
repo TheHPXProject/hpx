@@ -32,49 +32,6 @@
 namespace hpx::performance_counters::server {
 
     ///////////////////////////////////////////////////////////////////////////
-    namespace detail {
-
-        template <typename Operation>
-        struct init_value;
-
-        template <>
-        struct init_value<std::plus<double>>
-        {
-            static constexpr double call() noexcept
-            {
-                return 0.0;
-            }
-        };
-
-        template <>
-        struct init_value<std::minus<double>>
-        {
-            static constexpr double call() noexcept
-            {
-                return 0.0;
-            }
-        };
-
-        template <>
-        struct init_value<std::multiplies<double>>
-        {
-            static constexpr double call() noexcept
-            {
-                return 1.0;
-            }
-        };
-
-        template <>
-        struct init_value<std::divides<double>>
-        {
-            static constexpr double call() noexcept
-            {
-                return 1.0;
-            }
-        };
-    }    // namespace detail
-
-    ///////////////////////////////////////////////////////////////////////////
     template <typename Operation>
     arithmetics_counter<Operation>::arithmetics_counter() = default;
 
@@ -131,11 +88,11 @@ namespace hpx::performance_counters::server {
             return invalid;
         }
 
-        // apply arithmetic operation
-        double value = detail::init_value<Operation>::call();
-        for (counter_value const& base_value : base_values)
+        // apply the arithmetic operation, starting with the first value
+        double value = base_values[0].get_value<double>();
+        for (std::size_t i = 1; i != base_values.size(); ++i)
         {
-            value = Operation()(value, base_value.get_value<double>());
+            value = Operation()(value, base_values[i].get_value<double>());
         }
 
         if (base_values[0].scale_inverse_ &&
