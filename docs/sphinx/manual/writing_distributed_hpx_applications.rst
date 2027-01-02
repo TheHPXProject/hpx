@@ -1282,6 +1282,25 @@ Which is equivalent to::
         *it = count;
     }
 
+Segmented algorithms on partitioned vectors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Include ``<hpx/modules/segmented_algorithms.hpp>`` to use these overloads.
+The partition-owner behavior below applies to the segmented overloads.
+Policies bound to a scheduler executor use generic algorithm dispatch.
+Task policies return futures with ``scheduler_executor`` and senders with
+``explicit_scheduler_executor``. Ordinary task policies return futures.
+
+* ``hpx::copy_if`` evaluates its predicate on each input partition's owner.
+  A parallel policy can use multiple workers within a partition. The output
+  preserves input order and may use a different partition layout. When both
+  partitions share an owner, the selected elements are copied on that owner.
+  Otherwise the input owner sends matching values directly to the output
+  owner. For parallel policies the caller plans output spans from the match
+  counts. All input owners can count concurrently. Each then delivers up to
+  eight chunks at a time, independently of the others.
+  Owners keep the masks for partially matched chunks until their copy step.
+
 .. _partitioned_vector_views:
 
 Using views

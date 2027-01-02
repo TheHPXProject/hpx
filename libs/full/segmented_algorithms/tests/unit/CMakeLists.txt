@@ -15,6 +15,7 @@ set(tests
     partitioned_vector_any_of1
     partitioned_vector_any_of2
     partitioned_vector_copy
+    partitioned_vector_copy_if
     partitioned_vector_equal
     partitioned_vector_for_each
     partitioned_vector_for_each_double
@@ -120,9 +121,10 @@ foreach(test ${tests})
 
   set(${test}_FLAGS DEPENDENCIES partitioned_vector_component)
   if(test STREQUAL "partitioned_vector_sort"
+     OR test STREQUAL "partitioned_vector_copy_if"
      OR test MATCHES "^partitioned_vector_merge(_extended|_regressions_.*)?$"
   )
-    # Four localities exercise concurrent merges and remote transfers.
+    # Four localities exercise remote transfers between non-caller owners.
     set(test_localities 4)
   else()
     set(test_localities 2)
