@@ -69,6 +69,7 @@ set(tests
     partitioned_vector_reduce
     partitioned_vector_replace
     partitioned_vector_replace_copy
+    partitioned_vector_shift_right
     partitioned_vector_sort
 )
 

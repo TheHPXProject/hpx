@@ -11,6 +11,16 @@
 |hpx| V2.1.0 (TBD)
 ==================
 
+Segmented algorithms
+====================
+
+``hpx::shift_right`` now shifts partitioned vectors across localities with
+sequenced, parallel, and task policies without scheduler executors. Values move
+in descending chunks so overlapping source and destination ranges retain their
+specified values.
+Parallel policies may parallelize each chunk, while dependent chunks complete
+in order.
+
 Heap algorithms
 ===============
 
