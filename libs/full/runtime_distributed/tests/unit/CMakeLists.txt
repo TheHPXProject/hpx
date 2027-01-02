@@ -72,6 +72,23 @@ if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
   )
 endif()
 
+# A locality that connects late repeats its registration if the answer to it was
+# lost. The test launches itself as connecting localities
+if(HPX_WITH_NETWORKING AND HPX_WITH_PARCELPORT_TCP)
+  set(tests ${tests} lost_registration_answer)
+  set(lost_registration_answer_FLAGS DEPENDENCIES process_component)
+  # Force use of the TCP parcelport
+  set(lost_registration_answer_PARAMETERS
+      THREADS_PER_LOCALITY
+      2
+      RUN_SERIAL
+      TIMEOUT
+      300
+      --hpx:ini=hpx.parcel.tcp.priority=1000
+      --hpx:ini=hpx.parcel.bootstrap=tcp
+  )
+endif()
+
 # A request of a locality other than the root locality to abort the suspended
 # threads is ignored
 if(HPX_WITH_NETWORKING)

@@ -15,6 +15,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/modules/allocator_support.hpp>
 #include <hpx/modules/concurrency.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/parcelset.hpp>
 #include <hpx/modules/parcelset_base.hpp>
@@ -78,12 +79,25 @@ namespace hpx::agas {
         };
         std::map<std::uint64_t, refusal> refusals;
 
+        // On the root locality, the late registrations that were answered, by
+        // id, with what is needed to answer them again, see repeat_answer
+        struct answer
+        {
+            std::uint32_t locality_id;
+            std::uint32_t first_core;
+        };
+        std::map<std::uint64_t, answer> answers;
+
         // other localities: the registration has to be sent again
         bool try_again = false;
 
         // other localities: why the root locality has refused to register
         // this one, see refuse_registration
         std::string refused;
+
+        // On the other localities, whether the root locality has registered
+        // this one, see accept_answer
+        bool answered = false;
 
         void spin();
 
@@ -170,6 +184,21 @@ namespace hpx::agas {
         // before (its answer may have been lost), returns whether it was.
         bool repeat_refusal(registration_header const& header);
 
+        // Answer a locality that has registered after the startup. The answer
+        // is kept, see repeat_answer.
+        void send_late_answer(std::uint64_t registration_id,
+            std::uint32_t locality_id, std::uint32_t first_core,
+            parcelset::locality const& dest, notification_header const& hdr);
+
+        // Answers the given registration again if it was answered by
+        // send_late_answer before (that answer may have been lost), returns
+        // whether it was.
+        bool repeat_answer(registration_header const& header);
+
+        // Called if the root locality has registered this locality. Returns
+        // false if it was told so before.
+        bool accept_answer();
+
         // Called if the root locality has refused to register this locality,
         // which stops then (see register_with_root).
         void refuse_registration(std::string const& reason);
@@ -209,6 +238,17 @@ namespace hpx::agas {
     HPX_CXX_EXPORT HPX_EXPORT void abort_big_boot_barrier();
 
     HPX_CXX_EXPORT HPX_EXPORT big_boot_barrier& get_big_boot_barrier();
+
+    namespace testing {
+
+        /// Install a function that is called on the root locality whenever it
+        /// answers a locality that registers after the startup, with the id
+        /// that locality was given. The answer is sent as many times as the
+        /// function returns. This is for testing only, it allows to lose an
+        /// answer (zero), or to send it twice. An empty function removes it.
+        HPX_CXX_EXPORT HPX_EXPORT void set_late_answer_hook(
+            hpx::function<std::size_t(std::uint32_t)> hook);
+    }    // namespace testing
 }    // namespace hpx::agas
 
 #include <hpx/config/warnings_suffix.hpp>

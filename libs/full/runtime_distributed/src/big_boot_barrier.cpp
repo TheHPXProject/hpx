@@ -25,6 +25,7 @@
 #include <hpx/modules/runtime_configuration.hpp>
 #include <hpx/modules/serialization.hpp>
 #include <hpx/modules/static_reinit.hpp>
+#include <hpx/modules/synchronization.hpp>
 #include <hpx/modules/timing.hpp>
 #include <hpx/modules/topology.hpp>
 #include <hpx/modules/tracing.hpp>
@@ -537,7 +538,78 @@ namespace hpx::agas {
             return hpx::is_stopped_or_shutting_down() ||
                 (rts != nullptr && rts->is_shutting_down());
         }
+
+        // The answer to a registration that succeeded, without the endpoints
+        // of the other localities (see apply_notification). It is the same
+        // each time it is built for a registration, as ids that were assigned
+        // stay the same. The caller holds the lock of the barrier, as this may
+        // assign new ones.
+        notification_header make_notification(big_boot_barrier const& bbb,
+            registration_header const& header, naming::gid_type const& prefix,
+            std::uint32_t const first_core)
+        {
+            agas::addressing_service& agas_client = naming::get_agas_client();
+
+            naming::address const locality_addr(agas::get_locality(),
+                to_int(
+                    components::component_enum_type::agas_locality_namespace),
+                agas_client.locality_ns_->ptr());
+            naming::address const primary_addr(agas::get_locality(),
+                to_int(components::component_enum_type::agas_primary_namespace),
+                agas_client.primary_ns_.ptr());
+            naming::address const component_addr(agas::get_locality(),
+                to_int(
+                    components::component_enum_type::agas_component_namespace),
+                agas_client.component_ns_->ptr());
+            naming::address const symbol_addr(agas::get_locality(),
+                to_int(components::component_enum_type::agas_symbol_namespace),
+                agas_client.symbol_ns_.ptr());
+
+            // register all ids
+            assigned_id_sequence const assigned_ids(header.typenames);
+
+            runtime& rt = get_runtime_distributed();
+            return notification_header(prefix, bbb.here(), locality_addr,
+                primary_addr, component_addr, symbol_addr,
+                rt.get_config().get_num_localities(), first_core,
+                bbb.get_endpoints(), assigned_ids);
+        }
+
+        // see testing::set_late_answer_hook
+        struct late_answer_hook
+        {
+            hpx::spinlock mtx;
+            hpx::function<std::size_t(std::uint32_t)> hook;
+        };
+
+        late_answer_hook& get_late_answer_hook()
+        {
+            static late_answer_hook hook;
+            return hook;
+        }
+
+        // how many times to send the answer to the given locality
+        std::size_t call_late_answer_hook(std::uint32_t const locality_id)
+        {
+            hpx::function<std::size_t(std::uint32_t)> hook;
+            {
+                auto& h = get_late_answer_hook();
+                std::lock_guard<hpx::spinlock> l(h.mtx);
+                hook = h.hook;
+            }
+
+            // called without holding the lock, the hook may wait
+            return hook ? hook(locality_id) : 1;
+        }
     }    // namespace detail
+
+    void testing::set_late_answer_hook(
+        hpx::function<std::size_t(std::uint32_t)> hook)
+    {
+        auto& h = detail::get_late_answer_hook();
+        std::lock_guard<hpx::spinlock> l(h.mtx);
+        h.hook = HPX_MOVE(hook);
+    }
 
     // remote call to AGAS
     void register_worker(registration_header const& header)
@@ -560,7 +632,14 @@ namespace hpx::agas {
             return;
         }
 
-        // ignore the repetitions of a registration that was handled before
+        // The same for a registration that was answered
+        if (bbb.repeat_answer(header))
+        {
+            return;
+        }
+
+        // ignore the repetitions of a registration that isn't answered yet, or
+        // that takes part in the startup synchronization
         if (!bbb.add_registration(header.registration_id))
         {
             return;
@@ -647,19 +726,6 @@ namespace hpx::agas {
             return;
         }
 
-        naming::address locality_addr(agas::get_locality(),
-            to_int(components::component_enum_type::agas_locality_namespace),
-            agas_client.locality_ns_->ptr());
-        naming::address primary_addr(agas::get_locality(),
-            to_int(components::component_enum_type::agas_primary_namespace),
-            agas_client.primary_ns_.ptr());
-        naming::address component_addr(agas::get_locality(),
-            to_int(components::component_enum_type::agas_component_namespace),
-            agas_client.component_ns_->ptr());
-        naming::address symbol_addr(agas::get_locality(),
-            to_int(components::component_enum_type::agas_symbol_namespace),
-            agas_client.symbol_ns_.ptr());
-
         // assign cores to the new locality
         runtime& rt = get_runtime_distributed();
         std::uint32_t const first_core =
@@ -680,20 +746,14 @@ namespace hpx::agas {
         {
             // This lock acquires the bbb mutex on creation. When it goes out of
             // scope, its dtor calls big_boot_barrier::notify(). Release it
-            // before apply_late(), which may suspend the calling HPX thread.
-            // The scoped lock now owns the notification. Disable the
+            // before send_late_answer(), which may suspend the calling HPX
+            // thread. The scoped lock now owns the notification. Disable the
             // early-exit guard before constructing it, as on the base branch
             // a failed lock acquisition does not run a lock destructor.
             notify_guard.active = false;
             big_boot_barrier::scoped_lock lock(bbb);
 
-            // register all ids
-            detail::assigned_id_sequence assigned_ids(header.typenames);
-
-            hdr = notification_header(prefix, bbb.here(), locality_addr,
-                primary_addr, component_addr, symbol_addr,
-                rt.get_config().get_num_localities(), first_core,
-                bbb.get_endpoints(), assigned_ids);
+            hdr = detail::make_notification(bbb, header, prefix, first_core);
 
             dest = detail::get_bootstrap_endpoint(header.endpoints, bbb.here());
 
@@ -711,27 +771,26 @@ namespace hpx::agas {
             // startup synchronization: its response carries the endpoints of
             // all localities registered by the time it is sent (see
             // apply_notification). One registering after that is answered
-            // like any later one (apply_late, see below), so that a failure
-            // to send the response is handled by the policy of the parcel
-            // handler (e.g. a connection reset with node fault tolerance),
-            // not taken for a fatal error of the startup.
+            // like any later one (send_late_answer, see below), so that a
+            // failure to send the response is handled by the policy of the
+            // parcel handler (e.g. a connection reset with node fault
+            // tolerance), not taken for a fatal error of the startup.
             bool const startup_synchronization =
                 agas_client.get_status() == hpx::state::starting;
-            std::uint32_t const target_locality_id =
-                naming::get_locality_id_from_gid(prefix);
             if (parcelset::get_parcel_handler().hold_until_running(
                     [&]() -> hpx::move_only_function<void()> {
                         if (startup_synchronization)
                         {
                             return util::one_shot(hpx::bind_front(
                                 &big_boot_barrier::apply_notification, &bbb, 0,
-                                target_locality_id, dest, HPX_MOVE(hdr)));
+                                locality_id, dest, HPX_MOVE(hdr)));
                         }
                         return util::one_shot(
-                            [&bbb, target_locality_id, dest,
-                                hdr = HPX_MOVE(hdr)]() mutable {
-                                bbb.apply_late(0, target_locality_id, dest,
-                                    notify_worker_action(), HPX_MOVE(hdr));
+                            [&bbb, registration_id = header.registration_id,
+                                locality_id, first_core, dest,
+                                hdr = HPX_MOVE(hdr)]() {
+                                bbb.send_late_answer(registration_id,
+                                    locality_id, first_core, dest, hdr);
                             });
                     }))
             {
@@ -744,8 +803,8 @@ namespace hpx::agas {
 
         // We can just send the parcel now, the connecting locality isn't a
         // part of startup synchronization.
-        bbb.apply_late(0, naming::get_locality_id_from_gid(prefix), dest,
-            notify_worker_action(), HPX_MOVE(hdr));
+        bbb.send_late_answer(
+            header.registration_id, locality_id, first_core, dest, hdr);
     }
 
     // AGAS callback to client (first round trip response)
@@ -759,6 +818,14 @@ namespace hpx::agas {
         if (!header.refused.empty())
         {
             get_big_boot_barrier().refuse_registration(header.refused);
+            return;
+        }
+
+        // The root locality answers each repetition of the registration. If
+        // the first answer was only late, this locality has its id already and
+        // may be running.
+        if (!get_big_boot_barrier().accept_answer())
+        {
             return;
         }
 
@@ -940,6 +1007,72 @@ namespace hpx::agas {
         return true;
     }
 
+    void big_boot_barrier::send_late_answer(std::uint64_t const registration_id,
+        std::uint32_t const locality_id, std::uint32_t const first_core,
+        parcelset::locality const& dest, notification_header const& hdr)
+    {
+        // What the answer needs is kept. The other locality repeats its
+        // registration until it gets an answer, and a repetition is answered
+        // again (see repeat_answer), as this answer may get lost
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            answers.insert_or_assign(
+                registration_id, answer{locality_id, first_core});
+        }
+
+        // (once, unless a test has installed a hook)
+        for (std::size_t n = detail::call_late_answer_hook(locality_id); n != 0;
+            --n)
+        {
+            apply_late(0, locality_id, dest, notify_worker_action(), hdr);
+        }
+    }
+
+    bool big_boot_barrier::repeat_answer(registration_header const& header)
+    {
+        answer a{};
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            auto const it = answers.find(header.registration_id);
+            if (it == answers.end())
+            {
+                return false;
+            }
+            a = it->second;
+        }
+
+        // The locality may have been removed from AGAS since it was answered.
+        // Its id and its cores aren't its own anymore, it must not start with
+        // them.
+        naming::gid_type const prefix =
+            naming::get_gid_from_locality_id(a.locality_id);
+        if (naming::get_agas_client()
+                .locality_ns_->resolve_locality(prefix)
+                .empty())
+        {
+            send_refusal(header, a.locality_id,
+                "it was removed while it was registering");
+            return true;
+        }
+
+        notification_header hdr;
+        {
+            std::lock_guard<std::mutex> lock(mtx);
+            hdr =
+                detail::make_notification(*this, header, prefix, a.first_core);
+        }
+
+        send_late_answer(header.registration_id, a.locality_id, a.first_core,
+            detail::get_bootstrap_endpoint(header.endpoints, here()), hdr);
+        return true;
+    }
+
+    bool big_boot_barrier::accept_answer()
+    {
+        std::lock_guard<std::mutex> lock(mtx);
+        return !std::exchange(answered, true);
+    }
+
     void big_boot_barrier::refuse_registration(std::string const& reason)
     {
         {
@@ -987,8 +1120,9 @@ namespace hpx::agas {
     // The message may reach a root locality that is still shutting down its
     // previous runtime. That one either asks to try again, closes the
     // connection, or drops the message without any notice if its threads have
-    // stopped already. The root locality ignores repetitions, they all have the
-    // same id.
+    // stopped already. All repetitions have the same id. The root locality
+    // registers this one only once, and repeats its answer, which may have been
+    // lost.
     void big_boot_barrier::register_with_root(registration_header const& hdr)
     {
         using namespace std::chrono_literals;
