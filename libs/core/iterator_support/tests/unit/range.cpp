@@ -4,6 +4,9 @@
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
 //  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
+// Exercise the deprecated make_iterator_range overloads alongside deduction.
+#define HPX_HAVE_DEPRECATION_WARNINGS_V1_9 0
+
 #include <hpx/config.hpp>
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/testing.hpp>
@@ -158,6 +161,28 @@ void vector_range()
 }
 
 ///////////////////////////////////////////////////////////////////////////////
+void non_common_range()
+{
+    int values[] = {1, 2, 0, 3};
+    auto prefix = values | std::views::take_while([](int n) { return n != 0; });
+
+    // The end of a take_while view is a sentinel, not an iterator.
+    auto test_range = [](auto& view) {
+        hpx::util::iterator_range const r(view);
+        static_assert(std::is_same_v<decltype(r.end()),
+            std::ranges::sentinel_t<decltype(view)>>);
+        HPX_TEST_EQ(std::ranges::distance(r), 2);
+
+        auto const legacy = hpx::util::make_iterator_range(view);
+        static_assert(std::is_same_v<decltype(legacy), decltype(r)>);
+        HPX_TEST_EQ(std::ranges::distance(legacy), 2);
+    };
+
+    test_range(prefix);
+    test_range(std::as_const(prefix));
+}
+
+///////////////////////////////////////////////////////////////////////////////
 void counting_range()
 {
     // a counting_iterator reports a difference_type wide enough to hold the
@@ -191,6 +216,7 @@ int main()
         member_range();
         adl_range();
         vector_range();
+        non_common_range();
         counting_range();
     }
 
