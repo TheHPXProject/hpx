@@ -127,7 +127,7 @@ template <typename Policy>
 void test_sentinels(Policy policy)
 {
     std::array<int, 256> left{};
-    std::array const right{0, 0, 0, 0};
+    std::array<int, 4> const right{{0, 0, 0, 0}};
     auto const last1 = left.data() + left.size();
     auto const last2 = right.data() + right.size();
     bool const expected =
@@ -155,7 +155,7 @@ int hpx_main()
     test_sentinels(par);
 
     std::vector<int> const left(1024, 7);
-    std::array const right{7, 7, 7};
+    std::array<int, 3> const right{{7, 7, 7}};
     HPX_TEST(hpx::includes(
         ex::seq(ex::task), left.begin(), left.end(), right.begin(), right.end())
             .get());
