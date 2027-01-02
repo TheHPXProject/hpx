@@ -316,7 +316,9 @@ Breaking changes
   with ``HPX_WITH_FETCH_RVV=ON``. The vector length is fixed at compile time,
   for instance with ``HPX_WITH_DATAPAR_ARCH=RVV512``; unless cross-compiling,
   it is detected if it isn't given. It is the default backend on RISC-V where
-  the library is found or fetched and the vector length is known.
+  the library is found or fetched and the vector length is known. With GCC 15
+  and ``HPX_WITH_DATAPAR_ARCH=RVV0_7_1`` it supports the version 0.7.1 of
+  the vector extension as well, for instance on the T-Head C920 (experimental).
 - Without C++26 ``std::simd``, ``STD_EXPERIMENTAL_SIMD`` is the default backend
   of the data-parallel algorithms where the standard library supports
   ``<experimental/simd>`` (libstdc++, except on RISC-V). Otherwise it is

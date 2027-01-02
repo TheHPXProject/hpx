@@ -258,9 +258,9 @@ used CMake options.
    ``EVE`` where ``std::experimental::simd`` is supported, set ``HPX_WITH_DATAPAR_BACKEND=EVE``.
 
    ``RVV`` uses the library `rvv <https://github.com/TheHPXProject/rvv>`_, an implementation of
-   ``std::experimental::simd`` for the RISC-V vector extension (RVV 1.0). It is fetched with
-   ``HPX_WITH_FETCH_RVV=ON`` (``HPX_WITH_RVV_TAG`` selects the tag or branch, default:
-   ``v0.1.0``), otherwise
+   ``std::experimental::simd`` for the RISC-V vector extension (RVV 1.0, and 0.7.1 with GCC 15). It is
+   fetched with ``HPX_WITH_FETCH_RVV=ON`` (``HPX_WITH_RVV_TAG`` selects the tag or branch, default:
+   ``v0.2.0``), otherwise
    ``Rvv_ROOT`` has to point to an installed one. It needs GCC 14 or later (or another compiler that supports
    ``-mrvv-vector-bits=zvl``) and a vector length fixed at compile time, see
    :option:`HPX_WITH_DATAPAR_ARCH`. Use it instead of ``STD_EXPERIMENTAL_SIMD`` on RISC-V, where
@@ -307,10 +307,15 @@ used CMake options.
      vector length of SVE is chosen by the hardware, but the data-parallel backends need it at
      compile time, so the ``SVE`` values name it in bits (``-msve-vector-bits``); binaries compiled
      for one length don't run correctly on a machine with another.
-   * RISC-V (64 bit): ``RVV128``, ``RVV256``, ``RVV512``, ``RVV1024`` and ``AUTO``. They compile
-     for ``rv64gcv`` with the named vector length in bits (``-mrvv-vector-bits=zvl``); binaries
-     compiled for one length don't run correctly on a machine with another. To use more extensions
-     of a CPU, leave the option empty and set the flags, for instance
+   * RISC-V (64 bit): ``RVV128``, ``RVV256``, ``RVV512``, ``RVV1024``, ``RVV0_7_1`` and ``AUTO``.
+     The ``RVV`` values compile for ``rv64gcv`` with the named vector length in bits
+     (``-mrvv-vector-bits=zvl``); binaries compiled for one length don't run correctly on a machine
+     with another. ``RVV0_7_1`` is for CPUs with the version 0.7.1 of the vector extension and 128
+     bits, such as the T-Head C920 (``-march=rv64gc_xtheadvector``). These can't run code for
+     ``rv64gcv``. It needs the backend ``RVV`` and GCC 15, as GCC 14 and 16 don't compile the library
+     for it. It is experimental: the C920 sometimes gives wrong results for vector instructions, which
+     |hpx| avoids in the known cases with ``-mstringop-strategy=scalar``. ``AUTO`` doesn't choose it.
+     To use more extensions of a CPU, leave the option empty and set the flags, for instance
      ``CMAKE_CXX_FLAGS="-mcpu=sifive-x280 -mrvv-vector-bits=zvl"``; code using |hpx| then needs the
      same flags.
    * Every target, GCC and Clang only: ``native`` (``-march=native``).
@@ -318,7 +323,7 @@ used CMake options.
    ``AUTO`` runs a test program while configuring and picks the widest of the values for the
    target that the CPU and the operating system of the configuring machine support (on AArch64,
    SVE with the vector length of the machine on Linux, ``NEON`` otherwise; on RISC-V, the vector
-   length of the machine); the binaries then need
+   length of the machine if it has the version 1.0 of the vector extension); the binaries then need
    a machine with at least that instruction set (with SVE and RVV: the same vector length). It can't be
    used when cross-compiling or with ``HPX_WITH_BUILD_BINARY_PACKAGE``. Unlike ``native``, it sets
    only the vector instruction set, not the tuning for the CPU.

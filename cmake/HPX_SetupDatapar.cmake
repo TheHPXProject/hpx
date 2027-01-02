@@ -292,7 +292,7 @@ if("RVV" IN_LIST HPX_DATAPAR_BACKENDS)
     ADVANCED
   )
   hpx_option(
-    HPX_WITH_RVV_TAG STRING "RVV repository tag or branch" "v0.1.0"
+    HPX_WITH_RVV_TAG STRING "RVV repository tag or branch" "v0.2.0"
     CATEGORY "Build Targets"
     ADVANCED
   )
@@ -424,9 +424,9 @@ elseif("${_datapar_target_arch}" MATCHES "^(arm|arm64)$" AND CMAKE_SIZEOF_VOID_P
   endif()
 elseif("${_datapar_target_arch}" STREQUAL "riscv64")
   set(_datapar_arch_riscv64 ON)
-  set(_datapar_arch_values RVV128 RVV256 RVV512 RVV1024 AUTO)
+  set(_datapar_arch_values RVV128 RVV256 RVV512 RVV1024 RVV0_7_1 AUTO)
   set(_datapar_arch_description
-      "RVV128, RVV256, RVV512, RVV1024 (the vector extension with a fixed vector length in bits), AUTO (the vector extension with the vector length of the configuring machine)"
+      "RVV128, RVV256, RVV512, RVV1024 (the vector extension with a fixed vector length in bits), RVV0_7_1 (its version 0.7.1 with 128 bits, with the RVV backend only), AUTO (the vector extension with the vector length of the configuring machine)"
   )
 else()
   set(_datapar_arch_values)
@@ -513,16 +513,32 @@ if(HPX_WITH_DATAPAR_ARCH)
       )
     endif()
     set(_datapar_arch "${HPX_INTERNAL_DATAPAR_ARCH_DETECT}")
-    if(NOT _datapar_arch IN_LIST _datapar_arch_values OR _datapar_arch STREQUAL
-                                                         "AUTO"
+    if(_datapar_arch STREQUAL "RVV0_7_1")
+      # not chosen without being asked for, see hpx_check_rvv_supported
+      set(_datapar_rvv_0_7_1
+          "HPX_WITH_DATAPAR_ARCH=AUTO: this machine has the version 0.7.1 of the RISC-V vector extension, which is experimental as known CPUs with it sometimes give wrong results"
+      )
+      if("RVV" IN_LIST HPX_DATAPAR_BACKENDS)
+        hpx_error(
+          "${_datapar_rvv_0_7_1}. Set HPX_WITH_DATAPAR_ARCH=RVV0_7_1 to use it anyway, or leave HPX_WITH_DATAPAR_BACKEND and HPX_WITH_DATAPAR_ARCH empty to do without"
+        )
+      endif()
+      hpx_warn(
+        "${_datapar_rvv_0_7_1}: it isn't used. Set HPX_WITH_DATAPAR_BACKEND=RVV and HPX_WITH_DATAPAR_ARCH=RVV0_7_1 to use it anyway"
+      )
+      set(_datapar_arch)
+    elseif(NOT _datapar_arch IN_LIST _datapar_arch_values OR _datapar_arch
+                                                             STREQUAL "AUTO"
     )
       hpx_error(
         "HPX_WITH_DATAPAR_ARCH=AUTO detected ${_datapar_arch}, which isn't one of the values for this target and compiler, choose one explicitly"
       )
     endif()
-    hpx_info(
-      "HPX_WITH_DATAPAR_ARCH=AUTO: this machine supports ${_datapar_arch}"
-    )
+    if(_datapar_arch)
+      hpx_info(
+        "HPX_WITH_DATAPAR_ARCH=AUTO: this machine supports ${_datapar_arch}"
+      )
+    endif()
   endif()
 
   if(_datapar_arch STREQUAL "native")
@@ -594,6 +610,7 @@ if(HPX_WITH_DATAPAR_ARCH)
     endif()
   endif()
 
+  set(_datapar_rvv_bits)
   if(_datapar_arch_riscv64 AND _datapar_arch MATCHES "^RVV([0-9]+)$")
     set(_datapar_rvv_bits ${CMAKE_MATCH_1})
     # as with SVE, the hardware chooses the vector length: -mrvv-vector-bits=zvl
@@ -601,6 +618,18 @@ if(HPX_WITH_DATAPAR_ARCH)
     set(_datapar_arch_flags -march=rv64gcv_zvl${_datapar_rvv_bits}b
                             -mrvv-vector-bits=zvl
     )
+  elseif(_datapar_arch STREQUAL "RVV0_7_1")
+    if(NOT "RVV" IN_LIST HPX_DATAPAR_BACKENDS)
+      hpx_error(
+        "HPX_WITH_DATAPAR_ARCH=${HPX_WITH_DATAPAR_ARCH}: RVV 0.7.1 is supported by HPX_WITH_DATAPAR_BACKEND=RVV only"
+      )
+    endif()
+    hpx_check_rvv_0_7_1_compiler()
+    # the compiler assumes 128 bits, there are no zvl extensions for it
+    set(_datapar_rvv_bits 128)
+    set(_datapar_arch_flags -march=rv64gc_xtheadvector -mrvv-vector-bits=zvl)
+  endif()
+  if(_datapar_rvv_bits)
     # an RVV library configured with a vector length of its own (its RVV_LEN and
     # its flags) has to use the same one
     if("RVV" IN_LIST HPX_DATAPAR_BACKENDS)
@@ -726,12 +755,14 @@ int main() { return 0; }"
     endforeach()
   endif()
 
-  # for the version registry (with AUTO, the detected instruction set)
-  hpx_add_config_define(HPX_HAVE_DATAPAR_ARCH "\"${_datapar_arch}\"")
+  if(_datapar_arch)
+    # for the version registry (with AUTO, the detected instruction set)
+    hpx_add_config_define(HPX_HAVE_DATAPAR_ARCH "\"${_datapar_arch}\"")
 
-  hpx_info(
-    "Compiling for the instruction set ${_datapar_arch} (${_datapar_arch_flags_string})"
-  )
+    hpx_info(
+      "Compiling for the instruction set ${_datapar_arch} (${_datapar_arch_flags_string})"
+    )
+  endif()
 endif()
 
 # std::experimental::simd may not work with the instruction set, which can have

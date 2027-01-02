@@ -18,6 +18,9 @@
 // AArch64: SVE<bits> with the vector length of this process if the CPU has
 // SVE and the length is one -msve-vector-bits accepts (Linux only), NEON
 // otherwise.
+//
+// RISC-V: RVV<bits> with the vector length of this machine if it has the vector
+// extension 1.0, RVV0_7_1 if it has the version 0.7.1 (Linux only).
 
 #include <iostream>
 #include <string>
@@ -183,7 +186,21 @@ namespace {
             // number, for compilers that don't target the vector extension)
             unsigned long vlenb = 0;
             __asm__ volatile("csrr %0, 0xc22" : "=r"(vlenb));
-            return "RVV" + std::to_string(vlenb * 8);
+
+            // CPUs with the version 0.7.1 set that bit as well. Its
+            // instructions differ from those of 1.0, apart from some like
+            // vsetvl (here by its encoding, for the same reason as above).
+            // 0.7.1 doesn't support the vector type used, as bit 6 (tail
+            // agnostic in 1.0) has another meaning there: no lanes then.
+            unsigned long const vtype = 1UL << 6;
+            unsigned long lanes = 0;
+            __asm__ volatile(".insn r 0x57, 0x7, 0x40, %0, %1, %2"
+                : "=r"(lanes)
+                : "r"(vlenb), "r"(vtype));
+            if (lanes != 0)
+                return "RVV" + std::to_string(vlenb * 8);
+            if (vlenb == 16)
+                return "RVV0_7_1";
         }
 #endif
         return "none";

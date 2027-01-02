@@ -78,6 +78,19 @@ int main() { return 0; }" FLAGS -march=rv64gcv
   endif()
 endfunction()
 
+# RVV 0.7.1 (-march=rv64gc_xtheadvector) works with GCC 15 only: GCC 14 fails
+# with internal errors, GCC 16 rejects masks for lanes of 16 and more bits.
+function(hpx_check_rvv_0_7_1_compiler)
+  if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+     OR CMAKE_CXX_COMPILER_VERSION VERSION_LESS 15.0
+     OR CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 16.0
+  )
+    hpx_error(
+      "HPX_WITH_DATAPAR_BACKEND=RVV: RVV 0.7.1 needs GCC 15 (found ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION})"
+    )
+  endif()
+endfunction()
+
 # Check that the flags HPX is compiled with select the vector extension and a
 # fixed vector length, and that the RVV library compiles with them: called once
 # the instruction set is known. The flags come from HPX_WITH_DATAPAR_ARCH (given
@@ -99,7 +112,7 @@ int main() { return 0; }"
   )
   if(NOT HPX_RVV_VECTOR_EXTENSION)
     hpx_error(
-      "HPX_WITH_DATAPAR_BACKEND=RVV: the compiler flags don't enable the RISC-V vector extension. Set HPX_WITH_DATAPAR_ARCH (RVV128, RVV256, RVV512, RVV1024) to the vector length of the hardware, or add -mrvv-vector-bits=zvl and a matching -march or -mcpu to CMAKE_CXX_FLAGS"
+      "HPX_WITH_DATAPAR_BACKEND=RVV: the compiler flags don't enable the RISC-V vector extension. Set HPX_WITH_DATAPAR_ARCH (RVV128, RVV256, RVV512, RVV1024) to the vector length of the hardware (RVV0_7_1 for RVV 0.7.1), or add -mrvv-vector-bits=zvl and a matching -march or -mcpu to CMAKE_CXX_FLAGS"
     )
   endif()
 
@@ -117,6 +130,31 @@ int main() { return 0; }"
     )
   endif()
 
+  hpx_check_rvv_source(
+    HPX_RVV_0_7_1
+    "#if !defined(__riscv_xtheadvector)
+#error \"not RVV 0.7.1\"
+#endif
+int main() { return 0; }"
+    FLAGS ${_flags}
+  )
+  # the flags of an RVV library configured with a vector length come last
+  if(("${ARGN}" MATCHES "xtheadvector" AND NOT HPX_RVV_0_7_1)
+     OR ("${ARGN}" MATCHES "rv64gcv" AND HPX_RVV_0_7_1)
+  )
+    hpx_error(
+      "HPX_WITH_DATAPAR_BACKEND=RVV: the RVV library was configured for another version of the vector extension (${_options}) than the one of HPX_WITH_DATAPAR_ARCH (${ARGN}), use one that matches (or HPX_WITH_FETCH_RVV=ON)"
+    )
+  endif()
+  if(HPX_RVV_0_7_1)
+    hpx_check_rvv_0_7_1_compiler()
+    # The T-Head C920 (SG2042) sometimes compares vectors with the element width
+    # of an earlier instruction, which gives wrong results. This was seen only
+    # where the compiler had copied memory with vector instructions (of 8 bit
+    # elements) before.
+    hpx_add_target_compile_option(-mstringop-strategy=scalar PUBLIC)
+  endif()
+
   # the library itself, with packs and masks in one and in several registers
   get_target_property(_include_dirs RVV::rvv INTERFACE_INCLUDE_DIRECTORIES)
   if(NOT _include_dirs)
@@ -125,6 +163,24 @@ int main() { return 0; }"
   # (keep the build interface directories of a fetched library)
   list(FILTER _include_dirs EXCLUDE REGEX "^\\$<INSTALL_INTERFACE:")
   list(TRANSFORM _include_dirs REPLACE "^\\$<BUILD_INTERFACE:(.*)>$" "\\1")
+  if(HPX_RVV_0_7_1)
+    # older versions compile as well, but give wrong results
+    hpx_check_rvv_source(
+      HPX_RVV_LIBRARY_0_7_1
+      "#include <rvv/rvv.hpp>
+#if !defined(RVV_VERSION_MAJOR)
+#error \"no support for RVV 0.7.1\"
+#endif
+int main() { return 0; }"
+      FLAGS ${CMAKE_CXX${HPX_CXX_STANDARD}_STANDARD_COMPILE_OPTION} ${_flags}
+      INCLUDE_DIRECTORIES ${_include_dirs}
+    )
+    if(NOT HPX_RVV_LIBRARY_0_7_1)
+      hpx_error(
+        "HPX_WITH_DATAPAR_BACKEND=RVV: RVV 0.7.1 needs version 0.2.0 or later of the RVV library, the one in ${_include_dirs} is older"
+      )
+    endif()
+  endif()
   hpx_check_rvv_source(
     HPX_RVV_LIBRARY
     "#include <rvv/rvv.hpp>
@@ -161,6 +217,8 @@ function(hpx_check_rvv_fixed_length result arch)
   set(_flags)
   if("${arch}" MATCHES "^RVV([0-9]+)$")
     set(_flags -march=rv64gcv_zvl${CMAKE_MATCH_1}b -mrvv-vector-bits=zvl)
+  elseif("${arch}" STREQUAL "RVV0_7_1")
+    set(_flags -march=rv64gc_xtheadvector -mrvv-vector-bits=zvl)
   elseif("${arch}" STREQUAL "native")
     set(_flags -march=native)
   endif()
@@ -323,7 +381,16 @@ function(hpx_check_rvv_default result arch)
   hpx_detect_rvv_arch(_arch)
   set(_check_arch "${_arch}${HPX_WITH_DATAPAR_ARCH}")
   if(_check_arch STREQUAL "AUTO")
-    # (the vector length is detected later, any one will do here)
+    # (RVV 1.0 only, the value is detected later, any one will do here)
+    if(NOT CMAKE_CROSSCOMPILING AND NOT HPX_WITH_BUILD_BINARY_PACKAGE)
+      hpx_measure_rvv_length(_length)
+      if(NOT _length)
+        hpx_info(
+          "The RVV library is available, but it isn't used as the datapar backend: this machine doesn't have the version 1.0 of the RISC-V vector extension."
+        )
+        return()
+      endif()
+    endif()
     set(_check_arch RVV128)
   endif()
   hpx_check_rvv_fixed_length(_usable "${_check_arch}")
@@ -342,7 +409,7 @@ function(hpx_check_rvv_default result arch)
   hpx_check_rvv_fixed_length(_compiler_supported RVV128)
   if(_compiler_supported)
     hpx_warn(
-      "The RVV library is available, but it isn't used as the datapar backend: the vector length isn't known. Set HPX_WITH_DATAPAR_ARCH (RVV128, RVV256, RVV512, RVV1024) to the one of the hardware HPX will run on, it has to be the same."
+      "The RVV library is available, but it isn't used as the datapar backend: the vector length isn't known. Set HPX_WITH_DATAPAR_ARCH (RVV128, RVV256, RVV512, RVV1024, or RVV0_7_1 for RVV 0.7.1) to the one of the hardware HPX will run on, it has to be the same."
     )
   else()
     hpx_warn(
