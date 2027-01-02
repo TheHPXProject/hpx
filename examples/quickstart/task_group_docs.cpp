@@ -1,4 +1,5 @@
 //  Copyright (c) 2023 Dimitra Karatza
+//  Copyright (c) 2026 Divyanshi Talreja
 
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -10,8 +11,10 @@
 
 #include <hpx/experimental/task_group.hpp>
 #include <hpx/init.hpp>
+#include <hpx/modules/execution.hpp>
 
 #include <iostream>
+#include <utility>
 
 void task1()
 {
@@ -33,6 +36,13 @@ int hpx_main()
     tg.wait();
 
     std::cout << "All tasks finished!" << std::endl;
+
+    // A task group can also be joined through a sender pipeline.
+    tg.run(task1);
+    auto done = tg.wait_sender() | hpx::execution::experimental::then([] {
+        std::cout << "Sender completion!" << std::endl;
+    });
+    hpx::execution::experimental::sync_wait(std::move(done));
 
     return hpx::local::finalize();
 }
