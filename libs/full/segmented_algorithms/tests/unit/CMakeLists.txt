@@ -69,6 +69,7 @@ set(tests
     partitioned_vector_reduce
     partitioned_vector_replace
     partitioned_vector_replace_copy
+    partitioned_vector_search_n
     partitioned_vector_sort
 )
 
@@ -153,6 +154,9 @@ endforeach()
 
 if(HPX_WITH_CXX_MODULES)
   # This test inspects implementation helpers that are not exported by HPX.Full.
+  target_compile_definitions(
+    partitioned_vector_search_n_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+  )
   target_compile_definitions(
     partitioned_vector_sort_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
   )
