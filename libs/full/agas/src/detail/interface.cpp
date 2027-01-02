@@ -379,9 +379,9 @@ namespace hpx::agas::detail::impl {
         return naming::get_agas_client().resolve_locality(gid, ec);
     }
 
-    void remove_resolved_locality(naming::gid_type const& gid)
+    void remove_resolved_locality(naming::gid_type const& gid, bool forced)
     {
-        naming::get_agas_client().remove_resolved_locality(gid);
+        naming::get_agas_client().remove_resolved_locality(gid, forced);
     }
 #endif
 
@@ -485,6 +485,17 @@ namespace hpx::agas::detail::impl {
             agas_client->end_migrations_of_locality(locality_id);
         }
     }
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+    void remove_cache_entries_of_locality(std::uint32_t const locality_id)
+    {
+        if (agas::addressing_service* agas_client =
+                naming::get_agas_client_ptr())
+        {
+            agas_client->remove_cache_entries_of_locality(locality_id);
+        }
+    }
+#endif
 
     void release_name_of_locality(std::uint32_t const locality_id)
     {
@@ -754,6 +765,10 @@ namespace hpx::agas {
             // requests for these objects would wait forever otherwise.
             parcelset::detail::add_locality_lost_handler(
                 &detail::impl::end_migrations_of_locality);
+
+            // Objects that were on the lost locality before live on elsewhere
+            parcelset::detail::add_locality_lost_handler(
+                &detail::impl::remove_cache_entries_of_locality);
 
             // A lost locality can't release its explicit name, a replacement
             // could never take it (see hpx::find_locality).

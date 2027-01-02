@@ -126,6 +126,13 @@ namespace hpx::parcelset::detail {
 
         virtual bool schedule_action(std::size_t num_thread) = 0;
 
+        // see parcel::counted_by
+        virtual std::uint32_t counted_by() const = 0;
+        virtual void set_counted_by(std::uint32_t locality_id) = 0;
+
+        // see parcel::continuation_id
+        virtual naming::gid_type continuation_id() const = 0;
+
         // see parcel::trigger_continuation_error
         virtual bool trigger_continuation_error(
             std::exception_ptr const& e) = 0;
@@ -244,6 +251,16 @@ namespace hpx::parcelset {
 
         bool schedule_action(
             std::size_t num_thread = static_cast<std::size_t>(-1)) const;
+
+        // The locality that sent the parcel to an object that can be migrated
+        // and counted it (see parcelhandler::wait_for_object_parcels), or
+        // invalid_locality_id.
+        [[nodiscard]] std::uint32_t counted_by() const;
+        void set_counted_by(std::uint32_t locality_id) const;
+
+        // The id of the LCO that waits for the result of the parcel's action,
+        // invalid if there is none.
+        [[nodiscard]] naming::gid_type continuation_id() const;
 
         // Passes the error of a failed send to the continuation of the
         // parcel's action: the error is sent to the LCO the continuation

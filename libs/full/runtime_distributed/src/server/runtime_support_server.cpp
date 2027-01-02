@@ -409,7 +409,72 @@ namespace {
 }    // namespace
 
 #if defined(HPX_HAVE_NETWORKING)
+namespace hpx::components::server::detail {
+
+    // The given locality is about to leave, don't use addresses there anymore.
+    // Returns how many parcels were sent there for migratable objects.
+    std::uint64_t forget_leaving_locality(std::uint32_t const locality_id)
+    {
+        std::uint64_t const sent =
+            get_runtime_distributed().get_parcel_handler().stop_object_parcels(
+                locality_id);
+        naming::get_agas_client().remove_cache_entries_of_locality(locality_id);
+        return sent;
+    }
+}    // namespace hpx::components::server::detail
+
+HPX_PLAIN_ACTION(hpx::components::server::detail::forget_leaving_locality,
+    forget_leaving_locality_action)
+
 namespace {
+
+    // The others may still send calls here for objects that have migrated away.
+    // Tell them to stop, and wait for the calls that are on their way. Give up
+    // if nothing arrives anymore, another locality may have crashed.
+    void stop_calls_to_migrated_objects()
+    {
+        std::vector<std::pair<std::uint32_t, hpx::future<std::uint64_t>>> sent;
+        for (hpx::id_type const& id : hpx::find_remote_localities())
+        {
+            // sending it may block, see post_notification
+            sent.emplace_back(hpx::naming::get_locality_id_from_id(id),
+                hpx::async([id]() -> hpx::future<std::uint64_t> {
+                    return hpx::async(forget_leaving_locality_action(), id,
+                        hpx::get_locality_id());
+                }));
+        }
+
+        std::map<std::uint32_t, std::uint64_t> expected;
+        auto const deadline =
+            std::chrono::steady_clock::now() + connection_cache_removal_timeout;
+        for (auto& [source, f] : sent)
+        {
+            if (f.wait_until(deadline) == hpx::future_status::ready &&
+                !f.has_exception())
+            {
+                expected.emplace(source, f.get());
+            }
+            else
+            {
+                LRT_(warning).format(
+                    "runtime_support::stop: locality {} did not answer, calls "
+                    "it has sent may be lost",
+                    source);
+            }
+        }
+
+        if (std::uint64_t const missing = hpx::get_runtime_distributed()
+                .get_parcel_handler()
+                .wait_for_object_parcels(
+                    expected, connection_cache_removal_timeout);
+            missing != 0)
+        {
+            LRT_(warning).format(
+                "runtime_support::stop: {} calls to objects that can be "
+                "migrated did not arrive in time, they may be lost",
+                missing);
+        }
+    }
 
     // How long a locality waits for its own threads to finish before it
     // hands the termination detection token on, see
@@ -2443,6 +2508,12 @@ namespace hpx::components::server {
                         parcelset::detail::abandon_all_outstanding_calls();
                     }
 #endif
+#if defined(HPX_HAVE_NETWORKING)
+                    if (remove_from_remote_caches)
+                    {
+                        stop_calls_to_migrated_objects();
+                    }
+#endif
 
                     auto const duration_timeout = hpx::chrono::steady_duration(
                         std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -2690,6 +2761,31 @@ namespace hpx::components::server {
                     post(HPX_MOVE(ipt));
                     return sent;
                 }));
+        }
+
+        // Calls f, which has called the given locality or waits for it. AGAS
+        // reports a locality that has disconnected in the meantime as unknown
+        // (bad_parameter) until this locality has recorded its disconnect.
+        // Report this as locality_was_disconnected, which is what happens
+        // later on.
+        template <typename F>
+        void report_unknown_as_disconnected(hpx::id_type const& id, F&& f)
+        {
+            try
+            {
+                f();
+            }
+            catch (hpx::exception const& e)
+            {
+                if (e.get_error() != hpx::error::bad_parameter)
+                {
+                    throw;
+                }
+                HPX_THROW_EXCEPTION(hpx::error::locality_was_disconnected,
+                    "runtime_support::remove_locality_from_connection_cache",
+                    "locality {} has disconnected already",
+                    naming::get_locality_id_from_id(id));
+            }
         }
     }    // namespace
 
@@ -3111,46 +3207,35 @@ namespace hpx::components::server {
 
             // Sent on a thread of its own, see post_notification, so that the
             // deadline below bounds sending it as well
-            callbacks.emplace_back(
-                post_notification([id, locality, endpoints, forced](
-                                      indirect_packaged_task&& ipt) {
-                    try
-                    {
+            if (forced)
+            {
+                // Wait until it is done there: calls could still go to old
+                // addresses on the removed locality otherwise.
+                callbacks.emplace_back(hpx::async([id, locality, endpoints] {
+                    return hpx::async(
+                        action_type(), id, locality, endpoints, true)
+                        .then(hpx::launch::sync, [id](hpx::future<void>&& f) {
+                            report_unknown_as_disconnected(
+                                id, [&] { f.get(); });
+                        });
+                }));
+                continue;
+            }
+
+            // a locality that leaves by itself gets no replies anymore
+            callbacks.emplace_back(post_notification(
+                [id, locality, endpoints](indirect_packaged_task&& ipt) {
+                    report_unknown_as_disconnected(id, [&] {
                         hpx::post_cb(action_type(), id, HPX_MOVE(ipt), locality,
-                            endpoints, forced);
-                    }
-                    catch (hpx::exception const& e)
-                    {
-                        // The locality was registered when the list above
-                        // was made. If it can't be resolved anymore, it has
-                        // disconnected since (for instance, it calls
-                        // hpx::disconnect at the same time as this
-                        // locality): it has no connections to drop anymore.
-                        // AGAS reports such a locality as unknown
-                        // (bad_parameter) until this locality has recorded
-                        // its disconnect (a destination recorded as
-                        // disconnected completes the callback with
-                        // locality_was_disconnected instead of throwing).
-                        // Report both the same way, so the wait below
-                        // ignores this locality.
-                        if (e.get_error() != hpx::error::bad_parameter)
-                        {
-                            throw;
-                        }
-                        HPX_THROW_EXCEPTION(
-                            hpx::error::locality_was_disconnected,
-                            "runtime_support::"
-                            "remove_locality_from_connection_cache",
-                            "locality {} has disconnected already",
-                            naming::get_locality_id_from_id(id));
-                    }
+                            endpoints, false);
+                    });
                 }));
         }
 
-        // Each callback completes once the request was sent, or failed to be
-        // sent, to its locality. A locality that went away without having been
+        // Each callback completes once the request was sent (or handled, see
+        // above), or has failed. A locality that went away without having been
         // disconnected (it crashed, or the network to it is gone) may keep its
-        // request from being sent for a long time, depending on the
+        // request from being sent or handled for a long time, depending on the
         // parcelport. That must not block the removal of an unrelated locality
         // (hpx::force_disconnect()) or a locality that disconnects itself
         // (hpx::disconnect()): the request only lets the other localities drop

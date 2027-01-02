@@ -75,6 +75,8 @@ namespace hpx::actions {
         // base_action::trigger_continuation_error)
         bool trigger_continuation_error(std::exception_ptr const& e) override;
 
+        naming::gid_type get_continuation_id() const override;
+
         /// The \a get_thread_function constructs a proper thread function for
         /// a \a thread, encapsulating the functionality and the arguments
         /// of the action it is called for.
@@ -151,6 +153,13 @@ namespace hpx::actions {
     bool transfer_continuation_action<Action>::has_continuation() const
     {
         return true;
+    }
+
+    template <typename Action>
+    naming::gid_type transfer_continuation_action<Action>::get_continuation_id()
+        const
+    {
+        return cont_.get_id() ? cont_.get_id().get_gid() : naming::invalid_gid;
     }
 
     template <typename Action>

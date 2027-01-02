@@ -60,6 +60,10 @@ namespace hpx::actions {
 
         virtual bool has_continuation() const = 0;
 
+        /// Return the id of the LCO the continuation of this action targets,
+        /// or an invalid id if there is none.
+        virtual naming::gid_type get_continuation_id() const = 0;
+
         /// Pass the given error to the continuation of this action, as
         /// continuation::trigger_error does: the error is sent to the LCO the
         /// continuation targets. The parcel layer calls this if sending the

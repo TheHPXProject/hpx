@@ -31,6 +31,12 @@ namespace hpx::parcelset {
     // parcelhandler::make_write_handler). This doesn't throw.
     HPX_CXX_EXPORT HPX_EXPORT void route_migrated_parcel(parcel p) noexcept;
 
+    // The locality a parcel goes to may leave while the parcel waits for its
+    // arguments. If its object has migrated away from there before, AGAS knows
+    // where it is now. Returns whether the parcel was routed.
+    HPX_CXX_EXPORT HPX_EXPORT bool route_if_disconnected(
+        parcel& p, write_handler_type& f);
+
     // Continue a send on a new HPX thread: send(parcel(s), handler(s)) runs
     // there, and takes both by moving them out. Parcels and Handlers are
     // either one parcel and its handler, or a vector of each. This doesn't

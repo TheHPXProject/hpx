@@ -54,7 +54,18 @@ namespace hpx::parcelset::detail {
         // then). Whether the loss of a locality affects the call is decided
         // once it happens, by looking up where the object lives (see
         // set_object_locality_resolver).
+        //
+        // The parcel may be sent to a locality the object has left already.
+        // The loss of that one affects the call as well, until the parcel was
+        // forwarded (see call_was_sent).
         void track_object(naming::gid_type const& object);
+
+        // The id of the LCO that receives the reply, has to be set before the
+        // call is tracked.
+        void set_reply_id(naming::gid_type const& id) noexcept
+        {
+            reply_id_ = naming::detail::get_stripped_gid(id);
+        }
 
         // Returns whether the caller has to complete this call. Always true
         // for a call that isn't tracked.
@@ -73,6 +84,8 @@ namespace hpx::parcelset::detail {
     private:
         friend HPX_EXPORT void abandon_outstanding_calls(std::uint32_t);
         friend HPX_EXPORT void abandon_all_outstanding_calls();
+        friend HPX_EXPORT void call_was_sent(
+            naming::gid_type const&, naming::gid_type const&, std::uint32_t);
         friend HPX_EXPORT bool finish_calls_to_leaving_locality(
             std::uint32_t, std::chrono::steady_clock::duration);
 
@@ -93,9 +106,24 @@ namespace hpx::parcelset::detail {
         // leaving (see finish_calls_to_leaving_locality()).
         bool link();
 
-        // Unlink the call if it was not claimed yet and mark it as abandoned,
-        // returns whether it was not claimed.
-        [[nodiscard]] bool claim_abandoned() noexcept;
+        // Selects the list the call is kept in
+        [[nodiscard]] static void const* list_key(
+            naming::gid_type const& reply_id) noexcept
+        {
+            return reinterpret_cast<void const*>(
+                static_cast<std::uintptr_t>(reply_id.get_lsb()));
+        }
+
+        [[nodiscard]] void const* list_key() const noexcept
+        {
+            return reply_id_ ? list_key(reply_id_) : this;
+        }
+
+        // Unlink the call and mark it as abandoned if it was not claimed yet,
+        // and if the object or the call is on the given locality. Returns
+        // whether that was done.
+        [[nodiscard]] bool claim_abandoned(
+            std::uint32_t locality_id, bool object_lives_there) noexcept;
 
         // Returns whether the object the call goes to lives on the given
         // locality (see track_object).
@@ -116,6 +144,7 @@ namespace hpx::parcelset::detail {
 
         // the object the call goes to (see track_object), if any
         naming::gid_type object_;
+        naming::gid_type reply_id_;
         std::uint32_t locality_id_ = 0;
         bool tracked_ = false;
         bool linked_ = false;
@@ -128,6 +157,12 @@ namespace hpx::parcelset::detail {
     // recorded as disconnected before: a call tracked after this returned then
     // fails when its parcel is sent.
     HPX_CXX_EXPORT HPX_EXPORT void abandon_outstanding_calls(
+        std::uint32_t locality_id);
+
+    // The parcel of a call to an object that can be migrated is sent, or was
+    // forwarded, to the given locality.
+    HPX_CXX_EXPORT HPX_EXPORT void call_was_sent(
+        naming::gid_type const& reply_id, naming::gid_type const& object,
         std::uint32_t locality_id);
 
     // Complete all calls waiting for a reply from any other locality with
@@ -154,12 +189,12 @@ namespace hpx::parcelset::detail {
     // Returns whether all of them have arrived.
     //
     // Some calls may still wait forever if they reach the locality too late:
-    //  - calls to objects that can migrate (see
-    //    outstanding_call::track_object): the locality that answers them isn't
-    //    known here,
     //  - calls that aren't tracked at all, e.g. hpx::async_continue,
     //  - calls still open after the given time, e.g. because the action
     //    returned a future that nobody makes ready anymore.
+    //
+    // Calls to objects that can migrate are not waited for here, their parcels
+    // are counted instead (see parcelhandler::stop_object_parcels).
     HPX_CXX_EXPORT HPX_EXPORT bool finish_calls_to_leaving_locality(
         std::uint32_t locality_id, std::chrono::steady_clock::duration timeout);
 

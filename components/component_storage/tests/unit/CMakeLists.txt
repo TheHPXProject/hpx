@@ -69,6 +69,16 @@ if(HPX_WITH_NETWORKING)
   )
 endif()
 
+# Needs a second locality, which exists with networking only
+if(HPX_WITH_NETWORKING)
+  set(tests ${tests} stored_component_cached_address)
+
+  set(stored_component_cached_address_FLAGS DEPENDENCIES
+                                            component_storage_component
+  )
+  set(stored_component_cached_address_PARAMETERS LOCALITIES 2)
+endif()
+
 # This test launches itself as a worker locality which it kills and
 # force-disconnects while an object is re-created there from a storage.
 if(HPX_WITH_SUPERVISION

@@ -313,9 +313,9 @@ namespace hpx::agas {
         return detail::resolve_locality(gid, ec);
     }
 
-    void remove_resolved_locality(naming::gid_type const& gid)
+    void remove_resolved_locality(naming::gid_type const& gid, bool forced)
     {
-        return detail::remove_resolved_locality(gid);
+        return detail::remove_resolved_locality(gid, forced);
     }
 #endif
 

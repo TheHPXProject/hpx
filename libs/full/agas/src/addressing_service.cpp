@@ -608,7 +608,7 @@ namespace hpx::agas {
     }
 
     void addressing_service::remove_resolved_locality(
-        naming::gid_type const& gid)
+        naming::gid_type const& gid, [[maybe_unused]] bool const forced)
     {
         std::unique_lock<hpx::shared_mutex> l(resolved_localities_mtx_);
         if (auto const it = resolved_localities_.find(gid);
@@ -616,6 +616,35 @@ namespace hpx::agas {
         {
             resolved_localities_.erase(it);
         }
+
+        l.unlock();
+
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // done once the loss is recorded, see parcelset::detail::locality_lost
+        if (forced)
+        {
+            return;
+        }
+#endif
+        remove_cache_entries_of_locality(naming::get_locality_id_from_gid(gid));
+    }
+
+    void addressing_service::remove_cache_entries_of_locality(
+        std::uint32_t const locality_id)
+    {
+        if (!caching_)
+        {
+            return;
+        }
+
+        // the ids managed by that locality are lost with it, keep them
+        std::unique_lock<hpx::shared_mutex> lock(gva_cache_mtx_);
+        gva_cache_->erase([&](std::pair<gva_cache_key, gva> const& p) {
+            return naming::get_locality_id_from_gid(p.second.prefix) ==
+                locality_id &&
+                naming::get_locality_id_from_gid(p.first.get_gid()) !=
+                locality_id;
+        });
     }
 
     bool addressing_service::get_console_locality(
@@ -1273,7 +1302,11 @@ namespace hpx::agas {
 
             if (naming::detail::store_in_cache(id))
             {
-                HPX_ASSERT(addr.address_);
+                // An object kept in a component_storage has no address,
+                // update_cache_entry does not store it.
+                HPX_ASSERT(addr.address_ ||
+                    addr.type_ >=
+                        to_int(components::component_enum_type::first_dynamic));
                 if (range_caching_)
                 {
                     // Put the range into the cache.
@@ -1340,21 +1373,19 @@ namespace hpx::agas {
             return false;
         }
 
-        // force routing if target object was migrated
+        // The target object may have been migrated away from here
+        bool migrated_away = false;
         if (naming::detail::is_migratable(id))
         {
             std::lock_guard<mutex_type> lock(migrated_objects_mtx_);
-            if (was_object_migrated_locked(id))
-            {
-                if (&ec != &throws)
-                    ec = make_success_code();
-                return false;
-            }
+            migrated_away = was_object_migrated_locked(id);
         }
 
-        // first look up the requested item in the cache
+        // first look up the requested item in the cache, force routing if it
+        // refers to where the target object was on this locality
         gva g;
-        if (naming::gid_type idbase; get_cache_entry(id, g, idbase, ec))
+        if (naming::gid_type idbase; get_cache_entry(id, g, idbase, ec) &&
+            !(migrated_away && g.prefix == get_local_locality()))
         {
             addr.locality_ = g.prefix;
             addr.type_ = g.type;
@@ -1393,8 +1424,9 @@ namespace hpx::agas {
         }
 #endif
 
-        // Try the cache.
-        if (caching_)
+        // Try the cache. It may have an old address of a migratable object,
+        // only calls can deal with that.
+        if (caching_ && !naming::detail::is_migratable(gid))
         {
             naming::address addr;
             error_code ec;
@@ -2185,6 +2217,16 @@ namespace hpx::agas {
             threads::register_thread(data, ec);
         }
 
+        // An object kept in a component_storage has no address. The one it gets
+        // when it is re-created has to be asked for, so don't store anything.
+        if (g.lva() == nullptr &&
+            g.type >= to_int(components::component_enum_type::first_dynamic))
+        {
+            if (&ec != &throws)
+                ec = make_success_code();
+            return;
+        }
+
         try
         {
             // The entry in AGAS for a locality's RTS component has a count of
@@ -2199,6 +2241,21 @@ namespace hpx::agas {
 
             {
                 std::unique_lock<hpx::shared_mutex> lock(gva_cache_mtx_);
+#if defined(HPX_HAVE_NETWORKING)
+                // The locality may have left or crashed in the meantime
+                std::uint32_t const target =
+                    naming::get_locality_id_from_gid(g.prefix);
+                bool gone = parcelset::locality_was_disconnected(target);
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+                gone = gone || parcelset::detail::was_locality_lost(target);
+#endif
+                if (gone && target != naming::get_locality_id_from_gid(gid))
+                {
+                    if (&ec != &throws)
+                        ec = make_success_code();
+                    return;
+                }
+#endif
                 if (!gva_cache_->update_if(
                         key, g, detail::check_for_collisions))
                 {
@@ -2227,6 +2284,24 @@ namespace hpx::agas {
                             gid, count, idbase.get_gid(), idbase.get_count());
                     }
                 }
+            }
+
+            // The object may have come to this locality in the meantime, the
+            // address is outdated then.
+            bool outdated = false;
+            {
+                std::lock_guard<mutex_type> lock(migrated_objects_mtx_);
+                if (auto const it = migrated_objects_table_.find(gid);
+                    it != migrated_objects_table_.end() &&
+                    it->second != nullptr)
+                {
+                    outdated = g.prefix != get_local_locality() ||
+                        g.lva() != it->second;
+                }
+            }
+            if (outdated)
+            {
+                remove_cache_entry(id);
             }
 
             if (&ec != &throws)
@@ -3070,6 +3145,10 @@ namespace hpx::agas {
         else if (lva != nullptr)
         {
             migrated_objects_table_.emplace(gid, lva);
+
+            // The cache may hold the address the object had before it came here.
+            remove_from_cache =
+                caching_ && naming::detail::store_in_cache(gid_);
         }
 
         // call the user code for the component instance to be migrated, if

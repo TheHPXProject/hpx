@@ -252,10 +252,9 @@ namespace hpx::components::server {
 
                 // With all the credits, like the id of a new component (see
                 // base_component::get_base_gid_dynamic). A stored component
-                // is migratable, and its address must not be cached.
+                // is migratable.
                 naming::gid_type gid = agas::get_next_id(1);
                 naming::detail::set_is_migratable(gid);
-                naming::detail::set_dont_store_in_cache(gid);
 
                 // The id has to be released through AGAS: as it has never been
                 // split, it would be deleted directly otherwise, but there is

@@ -351,6 +351,13 @@ namespace hpx {
     ///           parameter \a ec. Otherwise, it throws an instance of
     ///           hpx::exception.
     ///
+    /// \note     Calls to components that have migrated away from this locality
+    ///           may still be on their way here. The locality waits for them
+    ///           and forwards them before it leaves. It gives up if none of
+    ///           them has arrived for 5 seconds, or if another locality doesn't
+    ///           respond within that time. Calls that arrive later are lost,
+    ///           there is a warning in the log then.
+    ///
     /// This function will not wait for this locality to finish executing,
     /// rather it informs this locality that it should disconnect whenever
     /// there is no more work to be done.
@@ -390,6 +397,13 @@ namespace hpx {
     ///           function doesn't throw but returns the result code using the
     ///           parameter \a ec. Otherwise, it throws an instance of
     ///           hpx::exception.
+    ///
+    /// \note     Calls to components that have migrated away from this locality
+    ///           may still be on their way here. The locality waits for them
+    ///           and forwards them before it leaves. It gives up if none of
+    ///           them has arrived for 5 seconds, or if another locality doesn't
+    ///           respond within that time. Calls that arrive later are lost,
+    ///           there is a warning in the log then.
     ///
     /// This function will not wait for this locality to finish executing,
     /// rather it informs this locality that it should disconnect whenever
@@ -432,10 +446,11 @@ namespace hpx {
     ///           hpx::exception.
     ///
     /// This function blocks until the locality has been removed from AGAS and
-    /// the remaining localities have been told to drop it from their
-    /// connection caches. It waits a bounded time (a few seconds) for the
-    /// locality to acknowledge its shutdown, and for the request to each of
-    /// the remaining localities to be sent, so a locality that can't be
+    /// the remaining localities have dropped it from their connection caches.
+    /// From then on they don't send calls to old addresses of migrated objects
+    /// there anymore. It waits a bounded time (a few seconds) for the
+    /// locality to acknowledge its shutdown, and for each of the remaining
+    /// localities to handle the request, so a locality that can't be
     /// reached (it hangs, died without having been disconnected, or the
     /// network to it is partitioned) does not block the caller indefinitely.
     /// Delivering the request to a remaining locality that wasn't reached in

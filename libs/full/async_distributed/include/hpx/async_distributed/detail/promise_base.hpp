@@ -374,6 +374,13 @@ namespace hpx::lcos::detail {
 #endif
 
             id_ = lco_ptr->get_unmanaged_id();
+#if defined(HPX_HAVE_FORCE_DISCONNECT) && defined(HPX_HAVE_NETWORKING)
+            if constexpr (std::is_base_of_v<parcelset::detail::outstanding_call,
+                              SharedState>)
+            {
+                this->shared_state_->set_reply_id(id_.get_gid());
+            }
+#endif
             addr_ = naming::address(agas::get_locality(),
                 components::get_component_type<wrapped_type>(), lco_ptr.get());
 

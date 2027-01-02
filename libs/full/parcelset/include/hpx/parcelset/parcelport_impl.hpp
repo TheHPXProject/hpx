@@ -35,6 +35,7 @@
 #include <hpx/parcelset/device_conduit.hpp>
 #include <hpx/parcelset/encode_parcels.hpp>
 #include <hpx/parcelset/parcelhandler.hpp>
+#include <hpx/parcelset/reschedule_send.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -441,6 +442,11 @@ namespace hpx::parcelset {
             detail::parcel_await_apply(
                 HPX_MOVE(p), HPX_MOVE(f), flags,
                 [this, dest](parcel&& p, write_handler_type&& f) {
+                    if (route_if_disconnected(p, f))
+                    {
+                        return;
+                    }
+
                     if (connection_handler_traits<
                             ConnectionHandler>::send_immediate_parcels::value &&
                         can_send_immediate_impl(dest))
@@ -497,6 +503,28 @@ namespace hpx::parcelset {
                 HPX_MOVE(parcels), HPX_MOVE(handlers), flags,
                 [this, dest](std::vector<parcel>&& parcels,
                     std::vector<write_handler_type>&& handlers) {
+                    // keep those that weren't routed
+                    std::size_t count = 0;
+                    for (std::size_t i = 0; i != parcels.size(); ++i)
+                    {
+                        if (route_if_disconnected(parcels[i], handlers[i]))
+                        {
+                            continue;
+                        }
+                        if (count != i)
+                        {
+                            parcels[count] = HPX_MOVE(parcels[i]);
+                            handlers[count] = HPX_MOVE(handlers[i]);
+                        }
+                        ++count;
+                    }
+                    if (count == 0)
+                    {
+                        return;
+                    }
+                    parcels.resize(count);
+                    handlers.resize(count);
+
                     if (connection_handler_traits<
                             ConnectionHandler>::send_immediate_parcels::value &&
                         can_send_immediate_impl(dest))

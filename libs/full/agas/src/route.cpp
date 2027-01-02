@@ -36,8 +36,18 @@ namespace hpx::detail {
 
     void update_agas_cache(hpx::naming::gid_type const& gid,
         hpx::naming::address const& addr, std::uint64_t count,
-        std::uint64_t offset)
+        std::uint64_t offset,
+        [[maybe_unused]] hpx::naming::gid_type const& reply_id)
     {
+#if defined(HPX_HAVE_FORCE_DISCONNECT)
+        // the call may be waiting for a locality the object has left
+        if (reply_id)
+        {
+            hpx::parcelset::detail::call_was_sent(reply_id, gid,
+                hpx::naming::get_locality_id_from_gid(addr.locality_));
+        }
+#endif
+
         hpx::agas::update_cache_entry(gid, addr, count, offset);
     }
 }    // namespace hpx::detail
@@ -130,6 +140,8 @@ namespace hpx::agas::server {
         }
 
         hpx::id_type const source = p.source_id();
+        naming::gid_type const reply_id =
+            naming::detail::get_stripped_gid(p.continuation_id());
 
         // either send the parcel on its way or execute actions locally
         if (naming::get_locality_id_from_gid(p.addr().locality_) ==
@@ -167,7 +179,7 @@ namespace hpx::agas::server {
                 hpx::detail::try_catch_exception_ptr(
                     [&] {
                         hpx::post<update_agas_cache_action>(
-                            source, id, address, g.count, g.offset);
+                            source, id, address, g.count, g.offset, reply_id);
                     },
                     [&](std::exception_ptr const& ep) {
                         parcelset::detail::log_message(

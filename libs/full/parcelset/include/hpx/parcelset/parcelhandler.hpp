@@ -32,6 +32,7 @@
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -276,6 +277,22 @@ namespace hpx::parcelset {
         ///                hpx::force_disconnect (instead of leaving).
         void remove_from_connection_cache(naming::gid_type const& gid,
             endpoints_type const& endpoints, bool forced = false);
+
+        /// \brief Don't use cached addresses on the given locality anymore, it
+        ///        is about to leave. Returns how many parcels were sent there
+        ///        for objects that can be migrated.
+        std::uint64_t stop_object_parcels(std::uint32_t locality_id);
+
+        /// \brief Wait until this locality has received the given number of
+        ///        these parcels from each of the localities. Gives up if none
+        ///        of them has arrived for as long as the timeout, returns how
+        ///        many are missing.
+        std::uint64_t wait_for_object_parcels(
+            std::map<std::uint32_t, std::uint64_t> const& expected,
+            std::chrono::steady_clock::duration timeout);
+
+        /// \brief Called for each of these parcels once it was handled
+        void object_parcel_received(std::uint32_t source);
 
         /// \brief Tell that what a parcelport can reach has changed
         ///
@@ -572,7 +589,7 @@ namespace hpx::parcelset {
 
         // Prepare a parcel for sending. Returns whether the address of its
         // destination could be resolved locally.
-        static bool initialize_parcel(parcel& p);
+        bool initialize_parcel(parcel& p);
 
         // Hand the parcel to AGAS (its destination isn't resolved) or to the
         // message handler of its action, and return null. Otherwise return
@@ -707,6 +724,21 @@ namespace hpx::parcelset {
 
         /// the list of disconnected localities
         std::set<std::uint32_t> disconnected_localities_;
+
+        /// The number of parcels for objects that can be migrated, sent to and
+        /// received from another locality
+        struct object_parcels
+        {
+            std::uint64_t sent = 0;
+            std::uint64_t received = 0;
+            bool leaving = false;
+        };
+        mutex_type object_parcels_mtx_;
+        std::map<std::uint32_t, object_parcels> object_parcels_;
+
+        /// Count a parcel to be sent, returns false if that locality is about
+        /// to leave or was lost
+        bool count_object_parcel(std::uint32_t locality_id);
 
         /// the thread-manager to use (optional)
         threads::threadmanager* tm_;

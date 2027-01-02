@@ -241,6 +241,21 @@ namespace hpx::parcelset {
         return data_->schedule_action(num_thread);
     }
 
+    std::uint32_t parcel::counted_by() const
+    {
+        return data_ ? data_->counted_by() : naming::invalid_locality_id;
+    }
+
+    void parcel::set_counted_by(std::uint32_t const locality_id) const
+    {
+        data_->set_counted_by(locality_id);
+    }
+
+    naming::gid_type parcel::continuation_id() const
+    {
+        return data_ ? data_->continuation_id() : naming::invalid_gid;
+    }
+
     bool parcel::trigger_continuation_error(std::exception_ptr const& e)
     {
         return data_ && data_->trigger_continuation_error(e);

@@ -133,9 +133,10 @@ namespace hpx::naming {
                 // i.e. if a reference actually left the original locality.
                 // Alternatively we need to go this way if the id has never been
                 // resolved, which means we don't know anything about the component
-                // type.
+                // type. The cached address of a migratable object may be old.
                 naming::address addr;
-                if (gid_was_split(*p) || !agas::resolve_cached(*p, addr))
+                if (gid_was_split(*p) || naming::detail::is_migratable(*p) ||
+                    !agas::resolve_cached(*p, addr))
                 {
                     // decrement global reference count for the given gid,
                     std::int64_t const credits = get_credit_from_gid(*p);

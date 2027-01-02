@@ -77,7 +77,7 @@ namespace hpx::components {
     /// involving \a target's AGAS.
     ///
     /// The sequence is:
-    ///  1. allocate the id here, marked migratable and not cached, like
+    ///  1. allocate the id here, marked migratable, like
     ///     migration_support::get_base_gid does for a locally created
     ///     instance,
     ///  2. create the instance on \a target under that id, without binding it
@@ -112,10 +112,8 @@ namespace hpx::components {
         // returned id_type, which then owns the lifetime of the instance.
         naming::gid_type id = hpx::detail::get_next_id();
 
-        // The same marks migration_support::get_base_gid puts on the id of a
-        // locally created instance: resolve it through AGAS every time, as
-        // the object may move.
-        naming::detail::set_dont_store_in_cache(id);
+        // The same mark migration_support::get_base_gid puts on the id of a
+        // locally created instance.
         naming::detail::set_is_migratable(id);
 
         // The target gets the id without credits: it must not own a reference

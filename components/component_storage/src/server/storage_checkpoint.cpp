@@ -38,7 +38,7 @@ namespace hpx::components::server {
 
         // Removes the credits, but keeps what AGAS needs to know about the id:
         // it waits for the end of a migration only for ids marked as
-        // migratable, and the addresses of those must not be cached.
+        // migratable.
         naming::gid_type without_credits(naming::gid_type gid) noexcept
         {
             return naming::detail::
@@ -356,7 +356,6 @@ namespace hpx::components::server {
             // ids.
             naming::gid_type migratable = gid;
             naming::detail::set_is_migratable(migratable);
-            naming::detail::set_dont_store_in_cache(migratable);
 
             hpx::id_type const host = agas::get_colocation_id(launch::sync,
                 hpx::id_type(
