@@ -22,6 +22,7 @@
 
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
+#include <atomic>
 #endif
 #include <cstddef>
 #include <cstdint>
@@ -111,12 +112,12 @@ namespace hpx::parcelset::policies::mailbox {
         // admits in this call (each via the non-blocking page_batch of the
         // mailbox, gated by send_ready() for transports that allow only one
         // batch in flight per destination) and returns true when the connection
-        // is complete, false when one or more chunks remain but either no
-        // credit is left or the previous batch is still in flight, in which
-        // case the connection must be re-queued.  The sender holds this
-        // connection's destination reservation for the whole transfer, so
-        // poll_send() never interleaves with another concurrent connection to
-        // the same destination.
+        // is complete (the sender calls finish() then), false when one or more
+        // chunks remain but either no credit is left or the previous batch is
+        // still in flight, in which case the connection must be re-queued.
+        // The sender holds this connection's destination reservation for the
+        // whole transfer, so poll_send() never interleaves with another
+        // concurrent connection to the same destination.
         bool poll_send() noexcept;
 
         // The first part of poll_send(): returns true when all chunks are sent,
@@ -131,7 +132,38 @@ namespace hpx::parcelset::policies::mailbox {
             std::uint32_t chunk_idx, std::uint32_t checksum) const noexcept;
         std::size_t stage_chunk(
             std::uint32_t chunk_idx, unsigned char* buffer) noexcept;
+
+        // Calls the handlers. The reservation of the destination was given up
+        // before (see sender::background_work), so this must not use the
+        // mailboxes.
         void finish() noexcept;
+
+        // Whether the destination has got a part of the message, and waits for
+        // the rest.
+        constexpr bool partly_sent() const noexcept
+        {
+            return chunk_idx_ != 0 && chunk_idx_ < num_chunks_;
+        }
+
+        // The rest of the message isn't sent: finish() hands ec to the
+        // handlers.
+        void fail(error_code const& ec)
+        {
+            error_ = ec;
+
+            // The receiver can decode the archive before the zero-copy chunks
+            // have arrived. Once all of the archive was sent it may own the
+            // credits of the ids in there, they mustn't be returned here then
+            // (see parcel_buffer::note_written).
+            auto const& transferred =
+                this->buffer_.message_credits_transferred_;
+            if (transferred != nullptr && chunk_idx_ != 0 &&
+                static_cast<std::size_t>(chunk_idx_) * available_payload_ >=
+                    desc_.size() + this->buffer_.data_.size())
+            {
+                transferred->store(true, std::memory_order_release);
+            }
+        }
 
         friend struct sender<Policy>;
 
@@ -371,8 +403,8 @@ namespace hpx::parcelset::policies::mailbox {
             if (!reaches_run(
                     mailboxes.get_membership(), there_.get<locality_type>()))
             {
-                error_ = error_code(hpx::error::locality_was_disconnected,
-                    hpx::throwmode::lightweight);
+                fail(error_code(hpx::error::locality_was_disconnected,
+                    hpx::throwmode::lightweight));
                 return true;
             }
 
@@ -448,7 +480,6 @@ namespace hpx::parcelset::policies::mailbox {
             return false;    // final batch in flight: requeue and retry later
         }
 
-        finish();
         return true;
     }
 

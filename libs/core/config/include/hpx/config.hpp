@@ -375,7 +375,7 @@
 // cost model of the adaptive-spin scheduler tuner. A busy core loses little to
 // its neighbours spinning, so a microsecond spun costs less than one spent
 // waking a worker up. Can be changed at runtime with
-// hpx.scheduler_tuner.spin_weight.
+// hpx.scheduler_tuner.adaptive-spin.spin_weight.
 #if !defined(HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT)
 #  define HPX_SCHEDULER_TUNER_SPIN_WEIGHT_DEFAULT 0.25
 #endif

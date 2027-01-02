@@ -20,8 +20,6 @@
 #include <ios>
 #include <memory>
 
-using namespace std;
-using namespace hpx;
 using namespace hpx::iostream;
 using namespace hpx::iostream::test;
 

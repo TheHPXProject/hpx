@@ -13,13 +13,17 @@
 #include <hpx/parallel/util/nbits.hpp>
 #include <hpx/parallel/util/range.hpp>
 
+#include <hpx/config.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -84,14 +88,21 @@ namespace hpx::parallel::detail {
         bool construct = false;
         bool owner = false;
 
-        /// \brief constructor of the struct
+        /// \brief constructor of the struct, doesn't sort anything. Once it has
+        ///        finished the destructor runs even if the constructor
+        ///        delegating to it throws.
+        /// \param [in] paux : auxiliary memory, allocated if it is nullptr
+        explicit spin_sort_helper(value_type* paux) noexcept
+          : ptr(paux)
+          , nptr(0)
+        {
+        }
+
+        /// \brief sort the elements
         /// \param [in] first : range of elements to sort
         /// \param [in] last : range of elements to sort
         /// \param [in] comp : object for to compare two elements
-        /// \param [in] paux
-        /// \param [in] naux
-        spin_sort_helper(Iter first, Sent last, Compare comp, value_type* paux,
-            std::size_t naux);
+        void sort(Iter first, Sent last, Compare comp);
 
     public:
         /// \brief constructor of the struct
@@ -99,8 +110,9 @@ namespace hpx::parallel::detail {
         /// \param [in] last : range of elements to sort
         /// \param [in] comp : object for to Compare two elements
         spin_sort_helper(Iter first, Sent last, Compare comp = Compare())
-          : spin_sort_helper(first, last, comp, nullptr, 0)
+          : spin_sort_helper(nullptr)
         {
+            sort(first, last, comp);
         }
 
         /// \brief constructor of the struct
@@ -110,9 +122,9 @@ namespace hpx::parallel::detail {
         /// \param [in] range_aux : range used as auxiliary memory
         spin_sort_helper(
             Iter first, Sent last, Compare comp, range_buf range_aux)
-          : spin_sort_helper(first, last, comp, range_aux.begin(),
-                static_cast<std::size_t>(range_aux.size()))
+          : spin_sort_helper(range_aux.begin())
         {
+            sort(first, last, comp);
         }
 
         /// \brief destructor of the struct. Deallocate all the data structure
@@ -136,17 +148,13 @@ namespace hpx::parallel::detail {
         }
     };    // End of class spin_sort_helper
 
-    /// \brief constructor of the struct
+    /// \brief sort the elements
     /// \param [in] first : range of elements to sort
     /// \param [in] last : range of elements to sort
     /// \param [in] comp : object for to Compare two elements
-    /// \param [in] paux
-    /// \param [in] naux
     template <typename Iter, typename Sent, typename Compare>
-    spin_sort_helper<Iter, Sent, Compare>::spin_sort_helper(
-        Iter first, Sent last, Compare comp, value_type* paux, std::size_t naux)
-      : ptr(paux)
-      , nptr(naux)
+    void spin_sort_helper<Iter, Sent, Compare>::sort(
+        Iter first, Sent last, Compare comp)
     {
         util::range<Iter> r_input(first, last);
         HPX_ASSERT(r_input.size() >= 0);
@@ -251,6 +259,6 @@ namespace hpx::parallel::detail {
         typename std::iterator_traits<Iter>::value_type* paux, std::size_t naux)
     {
         spin_sort_helper<Iter, Sent, std::decay_t<Compare>> sorter(
-            first, last, HPX_FORWARD(Compare, comp), paux, naux);
+            first, last, HPX_MOVE(comp), {paux, paux + naux});
     }
 }    // namespace hpx::parallel::detail

@@ -160,8 +160,41 @@ set(task_size_single_loop_PARAMETERS
     --warmup_ms=0
 )
 
+# each family of algorithms is compiled on its own, so that a change to one
+# doesn't change the code measured for the others
+set(task_size_single_loop_SOURCES
+    task_size_single_loop/loops.hpp
+    task_size_single_loop/adjacent_difference.cpp
+    task_size_single_loop/all_any_none.cpp
+    task_size_single_loop/copy.cpp
+    task_size_single_loop/copy_if.cpp
+    task_size_single_loop/count.cpp
+    task_size_single_loop/data.cpp
+    task_size_single_loop/equal.cpp
+    task_size_single_loop/factors.cpp
+    task_size_single_loop/find.cpp
+    task_size_single_loop/lexicographical_compare.cpp
+    task_size_single_loop/merge.cpp
+    task_size_single_loop/minmax.cpp
+    task_size_single_loop/mismatch.cpp
+    task_size_single_loop/neighbours.cpp
+    task_size_single_loop/partition.cpp
+    task_size_single_loop/rates.cpp
+    task_size_single_loop/reduce.cpp
+    task_size_single_loop/remove.cpp
+    task_size_single_loop/replace.cpp
+    task_size_single_loop/reverse.cpp
+    task_size_single_loop/rotate.cpp
+    task_size_single_loop/scan.cpp
+    task_size_single_loop/set_operations.cpp
+    task_size_single_loop/swap_ranges.cpp
+    task_size_single_loop/sweep.cpp
+    task_size_single_loop/transform.cpp
+    task_size_single_loop/unique.cpp
+)
+
 foreach(benchmark ${benchmarks})
-  set(sources ${benchmark}.cpp)
+  set(sources ${benchmark}.cpp ${${benchmark}_SOURCES})
 
   source_group("Source Files" FILES ${sources})
 
@@ -187,3 +220,36 @@ foreach(benchmark ${benchmarks})
     )
   endif()
 endforeach()
+
+# The factors of the loops (see tools/iteration_factors.py): as a test each loop
+# runs a few times only, without checking what it measures
+add_hpx_performance_test(
+  "modules.algorithms" task_size_single_loop_factors
+  EXECUTABLE task_size_single_loop
+  PSEUDO_DEPS_NAME task_size_single_loop
+  THREADS_PER_LOCALITY 2
+  ARGS --factors
+       --loops=all
+       --executor=shared_suspending_fork_join
+       --elements=4096
+       --time_per_case_ms=0
+       --min_reps=1
+       --max_reps=1
+       --warmup_ms=0
+)
+
+# The loops at other copy rates: again only to see that it runs
+add_hpx_performance_test(
+  "modules.algorithms" task_size_single_loop_rates
+  EXECUTABLE task_size_single_loop
+  PSEUDO_DEPS_NAME task_size_single_loop
+  THREADS_PER_LOCALITY 4
+  ARGS --rates
+       --loops=all
+       --executor=shared_suspending_fork_join
+       --elements=16384
+       --time_per_case_ms=0
+       --min_reps=1
+       --max_reps=1
+       --warmup_ms=0
+)

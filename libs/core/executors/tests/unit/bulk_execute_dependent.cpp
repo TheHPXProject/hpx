@@ -20,11 +20,13 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <iostream>
 #include <memory>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -176,6 +178,76 @@ void test_exception(Executor&& exec, dependency_graph const& g)
         caught = true;
     }
     HPX_TEST(caught);
+}
+
+// Keep the first root unfinished while later ready entries are exhausted.
+// The blocked entry must be found after the root finally completes.
+template <typename Executor>
+void test_late_blocker(Executor&& exec)
+{
+    if (hpx::get_num_worker_threads() < 2)
+    {
+        return;
+    }
+
+    namespace ex = hpx::parallel::execution;
+    constexpr size_type ready_nodes = 64;
+
+    dependency_graph graph;
+    graph.add_node(1, {});
+    graph.add_node(1, {});
+    graph.add_node(1, {1, 0});
+    for (size_type i = 0; i != ready_nodes; ++i)
+    {
+        graph.add_node(1, {1});
+    }
+    graph.finish();
+
+    job_record record(graph);
+    std::atomic<bool> root_started{false};
+    std::atomic<bool> timed_out{false};
+    std::atomic<size_type> ready_done{0};
+
+    auto body = [&](size_type job) {
+        if (job == 0)
+        {
+            root_started.store(true, std::memory_order_release);
+            auto const deadline =
+                std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (ready_done.load(std::memory_order_acquire) != ready_nodes)
+            {
+                if (std::chrono::steady_clock::now() >= deadline)
+                {
+                    timed_out.store(true);
+                    break;
+                }
+                std::this_thread::yield();
+            }
+        }
+        else if (job == 1)
+        {
+            auto const deadline =
+                std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (!root_started.load(std::memory_order_acquire))
+            {
+                if (std::chrono::steady_clock::now() >= deadline)
+                {
+                    timed_out.store(true);
+                    break;
+                }
+                std::this_thread::yield();
+            }
+        }
+        else if (job >= 3)
+        {
+            ready_done.fetch_add(1, std::memory_order_acq_rel);
+        }
+        record.run(job, 42);
+    };
+    ex::bulk_async_execute_dependent(exec, body, graph).get();
+    HPX_TEST(!timed_out.load());
+    HPX_TEST_EQ(ready_done.load(), ready_nodes);
+    record.check_order();
 }
 
 // A graph that releases jobs while it runs, without nodes: the cells of a
@@ -395,6 +467,85 @@ void test_executor(Executor&& exec, std::string const& name)
     fan.finish();
     test_graph(exec, chain);
     test_graph(exec, fan);
+
+    // A ready suffix follows blocked entries in the same worker block.
+    // Exhausting the suffix must not hide a blocked entry when it is released.
+    for (size_type const blockers : {size_type(1), size_type(8)})
+    {
+        dependency_graph blocked_prefix;
+        blocked_prefix.add_node(1, {});    // delayed predecessor
+        blocked_prefix.add_node(1, {});    // predecessor of the ready suffix
+        for (size_type i = 0; i != blockers; ++i)
+        {
+            blocked_prefix.add_node(i % 2 + 1, {0, 1});
+        }
+        for (size_type i = 0; i != 128; ++i)
+        {
+            blocked_prefix.add_node(i % 3 + 1, {1});
+        }
+        blocked_prefix.finish();
+        test_graph(exec, blocked_prefix);
+        test_exception(exec, blocked_prefix);
+    }
+
+    // Each level has a job for every core, so every core owns one entry of
+    // each of them. The suspending fork-join executors use ready masks from
+    // three entries per core on. With and without a last job that waits for
+    // all of them.
+    auto const wide = static_cast<size_type>(2 * hpx::get_num_worker_threads());
+    for (size_type const levels : {1, 2, 3, 4})
+    {
+        for (bool const last_job : {false, true})
+        {
+            dependency_graph g;
+            size_type previous = g.add_node(wide, {});
+            for (size_type level = 1; level != levels; ++level)
+            {
+                previous = g.add_node(wide, {previous});
+            }
+            if (last_job)
+            {
+                g.add_node(1, {previous});
+            }
+            g.finish();
+            test_graph(exec, g);
+            test_exception(exec, g);
+        }
+    }
+
+    // Many levels that have a node with a job for every core each, more of
+    // them than bits in a word: alone, and next to a node with a single job.
+    // Each node waits for all nodes of the level before.
+    for (bool const small_nodes : {false, true})
+    {
+        dependency_graph g;
+        std::vector<size_type> previous;
+        for (size_type level = 0; level != 150; ++level)
+        {
+            std::vector<size_type> nodes;
+            if (small_nodes)
+            {
+                nodes.push_back(g.add_node(1, previous));
+            }
+            // every tenth level has none if there is another node
+            if (!small_nodes || level % 10 != 9)
+            {
+                nodes.push_back(g.add_node(wide, previous));
+            }
+            previous = std::move(nodes);
+        }
+        g.finish();
+        test_graph(exec, g);
+        test_exception(exec, g);
+    }
+
+    dependency_graph all_ready;
+    for (size_type i = 0; i != 128; ++i)
+    {
+        all_ready.add_node(i % 3 + 1, {});
+    }
+    all_ready.finish();
+    test_graph(exec, all_ready);
 
     for (unsigned int i = 0; i != 5; ++i)
     {
@@ -657,6 +808,88 @@ void test_independent(Executor const& exec, std::string const& name)
     HPX_TEST_EQ(changed.load(), std::size_t(0));
 }
 
+// Jobs of late nodes wait for each other, after steps that take longer than
+// the threads of the executor spin: the threads that wait for these nodes have
+// suspended, and as many of them as there are jobs have to be woken.
+template <typename Executor>
+void test_long_steps(Executor const& exec, std::string const& name)
+{
+    auto const cores = static_cast<size_type>(hpx::get_num_worker_threads());
+    if (cores < 3)
+    {
+        return;
+    }
+    std::cout << name << ", long steps" << std::endl;
+
+    // Each round: a long job, then nodes whose jobs together keep all but one
+    // core busy: in one node, in one node for each core, or in a node of one
+    // job and one of the others.
+    dependency_graph g;
+    std::vector<size_type> last_round;
+    std::vector<size_type> meeting_of;
+    size_type meetings = 0;
+    constexpr size_type long_job = static_cast<size_type>(-1);
+    for (int round = 0; round != 12; ++round)
+    {
+        size_type const root = g.add_node(1, last_round);
+        meeting_of.push_back(long_job);
+        last_round.clear();
+        if (round % 3 == 0)
+        {
+            last_round.push_back(g.add_node(cores - 1, {root}));
+        }
+        else if (round % 3 == 1)
+        {
+            std::generate_n(std::back_inserter(last_round), cores - 1,
+                [&] { return g.add_node(1, {root}); });
+        }
+        else
+        {
+            last_round.push_back(g.add_node(1, {root}));
+            last_round.push_back(g.add_node(cores - 2, {root}));
+        }
+        meeting_of.resize(meeting_of.size() + cores - 1, meetings);
+        ++meetings;
+    }
+    g.finish();
+    HPX_TEST_EQ(meeting_of.size(), std::size_t(g.jobs()));
+
+    std::vector<std::atomic<size_type>> arrived(meetings);
+    std::vector<std::atomic<int>> runs(g.jobs());
+    std::atomic<bool> timed_out{false};
+    hpx::parallel::execution::bulk_sync_execute_dependent(
+        exec,
+        [&](size_type const job) {
+            ++runs[job];
+            auto const now = std::chrono::steady_clock::now();
+            if (meeting_of[job] == long_job)
+            {
+                auto const end = now + std::chrono::microseconds(300);
+                // a wait, not a loop over data: no algorithm fits
+                while (std::chrono::steady_clock::now() < end)
+                {
+                }
+                return;
+            }
+
+            auto& count = arrived[meeting_of[job]];
+            ++count;
+            auto const deadline = now + std::chrono::seconds(10);
+            while (count.load() != cores - 1 && !timed_out)
+            {
+                if (std::chrono::steady_clock::now() > deadline)
+                {
+                    timed_out = true;
+                }
+                hpx::execution_base::this_thread::yield();
+            }
+        },
+        g);
+    HPX_TEST(!timed_out.load());
+    HPX_TEST(std::ranges::all_of(
+        runs, [](std::atomic<int> const& n) { return n.load() == 1; }));
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     if (vm.count("seed"))
@@ -666,6 +899,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::cout << "Using seed: " << seed << std::endl;
 
     test_executor(hpx::execution::parallel_executor(), "parallel_executor");
+    test_late_blocker(hpx::execution::parallel_executor());
     // one core: the jobs run level by level on the calling thread
     test_executor(hpx::execution::experimental::with_processing_units_count(
                       hpx::execution::parallel_executor(), 1),
@@ -676,9 +910,13 @@ int hpx_main(hpx::program_options::variables_map& vm)
     // async_execute, would be nested regions.
     test_executor(hpx::execution::experimental::suspending_fork_join_executor(),
         "suspending_fork_join_executor");
+    test_late_blocker(
+        hpx::execution::experimental::suspending_fork_join_executor());
     test_executor(
         hpx::execution::experimental::shared_suspending_fork_join_executor(),
         "shared_suspending_fork_join_executor");
+    test_late_blocker(
+        hpx::execution::experimental::shared_suspending_fork_join_executor());
     test_independent(
         hpx::execution::experimental::suspending_fork_join_executor(),
         "suspending_fork_join_executor, independent jobs");
@@ -689,6 +927,21 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_small_nodes(
         hpx::execution::experimental::shared_suspending_fork_join_executor(),
         "shared_suspending_fork_join_executor");
+    {
+        namespace ex = hpx::execution::experimental;
+        test_long_steps(ex::suspending_fork_join_executor(),
+            "suspending_fork_join_executor");
+        test_long_steps(ex::shared_suspending_fork_join_executor(),
+            "shared_suspending_fork_join_executor");
+        // the threads suspend at once
+        test_long_steps(
+            ex::suspending_fork_join_executor(
+                hpx::threads::thread_priority::bound,
+                hpx::threads::thread_stacksize::small_,
+                ex::suspending_fork_join_executor::loop_schedule::static_,
+                std::chrono::nanoseconds(0)),
+            "suspending_fork_join_executor without spinning");
+    }
     test_wrapped_cores();
     test_forwarding();
 

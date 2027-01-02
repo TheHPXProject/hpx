@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     // clang-format off
@@ -123,16 +125,19 @@ namespace hpx {
 #include <hpx/parallel/algorithms/sort.hpp>
 #include <hpx/parallel/util/compare_projected.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
+#include <hpx/parallel/util/detail/handle_remote_exceptions.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <exception>
 #include <iterator>
 #include <list>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -197,7 +202,7 @@ namespace hpx::parallel {
         /// \param comp     object to Comp two elements
         ///
         HPX_CXX_CORE_EXPORT template <typename Iter, typename Comp>
-        constexpr void pivot3(Iter first, Iter last, Comp&& comp) noexcept
+        constexpr void pivot3(Iter first, Iter last, Comp&& comp)
         {
             auto n2 = (last - first) / 2;
             Iter it_val =
@@ -229,27 +234,29 @@ namespace hpx::parallel {
                 pivot3(first, end, comp);
             }
 
-            typename std::iterator_traits<Iter>::value_type const pivot =
-                *first;
+            // (the first element stays where it is until the end)
+            pivot_element<Iter> const pivot(first);
 
             Iter c_first = first + 1, c_last = end - 1;
-            while (c_first < end && HPX_INVOKE(comp, *c_first, pivot))
+            while (c_first < end && HPX_INVOKE(comp, *c_first, *pivot))
             {
                 ++c_first;
             }
-            while (c_last > first && HPX_INVOKE(comp, pivot, *c_last))
+            while (c_last > first && HPX_INVOKE(comp, *pivot, *c_last))
             {
                 --c_last;
             }
 
             while (c_first < c_last)
             {
-                std::ranges::iter_swap(c_first++, c_last--);
-                while (c_first < end && HPX_INVOKE(comp, *c_first, pivot))
+                std::ranges::iter_swap(c_first, c_last);
+                ++c_first;
+                --c_last;
+                while (c_first < end && HPX_INVOKE(comp, *c_first, *pivot))
                 {
                     ++c_first;
                 }
-                while (c_last > first && HPX_INVOKE(comp, pivot, *c_last))
+                while (c_last > first && HPX_INVOKE(comp, *pivot, *c_last))
                 {
                     --c_last;
                 }
@@ -409,9 +416,17 @@ namespace hpx::parallel {
                         {
                             std::list<std::exception_ptr> errors;
                             if (leftf.has_exception())
-                                errors.push_back(leftf.get_exception_ptr());
+                            {
+                                util::detail::handle_remote_exceptions<
+                                    ExPolicy>::call(leftf.get_exception_ptr(),
+                                    errors);
+                            }
                             if (rightf.has_exception())
-                                errors.push_back(rightf.get_exception_ptr());
+                            {
+                                util::detail::handle_remote_exceptions<
+                                    ExPolicy>::call(rightf.get_exception_ptr(),
+                                    errors);
+                            }
 
                             throw exception_list(HPX_MOVE(errors));
                         }
@@ -509,6 +524,9 @@ namespace hpx::parallel {
     struct partial_sort
       : public detail::algorithm<partial_sort<RandIter>, RandIter>
     {
+        static constexpr detail::written_elements writes =
+            detail::written_elements::arguments;
+
         static constexpr bool uses_legacy_futures = true;
 
         constexpr partial_sort() noexcept

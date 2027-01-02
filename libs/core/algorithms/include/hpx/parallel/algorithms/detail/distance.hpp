@@ -10,8 +10,12 @@
 #include <hpx/config.hpp>
 #include <hpx/modules/iterator_support.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
+#include <cstddef>
 #include <iterator>
 #include <type_traits>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -39,6 +43,37 @@ namespace hpx::parallel::detail {
                 ++offset;
             }
             return offset;
+        }
+    }
+
+    // Limit a counted operation to the available output, before converting
+    // the count to the unsigned size used by the partitioner.
+    template <typename Iter, typename Sent, typename Size>
+    constexpr std::size_t bounded_distance(Iter first, Sent last, Size count)
+    {
+        if (count <= 0)
+        {
+            return 0;
+        }
+
+        using common_type =
+            std::common_type_t<Size, std::iter_difference_t<Iter>>;
+        if constexpr (std::sized_sentinel_for<Sent, Iter>)
+        {
+            auto const available = last - first;
+            return static_cast<std::size_t>(
+                (std::min) (static_cast<common_type>(count),
+                    static_cast<common_type>(available)));
+        }
+        else
+        {
+            common_type n = 0;
+            while (n < static_cast<common_type>(count) && first != last)
+            {
+                ++first;
+                ++n;
+            }
+            return static_cast<std::size_t>(n);
         }
     }
 }    // namespace hpx::parallel::detail

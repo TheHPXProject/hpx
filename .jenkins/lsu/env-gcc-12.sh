@@ -23,9 +23,6 @@ configure_extra_options+=" -DHPX_WITH_COMPILER_WARNINGS=ON"
 configure_extra_options+=" -DHPX_WITH_COMPILER_WARNINGS_AS_ERRORS=ON"
 configure_extra_options+=" -DHPX_WITH_NETWORKING=OFF"
 
-# The pwrapi library still needs to be set up properly on rostam
-# configure_extra_options+=" -DHPX_WITH_POWER_COUNTER=ON"
-
 # enable additional handshaking in MPI parcelport
 configure_extra_options+=" -DHPX_WITH_TESTS_COMMAND_LINE=--hpx:ini=hpx.parcel.mpi.ack_handshake!=1"
 

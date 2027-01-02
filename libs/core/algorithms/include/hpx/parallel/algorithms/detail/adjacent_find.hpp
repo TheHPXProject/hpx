@@ -9,11 +9,14 @@
 #include <hpx/config.hpp>
 #include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
+#include <hpx/parallel/algorithms/iteration_factors.hpp>
 #include <hpx/parallel/util/loop.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <type_traits>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -51,12 +54,22 @@ namespace hpx::parallel::detail {
             PredProj&& pred_projected)
         {
             util::const_loop_idx_n<ExPolicy>(base_idx, part_begin, part_count,
-                tok, [&pred_projected, &tok](auto t, std::size_t i) {
-                    using hpx::get;
-                    if (pred_projected(get<0>(t), get<1>(t)))
-                        tok.cancel(i);
-                });
+                tok,
+                [&pred_projected, &tok](auto t, std::size_t i)
+                    HPX_LAMBDA_FORCEINLINE {
+                        using hpx::get;
+                        if (pred_projected(get<0>(t), get<1>(t)))
+                            tok.cancel(i);
+                    });
         }
+    };
+
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename... Args>
+    struct parts_iteration_cost<sequential_adjacent_find_t<Kind>, Args...>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::adjacent_find;
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)

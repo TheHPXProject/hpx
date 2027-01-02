@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx { namespace ranges {
@@ -823,12 +825,14 @@ namespace hpx { namespace ranges {
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::ranges {
 
@@ -938,8 +942,9 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::transform_inclusive_scan<
                 result_type>()
-                .call(hpx::execution::seq, std::begin(rng), std::end(rng), dest,
-                    HPX_MOVE(unary_op), HPX_MOVE(binary_op));
+                .call(hpx::execution::seq, std::ranges::begin(rng),
+                    std::ranges::end(rng), dest, HPX_MOVE(unary_op),
+                    HPX_MOVE(binary_op));
         }
 
         template <typename ExPolicy, typename Rng, typename O, typename BinOp,
@@ -972,8 +977,8 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::transform_inclusive_scan<
                 result_type>()
-                .call(HPX_FORWARD(ExPolicy, policy), std::begin(rng),
-                    std::end(rng), dest, HPX_MOVE(unary_op),
+                .call(HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng),
+                    std::ranges::end(rng), dest, HPX_MOVE(unary_op),
                     HPX_MOVE(binary_op));
         }
 
@@ -1081,8 +1086,9 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::transform_inclusive_scan<
                 result_type>()
-                .call(hpx::execution::seq, std::begin(rng), std::end(rng), dest,
-                    HPX_MOVE(unary_op), HPX_MOVE(init), HPX_MOVE(binary_op));
+                .call(hpx::execution::seq, std::ranges::begin(rng),
+                    std::ranges::end(rng), dest, HPX_MOVE(unary_op),
+                    HPX_MOVE(init), HPX_MOVE(binary_op));
         }
 
         template <typename ExPolicy, typename Rng, typename O, typename BinOp,
@@ -1117,9 +1123,9 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::transform_inclusive_scan<
                 result_type>()
-                .call(HPX_FORWARD(ExPolicy, policy), std::begin(rng),
-                    std::end(rng), dest, HPX_MOVE(unary_op), HPX_MOVE(init),
-                    HPX_MOVE(binary_op));
+                .call(HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng),
+                    std::ranges::end(rng), dest, HPX_MOVE(unary_op),
+                    HPX_MOVE(init), HPX_MOVE(binary_op));
         }
     } transform_inclusive_scan{};
 }    // namespace hpx::ranges

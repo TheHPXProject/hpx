@@ -30,11 +30,100 @@
 
 namespace hpx::execution::experimental {
 
+    namespace detail {
+
+        // The functions that the bulk operations run have names, so that a
+        // scheduler whose work runs elsewhere can recognize them and take the
+        // shape and the function out of them.
+
+        // Calls a function with one element of a shape and with the values of
+        // the predecessor, if there are any
+        HPX_CXX_CORE_EXPORT template <typename Shape, typename F>
+        struct shape_function
+        {
+            Shape shape;
+            F f;
+
+            template <typename... Args>
+            constexpr void operator()(std::size_t const i, Args&... args)
+            {
+                auto it = std::ranges::begin(shape);
+                std::ranges::advance(it, i);
+                HPX_INVOKE(f, *it, args...);
+            }
+        };
+
+        // Calls a function with one element of a shape and stores its result.
+        // The shape, the function, and its arguments come from the predecessor.
+        // F and Ts are the types that the executor has got, so that it can tell
+        // the type of the result beforehand.
+        HPX_CXX_CORE_EXPORT template <typename F, typename... Ts>
+        struct store_shape_result
+        {
+            template <typename Result, typename Shape>
+            constexpr void operator()(std::size_t const i,
+                std::vector<Result>& results, Shape const& shape, F& f,
+                Ts&... ts) const
+            {
+                auto it = std::ranges::begin(shape);
+                std::ranges::advance(it, i);
+                results[i] = HPX_INVOKE(f, *it, ts...);
+            }
+        };
+
+        // Returns the results after all calls have ended
+        HPX_CXX_CORE_EXPORT struct take_shape_results
+        {
+            template <typename Result, typename... Ts>
+            constexpr std::vector<Result> operator()(
+                std::vector<Result>&& results, Ts const&...) const
+            {
+                return HPX_MOVE(results);
+            }
+        };
+
+        // A scheduler can decide about the chunks of the parallel algorithms,
+        // as an executor can. Nothing here if it doesn't, as the algorithms
+        // look for these names.
+        HPX_CXX_CORE_EXPORT template <typename Scheduler>
+        struct chunks_of_scheduler
+        {
+        };
+
+        template <typename Scheduler>
+            requires requires(int params,
+                hpx::chrono::steady_duration const& duration, std::size_t n) {
+                Scheduler::maximal_number_of_chunks(params, n, n);
+                Scheduler::get_chunk_size(params, duration, n, n);
+            }
+        struct chunks_of_scheduler<Scheduler>
+        {
+            template <typename Parameters>
+            static constexpr std::size_t maximal_number_of_chunks(
+                Parameters&& params, std::size_t const cores,
+                std::size_t const count)
+            {
+                return Scheduler::maximal_number_of_chunks(
+                    HPX_FORWARD(Parameters, params), cores, count);
+            }
+
+            template <typename Parameters>
+            static constexpr std::size_t get_chunk_size(Parameters&& params,
+                hpx::chrono::steady_duration const& duration,
+                std::size_t const cores, std::size_t const count)
+            {
+                return Scheduler::get_chunk_size(
+                    HPX_FORWARD(Parameters, params), duration, cores, count);
+            }
+        };
+    }    // namespace detail
+
     ///////////////////////////////////////////////////////////////////////////
     /// Wraps a P2300 scheduler as an executor whose asynchronous operations
     /// return senders.
     HPX_CXX_CORE_EXPORT template <typename BaseScheduler>
     struct explicit_scheduler_executor
+      : detail::chunks_of_scheduler<std::decay_t<BaseScheduler>>
     {
         static_assert(hpx::execution::experimental::is_scheduler_v<
                           std::decay_t<BaseScheduler>>,
@@ -199,14 +288,11 @@ namespace hpx::execution::experimental {
                 using size_type = std::size_t;
                 size_type const n =
                     static_cast<size_type>(std::ranges::distance(shape));
+                auto bound_f =
+                    hpx::bind_back(HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...);
                 return bulk(schedule(sched_), n,
-                    [shape = HPX_MOVE(shape),
-                        bound_f = hpx::bind_back(HPX_FORWARD(F, f),
-                            HPX_FORWARD(Ts, ts)...)](size_type i) mutable {
-                        auto it = std::ranges::begin(shape);
-                        std::ranges::advance(it, i);
-                        HPX_INVOKE(bound_f, *it);
-                    });
+                    detail::shape_function<decltype(shape), decltype(bound_f)>{
+                        HPX_MOVE(shape), HPX_MOVE(bound_f)});
             }
             else
             {
@@ -224,24 +310,12 @@ namespace hpx::execution::experimental {
                 using result_vector_type = std::vector<result_type>;
                 result_vector_type result_vector(shape_size);
 
-                auto f_wrapper = [](size_type const i,
-                                     result_vector_type& result_vector,
-                                     auto const& shape, F& f, Ts&... ts) {
-                    auto it = std::ranges::begin(shape);
-                    result_vector[i] = HPX_INVOKE(f, *std::next(it, i), ts...);
-                };
-
-                auto get_result = [](result_vector_type&& result_vector,
-                                      auto const&, F&&, Ts&&...) {
-                    return HPX_MOVE(result_vector);
-                };
-
                 return continues_on(
                            just(HPX_MOVE(result_vector), HPX_MOVE(shape),
                                HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...),
                            sched_) |
-                    bulk(shape_size, HPX_MOVE(f_wrapper)) |
-                    then(HPX_MOVE(get_result));
+                    bulk(shape_size, detail::store_shape_result<F, Ts...>{}) |
+                    then(detail::take_shape_results{});
             }
         }
 
@@ -299,16 +373,12 @@ namespace hpx::execution::experimental {
             using size_type = std::size_t;
             size_type const n =
                 static_cast<size_type>(std::ranges::distance(shape));
+            auto bound_f =
+                hpx::bind_back(HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...);
             return continues_on(HPX_MOVE(pre_req), sched_) |
                 bulk(n,
-                    [shape = HPX_MOVE(shape),
-                        bound_f = hpx::bind_back(
-                            HPX_FORWARD(F, f), HPX_FORWARD(Ts, ts)...)](
-                        size_type i, auto&... receiver_args) mutable {
-                        auto it = std::ranges::begin(shape);
-                        std::ranges::advance(it, i);
-                        HPX_INVOKE(bound_f, *it, receiver_args...);
-                    });
+                    detail::shape_function<decltype(shape), decltype(bound_f)>{
+                        HPX_MOVE(shape), HPX_MOVE(bound_f)});
         }
 
     private:

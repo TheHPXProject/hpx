@@ -498,6 +498,10 @@ namespace hpx::parcelset::policies::tcp {
                 io_service, get_max_inbound_message_size(), *this);
 
             acceptor_->open(ep.protocol());
+            // A locality launched by this one would keep the port in use
+            // after this one has ended, and connect to its own copy of this
+            // socket instead of being refused.
+            util::set_close_on_exec(acceptor_->native_handle());
             if (dual_stack)
             {
                 // accept IPv4 connections as well (as IPv4-mapped IPv6
@@ -692,6 +696,7 @@ namespace hpx::parcelset::policies::tcp {
             std::lock_guard<hpx::spinlock> l(connections_mtx_);
             stopping_ = true;
             connections.swap(accepted_connections_);
+            outgoing_connections_.clear();
 #if defined(HPX_HOLDON_TO_OUTGOING_CONNECTIONS)
             write_connections_.clear();
 #endif
@@ -906,7 +911,8 @@ namespace hpx::parcelset::policies::tcp {
         for (std::size_t i = 0; i < HPX_MAX_NETWORK_RETRIES; ++i)
         {
             // stopped, see create_connection
-            if (acceptor_ == nullptr)
+            if (acceptor_ == nullptr ||
+                aborting_flush_.load(std::memory_order_acquire))
                 return ::asio::error::operation_aborted;
 
             ::asio::ip::tcp::endpoint connected;
@@ -988,24 +994,33 @@ namespace hpx::parcelset::policies::tcp {
         std::error_code error = ::asio::error::try_again;
         try
         {
+            // Stop retrying once the shutdown flush has expired. The acceptor
+            // remains open until do_stop(), after the flush completes.
+            if (aborting_flush_.load(std::memory_order_acquire))
+            {
+                return std::shared_ptr<sender>();
+            }
             if (in_parallel)
             {
                 error = connect_to_all_addresses(
                     sender_connection->socket(), loc, io_service);
 
                 // stopped, see below
-                if (acceptor_ == nullptr)
+                if (acceptor_ == nullptr ||
+                    (error && aborting_flush_.load(std::memory_order_acquire)))
+                {
                     return std::shared_ptr<sender>();
+                }
             }
             else
             {
                 refused_connect_retries retries;
                 for (std::size_t i = 0; i < HPX_MAX_NETWORK_RETRIES; ++i)
                 {
-                    // The acceptor is only nullptr when the parcelport has been
-                    // stopped. An exit here, avoids hangs when late parcels are
-                    // in flight (those are mainly decref requests).
-                    if (acceptor_ == nullptr)
+                    // A timed shutdown flush stops retries before do_stop()
+                    // closes the acceptor.
+                    if (acceptor_ == nullptr ||
+                        aborting_flush_.load(std::memory_order_acquire))
                     {
                         return std::shared_ptr<sender>();
                     }
@@ -1098,19 +1113,13 @@ namespace hpx::parcelset::policies::tcp {
         s.set_option(::asio::socket_base::linger(true, 0), option_ec);
         // NOLINTEND(bugprone-unused-return-value)
 
-#if defined(HPX_HOLDON_TO_OUTGOING_CONNECTIONS)
-        {
-            std::lock_guard<hpx::spinlock> lock(connections_mtx_);
-            write_connections_.insert(sender_connection);
-        }
-#endif
 #if defined(HPX_DEBUG)
         HPX_ASSERT(l == sender_connection->destination());
 
         // The peer may have reset the connection already (a locality that
         // exits or is disconnected): the first write reports that, so skip
-        // the check instead of throwing. The address connected to is one of
-        // the addresses of the destination.
+        // the check instead of throwing. Do this before the sender is made
+        // visible to shutdown cancellation.
         std::error_code endpoint_ec;
         ::asio::ip::tcp::endpoint const remote = s.remote_endpoint(endpoint_ec);
         if (!endpoint_ec)
@@ -1120,10 +1129,49 @@ namespace hpx::parcelset::policies::tcp {
         }
 #endif
 
+        {
+            std::lock_guard<hpx::spinlock> lock(connections_mtx_);
+            if (outgoing_connections_.size() >= 64 &&
+                outgoing_connections_.size() % 64 == 0)
+            {
+                std::erase_if(outgoing_connections_,
+                    [](std::weak_ptr<sender> const& connection) {
+                        return connection.expired();
+                    });
+            }
+            outgoing_connections_.push_back(sender_connection);
+#if defined(HPX_HOLDON_TO_OUTGOING_CONNECTIONS)
+            write_connections_.insert(sender_connection);
+#endif
+        }
         if (&ec != &throws)
             ec = make_success_code();
 
         return sender_connection;
+    }
+
+    void connection_handler::abort_outgoing_connections(
+        std::error_code const& reason)
+    {
+        std::vector<std::shared_ptr<sender>> connections;
+        {
+            std::lock_guard<hpx::spinlock> lock(connections_mtx_);
+            connections.reserve(outgoing_connections_.size());
+            for (std::weak_ptr<sender> const& weak : outgoing_connections_)
+            {
+                if (auto connection = weak.lock())
+                {
+                    connections.push_back(HPX_MOVE(connection));
+                }
+            }
+        }
+
+        for (std::shared_ptr<sender> const& connection : connections)
+        {
+            // Closing the socket completes a pending write or ACK read with
+            // an error, which runs the parcelport's completion callback.
+            connection->abort(reason);
+        }
     }
 
     parcelset::locality connection_handler::agas_locality(
@@ -1159,6 +1207,10 @@ namespace hpx::parcelset::policies::tcp {
         {
             // handle this incoming connection
             std::shared_ptr<receiver> c(receiver_conn);
+
+            // before do_stop knows this connection: it could close the socket
+            // meanwhile, and its handle may then belong to something else
+            util::set_close_on_exec(c->socket().native_handle());
 
             bool stopping = false;
             {

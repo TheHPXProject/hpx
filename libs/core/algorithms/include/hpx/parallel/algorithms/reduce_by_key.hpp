@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx { namespace experimental {
@@ -133,15 +135,19 @@ namespace hpx { namespace experimental {
 #include <hpx/parallel/util/zip_iterator.hpp>
 
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <type_traits>
 #include <utility>
 #include <vector>
+#endif
 
 /// \cond NOINTERNAL
 #ifdef EXTRA_DEBUG
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iostream>
 #include <iterator>
+#endif
 #define DEBUG_REDUCE_BY_KEY(a) std::cout << a
 #else
 #define DEBUG_REDUCE_BY_KEY(a)
@@ -304,14 +310,16 @@ namespace hpx::parallel::detail {
     // policy with a non async one so that no waits are necessary on the
     // internal algorithms. Async execution is handled by the wrapper layer that
     // calls this.
+    // The policy and the function objects are taken by value: some executors
+    // call the function of a task with copies of its arguments, others with the
+    // arguments as they were passed.
     // -------------------------------------------------------------------
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename RanIter,
         typename RanIter2, typename FwdIter1, typename FwdIter2,
         typename Compare, typename Func>
-    util::in_out_result<FwdIter1, FwdIter2> reduce_by_key_impl(
-        ExPolicy&& policy, RanIter key_first, RanIter key_last,
-        RanIter2 values_first, FwdIter1 keys_output, FwdIter2 values_output,
-        Compare&& comp, Func&& func)
+    util::in_out_result<FwdIter1, FwdIter2> reduce_by_key_impl(ExPolicy policy,
+        RanIter key_first, RanIter key_last, RanIter2 values_first,
+        FwdIter1 keys_output, FwdIter2 values_output, Compare comp, Func func)
     {
         using namespace hpx::parallel::detail;
         using namespace hpx::util;
@@ -487,9 +495,9 @@ namespace hpx::parallel::detail {
                 util::in_out_result<FwdIter1,
                     FwdIter2>>::get(execution::async_execute(policy.executor(),
                 hpx::util::deferred_call(
-                    &hpx::parallel::detail::reduce_by_key_impl<ExPolicy&&,
-                        RanIter, RanIter2, FwdIter1, FwdIter2, Compare&&,
-                        Func&&>,
+                    &hpx::parallel::detail::reduce_by_key_impl<
+                        std::decay_t<ExPolicy>, RanIter, RanIter2, FwdIter1,
+                        FwdIter2, std::decay_t<Compare>, std::decay_t<Func>>,
                     policy, key_first, key_last, values_first, keys_output,
                     values_output, HPX_FORWARD(Compare, comp),
                     HPX_FORWARD(Func, func))));

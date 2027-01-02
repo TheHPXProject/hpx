@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx { namespace ranges {
@@ -260,12 +262,14 @@ namespace hpx { namespace ranges {
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
 #include <hpx/parallel/util/detail/sender_util.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::ranges {
 
@@ -324,7 +328,8 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::uninitialized_value_construct<
                 iterator_type>()
-                .call(hpx::execution::seq, std::begin(rng), std::end(rng));
+                .call(hpx::execution::seq, std::ranges::begin(rng),
+                    std::ranges::end(rng));
         }
 
         template <typename ExPolicy, typename Rng>
@@ -346,8 +351,8 @@ namespace hpx::ranges {
 
             return hpx::parallel::detail::uninitialized_value_construct<
                 iterator_type>()
-                .call(HPX_FORWARD(ExPolicy, policy), std::begin(rng),
-                    std::end(rng));
+                .call(HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng),
+                    std::ranges::end(rng));
         }
     } uninitialized_value_construct{};
 

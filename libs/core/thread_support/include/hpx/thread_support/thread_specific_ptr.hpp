@@ -33,32 +33,38 @@ namespace hpx::util {
 
         [[nodiscard]] T* get() const noexcept
         {
-            return ptr_;
+            return ptr();
         }
 
         [[nodiscard]] T* operator->() const noexcept
         {
-            return ptr_;
+            return ptr();
         }
 
         [[nodiscard]] T& operator*() const noexcept
         {
-            HPX_ASSERT(nullptr != ptr_);
-            return *ptr_;
+            T* const p = ptr();
+            HPX_ASSERT(nullptr != p);
+            return *p;
         }
 
         void reset(T* new_value = nullptr) noexcept
         {
-            delete ptr_;
-            ptr_ = new_value;
+            T*& p = ptr();
+            delete p;
+            p = new_value;
         }
 
     private:
-        static thread_local T* ptr_;
+        // Not inlined, and with a fence: a task that was suspended can
+        // continue on another worker, and has to use that one's (see #6540)
+        HPX_NOINLINE static T*& ptr() noexcept
+        {
+            HPX_COMPILER_FENCE;
+            static thread_local T* ptr_ = nullptr;
+            return ptr_;
+        }
     };
-
-    template <typename T, typename Tag>
-    thread_local T* thread_specific_ptr<T, Tag>::ptr_ = nullptr;
 }    // namespace hpx::util
 
 #else

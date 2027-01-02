@@ -1,5 +1,5 @@
 //  Copyright (C) 2019-2022 T. Zachary Laine
-//  Copyright (c) 2023 Hartmut Kaiser
+//  Copyright (c) 2023-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -12,6 +12,7 @@
 #include <ostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -724,6 +725,66 @@ void std_flat_map_comparisons()
     HPX_TEST_LTE(map_123, map_123);
 }
 
+void std_flat_map_deduplication_and_heterogeneous_find()
+{
+    using fmap_t = hpx::detail::flat_map<std::string, int>;
+    using pair_t = std::pair<std::string, int>;
+
+    // container, range, and initializer_list ctors deduplicate equivalent keys
+    // while keeping the first occurrence
+    {
+        std::vector<std::string> const keys = {"b", "a", "b", "c", "a"};
+        std::vector<int> const vals = {20, 10, 99, 30, 88};
+
+        fmap_t m1(keys, vals);
+        HPX_TEST_EQ(m1.size(), 3u);
+        HPX_TEST_EQ(m1.at("a"), 10);
+        HPX_TEST_EQ(m1.at("b"), 20);
+        HPX_TEST_EQ(m1.at("c"), 30);
+        HPX_TEST_EQ(m1.erase("b"), 1u);
+        HPX_TEST(!m1.contains("b"));
+
+        fmap_t m2(keys, vals, keys.get_allocator());
+        HPX_TEST_EQ(m2.size(), 3u);
+        HPX_TEST_EQ(m2.at("a"), 10);
+        HPX_TEST_EQ(m2.at("b"), 20);
+
+        fmap_t m3 = {pair_t{"b", 20}, pair_t{"a", 10}, pair_t{"b", 99},
+            pair_t{"c", 30}, pair_t{"a", 88}};
+        HPX_TEST_EQ(m3, m2);
+    }
+
+    // range insert and sorted_unique insert preserve existing mapped values
+    {
+        fmap_t m = {pair_t{"a", 1}, pair_t{"c", 3}};
+        m.insert({pair_t{"b", 2}, pair_t{"a", 99}, pair_t{"b", 77},
+            pair_t{"d", 4}, pair_t{"c", 88}});
+        HPX_TEST_EQ(m.size(), 4u);
+        HPX_TEST_EQ(m.at("a"), 1);
+        HPX_TEST_EQ(m.at("b"), 2);
+        HPX_TEST_EQ(m.at("c"), 3);
+        HPX_TEST_EQ(m.at("d"), 4);
+
+        m.insert(hpx::detail::sorted_unique,
+            {pair_t{"b", 200}, pair_t{"d", 400}, pair_t{"e", 5}});
+        HPX_TEST_EQ(m.size(), 5u);
+        HPX_TEST_EQ(m.at("b"), 2);
+        HPX_TEST_EQ(m.at("d"), 4);
+        HPX_TEST_EQ(m.at("e"), 5);
+    }
+
+    // const heterogeneous find returns const_iterator
+    {
+        hpx::detail::flat_map<std::string, int, std::less<>> const cm = {
+            pair_t{"alpha", 1}, pair_t{"beta", 2}, pair_t{"gamma", 3}};
+        auto const it = cm.find(std::string_view("beta"));
+        HPX_TEST(it != cm.end());
+        HPX_TEST_EQ(it->first, std::string("beta"));
+        HPX_TEST_EQ(it->second, 2);
+        HPX_TEST(cm.find(std::string_view("missing")) == cm.end());
+    }
+}
+
 int main()
 {
     test_std_flat_map_iterator();
@@ -736,6 +797,7 @@ int main()
     std_flat_map_count_contains();
     std_flat_map_equal_range();
     std_flat_map_comparisons();
+    std_flat_map_deduplication_and_heterogeneous_find();
 
     return hpx::util::report_errors();
 }

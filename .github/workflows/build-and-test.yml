@@ -8,9 +8,14 @@ name: Linux (Debug, all tests)
 
 on:
   pull_request:
+    # changes of the documentation alone: its build, inspect and the
+    # formatting checks run without this filter
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - '**/*.rst'
   push:
     branches:
-      - master
       - 'release**'
   workflow_dispatch:
 
@@ -101,7 +106,8 @@ jobs:
           -DHPX_WITH_DATAPAR=On \
           -DHPX_WITH_DATAPAR_BACKEND=EMULATE \
           -DHPX_WITH_DEVICE_CONDUIT_UCX=On \
-          -DHPX_WITH_PARCELPORT_COUNTERS=On
+          -DHPX_WITH_PARCELPORT_COUNTERS=On \
+          -DHPX_WITH_COROUTINE_COUNTERS=On
 
           # Disable logging for now as otherwise we run out of diskspace on the
           # github runner instance

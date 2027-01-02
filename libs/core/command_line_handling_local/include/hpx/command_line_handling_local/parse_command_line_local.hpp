@@ -23,7 +23,7 @@ namespace hpx::util {
     HPX_CXX_CORE_EXPORT enum class commandline_error_mode : std::uint8_t {
         return_on_error = 1,
         rethrow_on_error = 2,
-        allow_unregistered = 3,
+        allow_unregistered = 4,
         ignore_aliases = 0x40,
         report_missing_config_file = 0x80
     };

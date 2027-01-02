@@ -129,7 +129,9 @@ namespace hpx::concurrency::details {
     // Note we don't define a invalid_thread_id2 since std::thread::id doesn't have one; it's
     // only used if MOODYCAMEL_CPP11_THREAD_LOCAL_SUPPORTED is defined anyway, which it won't
     // be.
-    inline thread_id_t thread_id() { return std::this_thread::get_id(); }
+    // HPX: Not inlined, and with a fence: the compiler may assume that pthread_self() always returns
+    // the same value, but a task can continue on another thread after it was suspended (see #6540).
+    HPX_NOINLINE inline thread_id_t thread_id() { HPX_COMPILER_FENCE; return std::this_thread::get_id(); }
 
     template<std::size_t> struct thread_id_size { };
     template<> struct thread_id_size<4> { typedef std::uint32_t numeric_t; };
@@ -169,7 +171,9 @@ namespace hpx::concurrency::details {
     typedef std::uintptr_t thread_id_t;
     inline constexpr thread_id_t invalid_thread_id  = 0;    // Address can't be nullptr
     inline constexpr thread_id_t invalid_thread_id2 = 1;    // Member accesses off a null pointer are also generally invalid. Plus it's not aligned.
-    inline thread_id_t thread_id() { static MOODYCAMEL_THREADLOCAL int x; return reinterpret_cast<thread_id_t>(&x); }
+    // HPX: Not inlined, and with a fence, so that a task gets the ID of the thread it runs on, also
+    // after it was suspended (see #6540). Otherwise two threads could use the same implicit producer.
+    HPX_NOINLINE inline thread_id_t thread_id() { HPX_COMPILER_FENCE; static MOODYCAMEL_THREADLOCAL int x; return reinterpret_cast<thread_id_t>(&x); }
 }
 #endif
 
@@ -564,8 +568,9 @@ namespace details
         }
 
         // Thread-local
-        static inline ThreadExitNotifier& instance()
+        HPX_NOINLINE static ThreadExitNotifier& instance()    // HPX: see thread_id()
         {
+            HPX_COMPILER_FENCE;
             static thread_local ThreadExitNotifier notifier;
             return notifier;
         }

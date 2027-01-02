@@ -189,7 +189,7 @@ namespace hpx::detail {
     static void list_symbolic_name(std::string const&, hpx::id_type const&);
     static void list_component_type(
         std::string const&, components::component_type);
-    static int force_disconnect_on_console(hpx::id_type const&);
+    static int force_disconnect_on_console(hpx::id_type const&, double);
 }    // namespace hpx::detail
 
 HPX_PLAIN_ACTION_ID(hpx::detail::console_print, console_print_action,
@@ -369,10 +369,16 @@ namespace hpx::detail {
     }
 
     ///////////////////////////////////////////////////////////////////////////
+    // disconnect a locality, shutdown_timeout is in seconds (negative: use the
+    // default)
+    static int force_disconnect_impl(hpx::id_type const& locality,
+        double shutdown_timeout, hpx::error_code& ec);
+
     // disconnect a locality on behalf of a non-console locality
-    int force_disconnect_on_console(hpx::id_type const& locality)
+    int force_disconnect_on_console(
+        hpx::id_type const& locality, double const shutdown_timeout)
     {
-        return hpx::force_disconnect(locality);
+        return force_disconnect_impl(locality, shutdown_timeout, hpx::throws);
     }
 
     ///////////////////////////////////////////////////////////////////////////
@@ -1281,8 +1287,9 @@ namespace hpx {
 
 #if defined(HPX_HAVE_DISTRIBUTED_RUNTIME)
     ///////////////////////////////////////////////////////////////////////////
-    int force_disconnect(
-        [[maybe_unused]] hpx::id_type const& locality, error_code& ec)
+    int detail::force_disconnect_impl(
+        [[maybe_unused]] hpx::id_type const& locality,
+        [[maybe_unused]] double const shutdown_timeout, error_code& ec)
     {
 #if defined(HPX_HAVE_FORCE_DISCONNECT)
         if (!threads::get_self_ptr())
@@ -1328,8 +1335,9 @@ namespace hpx {
                 return -1;
             }
 
-            int const result =
-                hpx::async<force_disconnect_action>(console, locality).get(ec);
+            int const result = hpx::async<force_disconnect_action>(
+                console, locality, shutdown_timeout)
+                                   .get(ec);
             return ec ? -1 : result;
         }
 
@@ -1363,7 +1371,7 @@ namespace hpx {
             return -1;
         }
 
-        bool const res = p->remove_locality(locality, ec);
+        bool const res = p->remove_locality(locality, shutdown_timeout, ec);
         return ec || !res ? -1 : 0;
 #else
         HPX_THROWS_IF(ec, hpx::error::invalid_status, "hpx::force_disconnect",
@@ -1372,6 +1380,25 @@ namespace hpx {
             "it.");
         return -1;
 #endif
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    int force_disconnect(hpx::id_type const& locality, error_code& ec)
+    {
+        return detail::force_disconnect_impl(locality, -1.0, ec);
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    int force_disconnect(hpx::id_type const& locality,
+        hpx::chrono::steady_duration const shutdown_timeout, error_code& ec)
+    {
+        // the runtime expects the timeout in seconds, a negative one would
+        // stand for the default
+        auto const shutdown_timeout_s =
+            std::chrono::duration_cast<std::chrono::duration<double>>(
+                shutdown_timeout.value());
+        return detail::force_disconnect_impl(
+            locality, (std::max) (0.0, shutdown_timeout_s.count()), ec);
     }
 #endif
 

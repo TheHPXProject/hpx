@@ -18,6 +18,7 @@
 #include <hpx/performance_counters/performance_counter.hpp>
 #include <hpx/performance_counters/server/arithmetics_counter.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -29,49 +30,6 @@
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::performance_counters::server {
-
-    ///////////////////////////////////////////////////////////////////////////
-    namespace detail {
-
-        template <typename Operation>
-        struct init_value;
-
-        template <>
-        struct init_value<std::plus<double>>
-        {
-            static constexpr double call() noexcept
-            {
-                return 0.0;
-            }
-        };
-
-        template <>
-        struct init_value<std::minus<double>>
-        {
-            static constexpr double call() noexcept
-            {
-                return 0.0;
-            }
-        };
-
-        template <>
-        struct init_value<std::multiplies<double>>
-        {
-            static constexpr double call() noexcept
-            {
-                return 1.0;
-            }
-        };
-
-        template <>
-        struct init_value<std::divides<double>>
-        {
-            static constexpr double call() noexcept
-            {
-                return 1.0;
-            }
-        };
-    }    // namespace detail
 
     ///////////////////////////////////////////////////////////////////////////
     template <typename Operation>
@@ -115,11 +73,26 @@ namespace hpx::performance_counters::server {
         std::vector<counter_value> base_values =
             counters_.get_counter_values(hpx::launch::sync);
 
-        // apply arithmetic operation
-        double value = detail::init_value<Operation>::call();
-        for (counter_value const& base_value : base_values)
+        // Without one of the values there is no result: leaving it out would
+        // give a wrong one. There is none at all if a wildcard matched nothing.
+        if (base_values.empty() ||
+            !std::all_of(base_values.begin(), base_values.end(),
+                [](counter_value const& base_value) {
+                    return status_is_valid(base_value.status_);
+                }))
         {
-            value = Operation()(value, base_value.get_value<double>());
+            counter_value invalid;
+            invalid.status_ = counter_status::invalid_data;
+            invalid.time_ = static_cast<std::int64_t>(hpx::get_system_uptime());
+            invalid.count_ = counters_.get_invocation_count();
+            return invalid;
+        }
+
+        // apply the arithmetic operation, starting with the first value
+        double value = base_values[0].get_value<double>();
+        for (std::size_t i = 1; i != base_values.size(); ++i)
+        {
+            value = Operation()(value, base_values[i].get_value<double>());
         }
 
         if (base_values[0].scale_inverse_ &&

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE topology SYSTEM "hwloc.dtd">
+<topology>
+  <object type="Machine" os_index="0" cpuset="0x7f" complete_cpuset="0x7f" online_cpuset="0x7f" allowed_cpuset="0x7f" nodeset="0xf" complete_nodeset="0xf" allowed_nodeset="0xf">
+    <object type="NUMANode" os_index="0" cpuset="0x1" complete_cpuset="0x1" online_cpuset="0x1" allowed_cpuset="0x1" nodeset="0x1" complete_nodeset="0x1" allowed_nodeset="0x1">
+      <object type="Core" os_index="0" cpuset="0x1" complete_cpuset="0x1" online_cpuset="0x1" allowed_cpuset="0x1" nodeset="0x1" complete_nodeset="0x1" allowed_nodeset="0x1">
+        <object type="PU" os_index="0" cpuset="0x1" complete_cpuset="0x1" online_cpuset="0x1" allowed_cpuset="0x1" nodeset="0x1" complete_nodeset="0x1" allowed_nodeset="0x1"/>
+      </object>
+    </object>
+    <object type="NUMANode" os_index="1" cpuset="0x6" complete_cpuset="0x6" online_cpuset="0x6" allowed_cpuset="0x6" nodeset="0x2" complete_nodeset="0x2" allowed_nodeset="0x2">
+      <object type="Core" os_index="1" cpuset="0x6" complete_cpuset="0x6" online_cpuset="0x6" allowed_cpuset="0x6" nodeset="0x2" complete_nodeset="0x2" allowed_nodeset="0x2">
+        <object type="PU" os_index="1" cpuset="0x2" complete_cpuset="0x2" online_cpuset="0x2" allowed_cpuset="0x2" nodeset="0x2" complete_nodeset="0x2" allowed_nodeset="0x2"/>
+        <object type="PU" os_index="2" cpuset="0x4" complete_cpuset="0x4" online_cpuset="0x4" allowed_cpuset="0x4" nodeset="0x2" complete_nodeset="0x2" allowed_nodeset="0x2"/>
+      </object>
+    </object>
+    <object type="NUMANode" os_index="2" cpuset="0x18" complete_cpuset="0x18" online_cpuset="0x18" allowed_cpuset="0x18" nodeset="0x4" complete_nodeset="0x4" allowed_nodeset="0x4">
+      <object type="Core" os_index="2" cpuset="0x18" complete_cpuset="0x18" online_cpuset="0x18" allowed_cpuset="0x18" nodeset="0x4" complete_nodeset="0x4" allowed_nodeset="0x4">
+        <object type="PU" os_index="3" cpuset="0x8" complete_cpuset="0x8" online_cpuset="0x8" allowed_cpuset="0x8" nodeset="0x4" complete_nodeset="0x4" allowed_nodeset="0x4"/>
+        <object type="PU" os_index="4" cpuset="0x10" complete_cpuset="0x10" online_cpuset="0x10" allowed_cpuset="0x10" nodeset="0x4" complete_nodeset="0x4" allowed_nodeset="0x4"/>
+      </object>
+    </object>
+    <object type="NUMANode" os_index="3" cpuset="0x60" complete_cpuset="0x60" online_cpuset="0x60" allowed_cpuset="0x60" nodeset="0x8" complete_nodeset="0x8" allowed_nodeset="0x8">
+      <object type="Core" os_index="3" cpuset="0x60" complete_cpuset="0x60" online_cpuset="0x60" allowed_cpuset="0x60" nodeset="0x8" complete_nodeset="0x8" allowed_nodeset="0x8">
+        <object type="PU" os_index="5" cpuset="0x20" complete_cpuset="0x20" online_cpuset="0x20" allowed_cpuset="0x20" nodeset="0x8" complete_nodeset="0x8" allowed_nodeset="0x8"/>
+        <object type="PU" os_index="6" cpuset="0x40" complete_cpuset="0x40" online_cpuset="0x40" allowed_cpuset="0x40" nodeset="0x8" complete_nodeset="0x8" allowed_nodeset="0x8"/>
+      </object>
+    </object>
+  </object>
+</topology>
+<!--
+  Copyright (c) 2026 The STE||AR-Group
+
+  SPDX-License-Identifier: BSL-1.0
+  Distributed under the Boost Software License, Version 1.0. (See accompanying
+  file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
+
+  Use the hwloc 1.x XML format so both 1.x and 2.x can load this topology.
+  Four NUMA domains of one core each with 1, 2, 2, and 2 PUs. This comment is at
+  the end because the XML parser built into hwloc doesn't accept it further up.
+-->

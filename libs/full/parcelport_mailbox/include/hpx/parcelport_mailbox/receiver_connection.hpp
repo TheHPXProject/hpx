@@ -133,6 +133,15 @@ namespace hpx::parcelset::policies::mailbox {
                 return finish(connection_state::failed);
             }
 
+            // The source has given up on the message and sends nothing more.
+            if ((state_ == connection_state::collecting ||
+                    state_ == connection_state::draining_malformed) &&
+                mailboxes_.closed(static_cast<std::size_t>(src_)))
+            {
+                discard_message();
+                return finish(connection_state::failed);
+            }
+
             switch (state_)
             {
             case connection_state::initialized:

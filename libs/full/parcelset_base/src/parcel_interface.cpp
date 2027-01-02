@@ -164,7 +164,7 @@ namespace hpx::parcelset {
         return data_ ? data_->get_serialization_filter() : nullptr;
     }
 
-    policies::message_handler* parcel::get_message_handler(
+    std::shared_ptr<policies::message_handler> parcel::get_message_handler(
         locality const& loc) const
     {
         return data_ ? data_->get_message_handler(loc) : nullptr;
@@ -334,8 +334,8 @@ namespace hpx::parcelset {
                 p.destination_locality_id());
         }
 
-        // The parcel goes into the auxinfo of the exception: HPX_GET_EXCEPTION
-        // would drop it, it ignores the message for an error code.
+        // The parcel goes into the auxinfo of the exception, not into its
+        // message: the parcel should not become part of what().
         return hpx::detail::get_exception(
             hpx::exception(ec), function, __FILE__, __LINE__, dump_parcel(p));
     }

@@ -15,12 +15,14 @@ set(tests
     decode_chunks_index_bounds
     device_conduit
     fast_path_fallback
+    flush_background_work
     inactive_parcelport_endpoint
     locality_fenced
     needs_preprocessing_internal
     optimistic_archive
     put_parcels
     receive_device
+    resend_queued_parcels
     set_parcel_write_handler
     temporary_ids
     zero_copy_parcel
@@ -41,6 +43,14 @@ if(HPX_WITH_PARCELPORT_COUNTERS)
   )
 endif()
 
+# stops one of its processes, and looks into /proc
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  list(APPEND tests disconnect_frozen_peer)
+  set(disconnect_frozen_peer_PARAMETERS LOCALITIES 3 THREADS_PER_LOCALITY 2
+                                        TIMEOUT 150
+  )
+endif()
+
 # parcels keep buffers for their zero-copy chunks only with thrust (the
 # serialization of device memory)
 if(HPX_WITH_THRUST AND (HPX_WITH_CUDA OR HPX_WITH_HIP))
@@ -54,6 +64,7 @@ set(fast_path_fallback_PARAMETERS LOCALITIES 2)
 set(locality_fenced_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
 set(put_parcels_PARAMETERS LOCALITIES 2)
 set(receive_device_PARAMETERS LOCALITIES 2)
+set(resend_queued_parcels_PARAMETERS LOCALITIES 2 THREADS_PER_LOCALITY 2)
 set(set_parcel_write_handler_PARAMETERS LOCALITIES 2)
 set(zero_copy_parcel_PARAMETERS LOCALITIES 2)
 
@@ -77,6 +88,44 @@ foreach(test ${tests})
   )
 
 endforeach()
+
+# the same test with a parcelport that sends parcels right away
+add_hpx_executable(
+  resend_queued_parcels_immediate_test INTERNAL_FLAGS
+  SOURCES resend_queued_parcels.cpp
+  EXCLUDE_FROM_ALL
+  HPX_PREFIX ${HPX_BUILD_PREFIX}
+  FOLDER "Tests/Unit/Modules/Full/Parcelset"
+)
+
+target_compile_definitions(
+  resend_queued_parcels_immediate_test PRIVATE HPX_RESEND_TEST_IMMEDIATE
+)
+
+add_hpx_unit_test(
+  "modules.parcelset" resend_queued_parcels_immediate
+  ${resend_queued_parcels_PARAMETERS} RUN_SERIAL
+)
+
+# The test defines HPX_PARCELPORT_IMPL_EXPORT for its own parcelport. This has
+# no effect on headers that were compiled before, as part of the HPX module or
+# as precompiled headers.
+set_target_properties(
+  flush_background_work_test resend_queued_parcels_test
+  resend_queued_parcels_immediate_test PROPERTIES DISABLE_PRECOMPILE_HEADERS ON
+)
+
+if(HPX_WITH_CXX_MODULES)
+  target_compile_definitions(
+    flush_background_work_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+  )
+  target_compile_definitions(
+    resend_queued_parcels_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+  )
+  target_compile_definitions(
+    resend_queued_parcels_immediate_test PRIVATE HPX_HAVE_FORCE_NO_CXX_MODULES
+  )
+endif()
 
 if(HPX_WITH_PARCELPORT_COUNTERS)
   foreach(optimization array zero_copy zero_copy_receive)
@@ -131,6 +180,8 @@ if(HPX_WITH_ITTNOTIFY AND HPX_WITH_PARCEL_PROFILING)
   )
   add_dependencies(itt_parcel_events_test hpx_itt_test_collector)
 
+  # A parcel is routed through AGAS and forwarded only if the localities that
+  # create it, resolve its address and receive it differ, so there are three.
   # The scheduled-marker check needs the large parcels received with zero-copy,
   # so both zero-copy options are pinned on. Lock backtraces
   # (HPX_WITH_VERIFY_LOCKS_BACKTRACE) would make the test take about a minute,
@@ -139,7 +190,7 @@ if(HPX_WITH_ITTNOTIFY AND HPX_WITH_PARCEL_PROFILING)
   add_hpx_unit_test(
     "modules.parcelset" itt_parcel_events
     --collector=$<TARGET_FILE:hpx_itt_test_collector>
-    LOCALITIES 2
+    LOCALITIES 3
     THREADS_PER_LOCALITY 2
     TIMEOUT 300
     RUN_SERIAL

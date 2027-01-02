@@ -46,9 +46,9 @@ namespace hpx::parcelset::policies::mpi {
 
         using buffer_type = parcel_buffer<>;
 
-        constexpr int ack_tag() const noexcept
+        int ack_tag() const noexcept
         {
-            return static_cast<int>(tag_ | util::mpi_environment::MPI_ACK_TAG);
+            return tag_ | util::mpi_environment::MPI_ACK_TAG;
         }
 
     public:
@@ -67,6 +67,12 @@ namespace hpx::parcelset::policies::mpi {
         {
             header header_ = header(header_data);
             header_.assert_valid();
+
+#if defined(HPX_HAVE_PARCEL_PROFILING)
+            // every message carries at least one parcel, the count is zero only
+            // if the sender has not set it
+            HPX_ASSERT(header_.num_parcels() != 0);
+#endif
 
 #if defined(HPX_HAVE_PARCELPORT_COUNTERS)
             parcelset::data_point& data = buffer_.data_point_;

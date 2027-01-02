@@ -182,21 +182,6 @@ namespace hpx::parallel::execution::detail {
             return (pu + first_thread) % pool_threads;
         }
 
-        HPX_FORCEINLINE constexpr std::uint32_t wrapped_pu_num(
-            std::uint32_t pu, bool const needs_wraparound) const noexcept
-        {
-            if (!needs_wraparound || pu < available_threads)
-            {
-                return pu;
-            }
-
-            while (pu >= available_threads)
-            {
-                pu -= available_threads;
-            }
-            return pu;
-        }
-
         // The mask of the first num_threads workers of the operation: the
         // processing units of the worker threads of the pool that spawn
         // assigns to them (see pool_worker). The lowest processing units of
@@ -337,15 +322,11 @@ namespace hpx::parallel::execution::detail {
             std::uint32_t worker_thread = 0;
             bool main_thread_ok = false;
 
-            bool const needs_wraparound =
-                num_threads > available_threads || first_thread != 0;
-
             auto const& rp = hpx::resource::get_partitioner();
             std::size_t main_pu_num;
             if (local_worker_thread != static_cast<std::uint32_t>(-1))
             {
-                main_pu_num = rp.get_pu_num(
-                    wrapped_pu_num(local_worker_thread, needs_wraparound));
+                main_pu_num = rp.get_pu_num(local_worker_thread);
             }
             else
             {
@@ -383,10 +364,11 @@ namespace hpx::parallel::execution::detail {
                 for (std::uint32_t pu = 0;
                     worker_thread != num_threads && pu != num_pus; ++pu)
                 {
-                    std::size_t const pu_num = rp.get_pu_num(pool_worker(pu));
+                    std::uint32_t const thread_num = pool_worker(pu);
+                    std::size_t const pu_num = rp.get_pu_num(thread_num);
 
                     // The queue for the local thread is handled later inline.
-                    if (!main_thread_ok && pu == local_worker_thread &&
+                    if (!main_thread_ok && thread_num == local_worker_thread &&
                         allow_stealing)
                     {
                         // The initializing thread is expected to participate
@@ -395,8 +377,7 @@ namespace hpx::parallel::execution::detail {
                         HPX_ASSERT(hpx::threads::test(pu_mask, pu_num));
                         main_thread_ok = true;
                         local_worker_thread = worker_thread++;
-                        main_pu_num =
-                            rp.get_pu_num(pool_worker(local_worker_thread));
+                        main_pu_num = pu_num;
                         main_pu_skipped = true;
                         continue;
                     }

@@ -19,10 +19,12 @@
 #include <hpx/tuning/tuned_setting.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <map>
 #include <optional>
 #include <string>
 #include <vector>
+#endif
 
 namespace hpx::tuning {
 

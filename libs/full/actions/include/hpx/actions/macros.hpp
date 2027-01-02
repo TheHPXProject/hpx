@@ -82,8 +82,7 @@
     /**/
 
 #if defined(HPX_MSVC) || defined(HPX_MINGW)
-#define HPX_REGISTER_ACTION_2(action, actionname)                              \
-    HPX_DEFINE_GET_ACTION_NAME_(action, actionname)                            \
+#define HPX_REGISTER_ACTION_OF_TYPE(action)                                    \
     HPX_REGISTER_ACTION_INVOCATION_COUNT(action)                               \
     HPX_REGISTER_PER_ACTION_DATA_COUNTER_TYPES(action)                         \
     namespace hpx::actions {                                                   \
@@ -96,8 +95,7 @@
 
 #else    // defined(HPX_MSVC) || defined(HPX_MINGW)
 
-#define HPX_REGISTER_ACTION_2(action, actionname)                              \
-    HPX_DEFINE_GET_ACTION_NAME_(action, actionname)                            \
+#define HPX_REGISTER_ACTION_OF_TYPE(action)                                    \
     HPX_REGISTER_ACTION_INVOCATION_COUNT(action)                               \
     HPX_REGISTER_PER_ACTION_DATA_COUNTER_TYPES(action)                         \
     namespace hpx::actions {                                                   \
@@ -114,5 +112,13 @@
     /**/
 
 #endif    // defined(HPX_MSVC) || defined(HPX_MINGW)
+
+// Instantiating transfer_action registers the factory of the action under
+// get_action_name<action>(). Reflection builds register only this, as they
+// name an action by its type.
+#define HPX_REGISTER_ACTION_2(action, actionname)                              \
+    HPX_DEFINE_GET_ACTION_NAME_(action, actionname)                            \
+    HPX_REGISTER_ACTION_OF_TYPE(action)                                        \
+    /**/
 
 #endif    // HPX_HAVE_NETWORKING

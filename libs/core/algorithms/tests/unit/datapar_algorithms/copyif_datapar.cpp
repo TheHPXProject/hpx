@@ -681,6 +681,154 @@ void test_copy_if_non_const_pack_pred()
     run_test(par_simd(task));
 }
 
+void test_copy_if_bounded_stores()
+{
+    using namespace hpx::execution;
+
+    for (int const density : {0, 1, 2})
+    {
+        std::vector<int> input(257);
+        std::vector<int> expected;
+        for (std::size_t i = 0; i != input.size(); ++i)
+        {
+            int const x = static_cast<int>(i) + 1;
+            input[i] = density == 2 || (density == 1 && i % 3 == 0) ? x : -x;
+            if (input[i] > 0)
+            {
+                expected.push_back(x);
+            }
+        }
+
+        auto const pred = [](auto const& x) { return x > 0; };
+        auto const test_policy = [&](auto const& policy) {
+            std::vector<int> output(expected.size() + 2, -999);
+            auto const first = output.begin() + 1;
+            auto const end =
+                hpx::copy_if(policy, input.cbegin(), input.cend(), first, pred);
+            HPX_TEST(end == output.end() - 1);
+            HPX_TEST(std::equal(first, end, expected.begin(), expected.end()));
+            HPX_TEST_EQ(output.front(), -999);
+            HPX_TEST_EQ(output.back(), -999);
+        };
+
+        test_policy(simd);
+        test_policy(par_simd);
+
+        // A projection may change the temporary pack. The output still
+        // contains the original input elements.
+        auto const projection = [](auto& value) {
+            auto const original = value;
+            if constexpr (hpx::parallel::traits::is_vector_pack_v<
+                              std::decay_t<decltype(value)>>)
+            {
+                value = -value;
+            }
+            return original;
+        };
+        std::vector<int> output(expected.size() + 2, -999);
+        auto const first = output.begin() + 1;
+        auto const result = hpx::ranges::copy_if(
+            simd, input.begin(), input.end(), first, pred, projection);
+        HPX_TEST(result.in == input.end());
+        HPX_TEST(result.out == output.end() - 1);
+        HPX_TEST(
+            std::equal(first, result.out, expected.begin(), expected.end()));
+        HPX_TEST_EQ(output.front(), -999);
+        HPX_TEST_EQ(output.back(), -999);
+    }
+}
+
+void test_copy_if_automatic_dispatch()
+{
+    using namespace hpx::execution;
+    namespace traits = hpx::parallel::traits;
+
+    using backend = traits::policy_datapar_backend_t<decltype(seq)>;
+    using pack = traits::vector_pack_type_t<int>;
+    constexpr bool expect_packs =
+        traits::datapar_backend_traits<backend>::has_fast_pack_operations &&
+        traits::vector_pack_size_v<pack> > 1;
+
+    std::vector<int> input(4097);
+    for (std::size_t i = 0; i != input.size(); ++i)
+    {
+        int const value = static_cast<int>(i) + 1;
+        input[i] = i % 3 == 0 ? value : -value;
+    }
+    std::vector<int> output(input.size());
+    std::vector<int> expected(input.size());
+    auto const expected_end = std::copy_if(input.begin(), input.end(),
+        expected.begin(), [](int value) { return value > 0; });
+    auto const bound = hpx::bind_back(std::greater<>{}, 0);
+
+    std::atomic<unsigned> pack_calls{0};
+    auto pred = [&pack_calls](auto const& x) {
+        if constexpr (traits::is_vector_pack_v<std::decay_t<decltype(x)>>)
+        {
+            ++pack_calls;
+        }
+        return x > 0;
+    };
+
+    auto const test_policy = [&](auto const& policy) {
+        auto const test_predicate = [&](auto const& predicate) {
+            std::fill(output.begin(), output.end(), 0);
+            auto const end = hpx::copy_if(
+                policy, input.begin(), input.end(), output.begin(), predicate);
+            HPX_TEST_EQ(end - output.begin(), expected_end - expected.begin());
+            HPX_TEST(output == expected);
+        };
+
+        pack_calls = 0;
+        test_predicate(pred);
+        HPX_TEST_EQ(pack_calls.load(), 0u);
+
+        test_predicate(hpx::simd_safe(pred));
+        HPX_TEST_EQ(pack_calls.load() != 0, expect_packs);
+
+        using policy_type = std::decay_t<decltype(policy)>;
+        static_assert(
+            hpx::parallel::detail::datapar_copy_if_auto_applies<policy_type,
+                std::vector<int>::iterator, decltype(bound), hpx::identity>() ==
+            expect_packs);
+        static_assert(
+            hpx::parallel::detail::datapar_copy_if_auto_applies<policy_type,
+                std::vector<int>::iterator, decltype(std::cref(bound)),
+                hpx::identity>() == expect_packs);
+        test_predicate(bound);
+        test_predicate(std::cref(bound));
+        test_predicate([](int value) { return value > 0; });
+    };
+
+    test_policy(seq);
+    test_policy(par.with(hpx::execution::experimental::static_chunk_size(127)));
+}
+
+void test_copy_if_projected_bound_comparison()
+{
+    using namespace hpx::execution;
+    std::array<int, 129> input;
+    input.fill(-1);
+    auto const test_policy = [&](auto const& policy) {
+        std::array<int, 130> output;
+        output.fill(99);
+        std::atomic<unsigned> scalar_calls{0};
+        auto const result = hpx::ranges::copy_if(policy, input.begin(),
+            input.end(), output.begin(), hpx::bind_back(std::less<int>{}, 0),
+            [&](int x) {
+                ++scalar_calls;
+                return x / 2.0;
+            });
+        HPX_TEST(result.in == input.end());
+        HPX_TEST(result.out == output.begin());
+        HPX_TEST(std::all_of(output.begin(), output.end(),
+            [](int value) { return value == 99; }));
+        HPX_TEST_EQ(scalar_calls.load(), input.size());
+    };
+    test_policy(simd);
+    test_policy(par_simd);
+}
+
 ///////////////////////////////////////////////////////////////////////////////
 int hpx_main(hpx::program_options::variables_map& vm)
 {
@@ -709,6 +857,9 @@ int hpx_main(hpx::program_options::variables_map& vm)
     test_copy_if_uses_simd_path(simd(task));
     test_copy_if_uses_simd_path(par_simd(task));
 
+    test_copy_if_bounded_stores();
+    test_copy_if_automatic_dispatch();
+    test_copy_if_projected_bound_comparison();
     test_copy_if_non_contiguous();
     test_copy_if_bool_returning_predicate();
     test_copy_if_bool_convertible_predicate();

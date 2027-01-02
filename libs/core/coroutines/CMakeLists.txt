@@ -33,6 +33,7 @@ set(coroutines_headers
     hpx/coroutines/detail/coroutine_stackless_self.hpp
     hpx/coroutines/detail/get_stack_pointer.hpp
     hpx/coroutines/detail/posix_utility.hpp
+    hpx/coroutines/detail/stack_counters.hpp
     hpx/coroutines/detail/swap_context.hpp
     hpx/coroutines/detail/tss.hpp
     hpx/coroutines/signal_handler_debugging.hpp
@@ -57,6 +58,7 @@ set(coroutines_sources
     detail/coroutine_self.cpp
     detail/get_stack_pointer.cpp
     detail/posix_utility.cpp
+    detail/stack_counters.cpp
     detail/tss.cpp
     swapcontext.cpp
     thread_enums.cpp

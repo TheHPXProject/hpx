@@ -534,6 +534,20 @@ void test_component_actions()
     hpx::components::client<server> const c(id);
     HPX_TEST_EQ(hpx::async<server::get_priority_action>(c).get(), high);
     HPX_TEST_EQ(hpx::async<server::get_stacksize_action>(c).get(), large);
+
+    // hpx::async_cb takes them from the action too. The callback is generic
+    // because its arguments depend on the networking support
+    auto const cb = [](auto&&...) {};
+    HPX_TEST_EQ(
+        hpx::async_cb(server::get_priority_action(), id, cb).get(), high);
+    HPX_TEST_EQ(
+        hpx::async_cb(server::get_stacksize_action(), id, cb).get(), large);
+    HPX_TEST_EQ(hpx::async_cb<server::get_priority_action>(id, cb).get(), high);
+    HPX_TEST_EQ(
+        hpx::async_cb<server::get_stacksize_action>(id, cb).get(), large);
+    HPX_TEST_EQ(hpx::async_cb<server::get_priority_action>(c, cb).get(), high);
+    HPX_TEST_EQ(
+        hpx::async_cb<server::get_stacksize_action>(c, cb).get(), large);
 #if defined(HPX_HAVE_CXX26_REFLECTION)
     HPX_TEST_EQ(hpx::async(high_priority_action(), id).get(), high);
     HPX_TEST_EQ(hpx::async(large_stack_action(), id).get(), large);
@@ -560,6 +574,24 @@ void test_distribution_policy_actions()
         high);
     HPX_TEST_EQ(
         hpx::async(large_stack_plain_action(), hpx::default_layout).get(),
+        large);
+
+    // and so does hpx::async_cb
+    auto const cb = [](auto&&...) {};
+    HPX_TEST_EQ(
+        hpx::async_cb<high_priority_plain_action>(hpx::default_layout, cb)
+            .get(),
+        high);
+    HPX_TEST_EQ(
+        hpx::async_cb<large_stack_plain_action>(hpx::default_layout, cb).get(),
+        large);
+    HPX_TEST_EQ(
+        hpx::async_cb(high_priority_plain_action(), hpx::default_layout, cb)
+            .get(),
+        high);
+    HPX_TEST_EQ(
+        hpx::async_cb(large_stack_plain_action(), hpx::default_layout, cb)
+            .get(),
         large);
 
     // a deferred policy keeps its priority and stack size too; the thread is

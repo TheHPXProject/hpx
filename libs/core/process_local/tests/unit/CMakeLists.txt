@@ -20,6 +20,10 @@ if(NOT WIN32)
   list(APPEND tests failed_launch)
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  list(APPEND tests pidfd_launch)
+endif()
+
 foreach(test ${tests})
   set(sources ${test}.cpp)
 

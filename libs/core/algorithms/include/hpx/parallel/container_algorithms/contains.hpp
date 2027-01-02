@@ -15,24 +15,18 @@
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/all_any_none.hpp>
 #include <hpx/parallel/algorithms/detail/algorithm_value.hpp>
-#include <hpx/parallel/algorithms/detail/contains.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
-#include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/find.hpp>
 #include <hpx/parallel/algorithms/detail/search.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
-#include <hpx/parallel/util/adapt_placement_mode.hpp>
-#include <hpx/parallel/util/cancellation_token.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
-#include <hpx/parallel/util/loop.hpp>
-#include <hpx/parallel/util/partitioner.hpp>
-#include <hpx/parallel/util/zip_iterator.hpp>
-#include <algorithm>
-#include <cstddef>
-#include <cstdint>
+
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <functional>
 #include <iterator>
 #include <ranges>
 #include <type_traits>
+#endif
 
 namespace hpx::parallel::detail {
 
@@ -48,47 +42,20 @@ namespace hpx::parallel::detail {
         static constexpr bool sequential(
             ExPolicy, Iterator first, Sentinel last, T const& val, Proj&& proj)
         {
-            return sequential_contains<std::decay<ExPolicy>>(
-                first, last, val, HPX_FORWARD(Proj, proj));
-        }
-
-        template <typename ExPolicy, typename Iterator, typename Sentinel,
-            typename T, typename Proj>
-        static util::detail::algorithm_result_t<ExPolicy, bool> parallel(
-            ExPolicy&& orgpolicy, Iterator first, Sentinel last, T const& val,
-            Proj&& proj)
-        {
-            using difference_type =
-                typename std::iterator_traits<Iterator>::difference_type;
-            difference_type count = detail::distance(first, last);
-            if (count <= 0)
-                return util::detail::algorithm_result<ExPolicy, bool>::get(
-                    false);
-
-            decltype(auto) policy =
-                hpx::execution::experimental::adapt_placement_mode(
-                    HPX_FORWARD(ExPolicy, orgpolicy),
-                    hpx::threads::thread_placement_hint::breadth_first);
-
-            using policy_type = std::decay_t<decltype(policy)>;
-            using intermediate_result_t = std::uint8_t;
-
-            util::cancellation_token<> tok;
-            auto f1 = [val, tok, proj](Iterator first,
-                          std::size_t count) -> intermediate_result_t {
-                sequential_contains<policy_type>(first, val, count, tok, proj);
-                return tok.was_cancelled();
-            };
-
-            auto f2 = [](auto&& results) {
-                return std::any_of(hpx::util::begin(results),
-                    hpx::util::end(results), hpx::functional::unwrap{});
-            };
-
-            return util::partitioner<policy_type, bool,
-                intermediate_result_t>::call(HPX_FORWARD(decltype(policy),
-                                                 policy),
-                first, count, HPX_MOVE(f1), HPX_MOVE(f2));
+            // (with a policy, any_of is called instead)
+            using policy_type = std::decay_t<ExPolicy>;
+            if constexpr (std::is_same_v<std::decay_t<Proj>, hpx::identity>)
+            {
+                return sequential_find<policy_type>(
+                           first, last, val, hpx::identity_v) != last;
+            }
+            else
+            {
+                // the caller's projection, not a copy: it may have a state,
+                // or no copy constructor
+                return sequential_find<policy_type>(
+                           first, last, val, std::ref(proj)) != last;
+            }
         }
     };
 

@@ -14,11 +14,13 @@
 #include <hpx/modules/tracing.hpp>
 #include <hpx/modules/type_support.hpp>
 
-#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <type_traits>
 #include <utility>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::util::detail {

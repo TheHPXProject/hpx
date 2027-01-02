@@ -42,6 +42,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <type_traits>
 #include <utility>
@@ -126,10 +127,11 @@ namespace hpx::parcelset::policies::mailbox {
                 std::string("hpx.parcel.") + Policy::name + "." + key, dflt);
         }
 
-        // checksum guard over received pages.  Off is only slightly faster on
-        // checksum-heavy workloads and removes the corruption tripwire, so
-        // leave it on unless profiling says otherwise.  Must be identical on
-        // every PE (sender and receiver must agree).
+        // checksum over received pages. Each parcelport's ini gives the
+        // default: off where the library delivers complete pages (OpenSHMEM,
+        // GASNet), on where a page may be damaged on its way. It costs a pass
+        // over every page on both sides. Must be identical on every PE
+        // (sender and receiver must agree); on if the entry is missing.
         static bool checksum(util::runtime_configuration const& ini)
         {
             return get_setting(ini, "checksum", true);
@@ -237,6 +239,15 @@ namespace hpx::parcelset::policies::mailbox {
 
         void do_stop()
         {
+            // The runtime stops its parcelports more than once. Nothing makes
+            // progress anymore after the first time, so waiting again for a
+            // message that a peer has given up on would only take another
+            // stop_timeout_.
+            if (stopped_.load(std::memory_order_acquire))
+            {
+                return;
+            }
+
             // A parcelport whose peers come and go is constructed, and joins
             // the peers, before its locality registers with AGAS, but runs
             // only once it is registered. If the locality ends before (e.g.
@@ -344,11 +355,11 @@ namespace hpx::parcelset::policies::mailbox {
 
         // A destination whose run is over (see membership::reachable), or
         // whose rank a later run has taken, isn't connected to anymore: the
-        // parcels queued for it complete with locality_was_disconnected
-        // (parcelport_impl::get_connection_and_send_parcels does that with
-        // the error), instead of going into a connection whose message fails
-        // at its first step. A rank outside the job is a bad_parameter
-        // (sender::create_connection).
+        // parcels queued for it go through another parcelport or complete with
+        // locality_was_disconnected (parcelport_impl::
+        // get_connection_and_send_parcels does that with the error), instead
+        // of going into a connection whose message fails at its first step. A
+        // rank outside the job is a bad_parameter (sender::create_connection).
         std::shared_ptr<sender_connection<Policy>> create_connection(
             parcelset::locality const& l, error_code& ec)
         {
@@ -364,6 +375,16 @@ namespace hpx::parcelset::policies::mailbox {
             return connection;
         }
 
+        // The parcels queued for a run that isn't reached anymore are sent
+        // through another parcelport (see parcelport_impl::is_link_lost_impl):
+        // its locality may still live, e.g. if it stood still for so long that
+        // it was taken for dead.
+        bool is_link_lost(parcelset::locality const& l) const noexcept
+        {
+            return !reaches_run(
+                mailboxes_.get_membership(), l.template get<locality_type>());
+        }
+
         // The run of peer pe is over (its heartbeat has stopped, a new run of
         // it has greeted this one, or HPX has disconnected it), and the peer
         // was started over (see peer_reset.hpp). The parcels still queued
@@ -371,8 +392,9 @@ namespace hpx::parcelset::policies::mailbox {
         // completes them if HPX doesn't learn that the locality is gone (e.g.
         // it ended while this one was still sending to it), and they keep
         // the parcelport from stopping (parcelport_impl::flush_parcels).
-        // They complete with locality_was_disconnected, as when HPX
-        // disconnects a locality (see remove_from_connection_cache). Parcels
+        // They go through another parcelport if one reaches the locality, or
+        // complete with locality_was_disconnected, as when HPX disconnects
+        // a locality (see remove_from_connection_cache). Parcels
         // to it that are put later take another parcelport: it isn't a
         // member anymore (see can_connect).
         //
@@ -474,10 +496,15 @@ namespace hpx::parcelset::policies::mailbox {
             }
 
             // With worker_progress = 0 the io drivers progress the transport
-            // instead.
+            // instead. Nothing either when the worker may not poll the network
+            // now (no_poll: the progress of the transport is the polling),
+            // unless only the first worker_progress workers progress it: a
+            // worker the scheduler lets poll may be none of them.
             if (worker_progress_ <= 0 ||
                 (worker_progress_ > 1 &&
-                    num_thread >= static_cast<std::size_t>(worker_progress_)))
+                    num_thread >= static_cast<std::size_t>(worker_progress_)) ||
+                ((mode & parcelport_background_mode::no_poll) &&
+                    worker_progress_ == 1))
             {
                 return false;
             }
@@ -532,6 +559,21 @@ namespace hpx::parcelset::policies::mailbox {
 
             return sender_.send_immediate(
                 dest, HPX_MOVE(buffer), HPX_MOVE(callbackFn), send_now);
+        }
+
+        // The messages that were given to the sender and not sent yet (see
+        // parcelport_impl::flush_parcels_for_shutdown).
+        std::size_t pending_sends() const noexcept
+        {
+            return sender_.pending();
+        }
+
+        // Don't wait for the pending messages any longer, they fail.
+        void abort_outgoing_connections(std::error_code const& reason)
+        {
+            sender_.abort(error_code(reason, reason.message(),
+                "mailbox::parcelport_base::abort_outgoing_connections",
+                __FILE__, __LINE__, throwmode::lightweight));
         }
 
         mailbox_type& get_mailboxes() noexcept

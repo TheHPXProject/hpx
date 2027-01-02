@@ -20,6 +20,7 @@
 #include <hpx/assert.hpp>
 #include <hpx/coroutines/detail/get_stack_pointer.hpp>
 #include <hpx/coroutines/detail/posix_utility.hpp>
+#include <hpx/coroutines/detail/stack_counters.hpp>
 #include <hpx/coroutines/detail/swap_context.hpp>
 #include <hpx/coroutines/signal_handler_debugging.hpp>
 #include <hpx/modules/debugging.hpp>
@@ -427,42 +428,27 @@ namespace hpx::threads::coroutines::detail::lx {
                 context_size;
         }
 
-        using counter_type = std::atomic<std::int64_t>;
-
 #if defined(HPX_HAVE_COROUTINE_COUNTERS)
     private:
-        static counter_type& get_stack_unbind_counter() noexcept
-        {
-            static counter_type counter(0);
-            return counter;
-        }
-
-        static counter_type& get_stack_recycle_counter() noexcept
-        {
-            static counter_type counter(0);
-            return counter;
-        }
-
         static std::uint64_t increment_stack_unbind_count() noexcept
         {
-            return ++get_stack_unbind_counter();
+            return increment_stack_unbind_counter();
         }
 
         static std::uint64_t increment_stack_recycle_count() noexcept
         {
-            return ++get_stack_recycle_counter();
+            return increment_stack_recycle_counter();
         }
 
     public:
         static std::uint64_t get_stack_unbind_count(bool reset) noexcept
         {
-            return util::get_and_reset_value(get_stack_unbind_counter(), reset);
+            return read_stack_unbind_counter(reset);
         }
 
         static std::uint64_t get_stack_recycle_count(bool reset) noexcept
         {
-            return util::get_and_reset_value(
-                get_stack_recycle_counter(), reset);
+            return read_stack_recycle_counter(reset);
         }
 #endif
 

@@ -30,6 +30,7 @@ set(tests
     named_chunk_functions_8886
     num_cores
     partial_sort_early_return
+    partial_sort_throwing_comparator
     prefetching_iterator
     ranges_distinct_sentinel_8003
     ranges_distinct_sentinel_8129
@@ -47,6 +48,7 @@ set(tests
     set_operations_8064
     set_operations_8637
     sort_depth_limit_fallback
+    spin_sort_throwing_comparator
     stable_merge_2964
     static_chunker_2282
     transform_inclusive_scan_4786

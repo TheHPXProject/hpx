@@ -1021,11 +1021,19 @@ namespace hpx {
         // The runtime override for the 1-in-N task-sampling rate.
         // Compile-time HPX_TRACING_SAMPLE_RATE is the default; a value in
         // hpx.tracing.sample_rate (from the INI or command line) wins.
-        void configure_tracing_sample_rate(
-            hpx::util::runtime_configuration const& cfg)
+        void configure_tracing(hpx::util::runtime_configuration const& cfg)
         {
             threads::set_tracing_sample_rate(hpx::util::get_entry_as<int>(
                 cfg, "hpx.tracing.sample_rate", HPX_TRACING_SAMPLE_RATE));
+
+            // Nothing at all is recorded until the program enables it.
+            hpx::tracing::enable_tracing(hpx::util::get_entry_as<int>(cfg,
+                                             "hpx.tracing.enabled", 1) != 0);
+
+            // The rounds of background work can be left out.
+            hpx::tracing::trace_background_work(
+                hpx::util::get_entry_as<int>(
+                    cfg, "hpx.tracing.background_work", 1) != 0);
         }
 #endif
     }    // namespace
@@ -1049,7 +1057,7 @@ namespace hpx {
         configure_executor_values(rtcfg_);
 
 #if defined(HPX_HAVE_TRACY)
-        configure_tracing_sample_rate(rtcfg_);
+        configure_tracing(rtcfg_);
 #endif
     }
 

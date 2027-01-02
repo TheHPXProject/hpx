@@ -92,11 +92,17 @@ std::ptrdiff_t run_case(std::ptrdiff_t num_tasks,
         });
     }
 
+    // With two workers the only possible thief is the one polling here.
+    // It must be able to steal staged work even if it never goes idle.
+    bool const poll = hpx::get_num_worker_threads() == 2;
     auto const deadline = std::chrono::steady_clock::now() + wait_time;
     while (state->stolen.load() < expected_stolen &&
         std::chrono::steady_clock::now() < deadline)
     {
-        hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (poll)
+            hpx::this_thread::yield();
+        else
+            hpx::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
     std::ptrdiff_t const result = state->stolen.load();

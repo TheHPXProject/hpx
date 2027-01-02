@@ -36,7 +36,7 @@
 namespace hpx::parcelset::policies::mailbox {
 
     // Max number of source PEs probed per receive-scan pass. The scan window
-    // slides over the arena (one source per call), see
+    // moves on by its own size with each call, see
     // try_detect_pe_notification().
     inline constexpr std::size_t default_probe_window = 8;
 
@@ -407,10 +407,14 @@ namespace hpx::parcelset::policies::mailbox {
             // this arena.  A fixed low-to-high scan serves the busiest
             // low-index peer (typically the AGAS console, PE 0) exclusively,
             // the windows of the others fill, and with 3+ localities bootstrap
-            // deadlocks.
+            // deadlocks.  The start moves on by a whole window: consecutive
+            // passes look at the next sources, so every source is looked at
+            // within ceil(width / window) passes (moving on by one source
+            // took up to width - window + 1 passes).
             std::size_t const slot = (std::min) (arena_idx, num_pes() - 1);
             std::size_t const start =
-                scan_rotate_[slot].fetch_add(1, std::memory_order_relaxed) %
+                scan_rotate_[slot].fetch_add(static_cast<std::uint32_t>(window),
+                    std::memory_order_relaxed) %
                 width;
 
             transport_.progress();
@@ -559,7 +563,28 @@ namespace hpx::parcelset::policies::mailbox {
             typename Transport::batch batch_;
         };
 
+        // Tell dst that nothing follows the pages published so far, although
+        // a message isn't complete. This needs no credit: dst may have stopped
+        // reading, its ring is full then. Only for a caller holding the
+        // reservation of the destination, once send_ready() is true (an earlier
+        // batch must not overwrite this), and nothing may be sent to dst
+        // afterwards.
+        void close(std::size_t const dst) noexcept
+        {
+            typename Transport::batch batch(transport_, dst);
+            batch.publish(0, &produced_beg_[my_pe() * num_pes() + dst],
+                produced_locals_[dst].load(std::memory_order_relaxed) +
+                    closed_offset);
+        }
+
         // ---- receiving ----------------------------------------------------
+        // True if src has closed its stream (see close()) and all of its pages
+        // were read: the rest of a message never comes.
+        bool closed(std::size_t const src) const noexcept
+        {
+            return pages_ahead(src) == closed_offset;
+        }
+
         // True if the last credit returned to src is not in flight anymore.
         // Never blocks. Only for a caller holding the reservation of the source.
         bool credit_ready(std::size_t const src) noexcept
@@ -734,13 +759,18 @@ namespace hpx::parcelset::policies::mailbox {
             {
                 char state[128] = "";
                 transport_.describe(pe, state, sizeof(state));
+                std::uint32_t const ahead = pages_ahead(pe);
+                bool const is_closed = ahead >= closed_offset &&
+                    ahead <= closed_offset + layout_.slots;
                 std::fprintf(stderr,
                     "%s: PE %zu peer %zu (%s): sent=%u peer_consumed=%u | "
-                    "peer_produced=%u consumed=%u%s\n",
+                    "peer_produced=%u%s consumed=%u%s\n",
                     Transport::name, my_pe(), pe, name(membership_.state(pe)),
                     produced_locals_[pe].load(std::memory_order_relaxed),
                     load(consumed_beg_[my_pe() * num_pes() + pe]),
-                    load(produced_beg_[pe * num_pes() + my_pe()]),
+                    load(produced_beg_[pe * num_pes() + my_pe()]) -
+                        (is_closed ? closed_offset : 0),
+                    is_closed ? " (closed)" : "",
                     consumed_locals_[pe].load(std::memory_order_relaxed),
                     state);
             }
@@ -763,15 +793,26 @@ namespace hpx::parcelset::policies::mailbox {
                 (pe * layout_.slots + page % layout_.slots) * layout_.mtu;
         }
 
-        // The counters wrap: "produced is ahead of consumed" is the signed
-        // difference, not '>'.
-        bool page_published(std::size_t const src) const noexcept
+        // Added to 'produced' by close(). A sender is never ahead by more than
+        // the slots otherwise, so this can't be mistaken for pages.
+        static constexpr std::uint32_t closed_offset = std::uint32_t(1) << 30;
+
+        // How far src is ahead of what was read here. The counters wrap, their
+        // difference doesn't.
+        std::uint32_t pages_ahead(std::size_t const src) const noexcept
         {
             std::uint32_t const produced =
                 load(produced_beg_[src * num_pes() + my_pe()]);
-            std::uint32_t const consumed =
+            return produced -
                 consumed_locals_[src].load(std::memory_order_relaxed);
-            return static_cast<std::int32_t>(produced - consumed) > 0;
+        }
+
+        // "produced is ahead of consumed" is the signed difference, not '>'.
+        bool page_published(std::size_t const src) const noexcept
+        {
+            std::uint32_t const ahead = pages_ahead(src);
+            return static_cast<std::int32_t>(ahead) > 0 &&
+                ahead != closed_offset;
         }
 
         std::uint32_t pages_in_flight(std::size_t const dst) const noexcept

@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <iostream>
 #include <iterator>
+#include <limits>
 #include <numeric>
 #include <string>
 #include <vector>
@@ -124,6 +125,40 @@ void uninitialized_move_n_sent_test()
     test_uninitialized_move_n_sent<std::forward_iterator_tag>();
 }
 
+void test_uninitialized_move_n_bounds()
+{
+    int input[]{7, 9};
+    int output[]{-1, -1};
+
+    auto result =
+        hpx::ranges::uninitialized_move_n(input, -1, output, output + 1);
+    HPX_TEST(result.in == input);
+    HPX_TEST(result.out == output);
+    HPX_TEST_EQ(output[0], -1);
+
+    result = hpx::ranges::uninitialized_move_n(
+        hpx::execution::par(hpx::execution::task), input, -1, output,
+        output + 1)
+                 .get();
+    HPX_TEST(result.in == input);
+    HPX_TEST(result.out == output);
+    HPX_TEST_EQ(output[0], -1);
+
+    result = hpx::ranges::uninitialized_move_n(hpx::execution::par, input,
+        (std::numeric_limits<unsigned long long>::max)(), output, output + 1);
+    HPX_TEST(result.in == input + 1);
+    HPX_TEST(result.out == output + 1);
+    HPX_TEST_EQ(output[0], 7);
+    HPX_TEST_EQ(output[1], -1);
+
+    result = hpx::ranges::uninitialized_move_n(
+        input + 1, 1, output, std::unreachable_sentinel);
+    HPX_TEST(result.in == input + 2);
+    HPX_TEST(result.out == output + 1);
+    HPX_TEST_EQ(output[0], 9);
+    HPX_TEST_EQ(output[1], -1);
+}
+
 int hpx_main(hpx::program_options::variables_map& vm)
 {
     unsigned int seed = (unsigned int) std::time(nullptr);
@@ -133,6 +168,7 @@ int hpx_main(hpx::program_options::variables_map& vm)
     std::cout << "using seed: " << seed << std::endl;
     std::srand(seed);
 
+    test_uninitialized_move_n_bounds();
     uninitialized_move_n_sent_test();
     return hpx::local::finalize();
 }

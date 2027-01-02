@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
     /// Applies \a f to the result of dereferencing every iterator in the
@@ -250,6 +252,7 @@ namespace hpx {
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/util/detail/algorithm_result.hpp>
@@ -259,13 +262,15 @@ namespace hpx {
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
+#include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <chrono>
-#include <cstddef>
 #include <functional>
 #include <iterator>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -446,7 +451,11 @@ namespace hpx::parallel {
 
                 // an iteration has the size of f called with an element
                 auto const size = task_size_of_call<ExPolicy,
-                    task_size_argument_t<FwdIter, Proj>>(f1.f_);
+                    task_size_argument_t<FwdIter, Proj>>(
+                    parts_iteration_cost_v<
+                        util::loop_n_t<policy_kind_t<ExPolicy>>, FwdIter, F,
+                        Proj>,
+                    f1.f_);
 
                 return util::foreach_partitioner<ExPolicy>::call(
                     HPX_FORWARD(ExPolicy, policy), first, count,
@@ -535,7 +544,11 @@ namespace hpx::parallel {
 
                 // an iteration has the size of f called with an element
                 auto const size = task_size_of_call<ExPolicy,
-                    task_size_argument_t<FwdIterB, Proj>>(f1.f_);
+                    task_size_argument_t<FwdIterB, Proj>>(
+                    parts_iteration_cost_v<
+                        util::loop_n_t<policy_kind_t<ExPolicy>>, FwdIterB, F,
+                        Proj>,
+                    f1.f_);
 
                 return result_t::get(util::foreach_partitioner<ExPolicy>::call(
                     HPX_FORWARD(ExPolicy, policy), first,

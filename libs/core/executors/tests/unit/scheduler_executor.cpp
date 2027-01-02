@@ -71,6 +71,11 @@ void test_sync(Executor&& exec)
     hpx::parallel::execution::sync_execute(exec, &test, 42);
 
     HPX_TEST(executed);
+
+    // the result itself is returned, not what sync_wait returns
+    std::string const result = hpx::parallel::execution::sync_execute(
+        exec, [](int i) { return std::to_string(i); }, 42);
+    HPX_TEST_EQ(result, std::string("42"));
 }
 
 template <typename Executor>

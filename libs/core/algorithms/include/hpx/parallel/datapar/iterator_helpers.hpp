@@ -16,12 +16,14 @@
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/type_support.hpp>
 
-#include <concepts>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <concepts>
 #include <iterator>
 #include <memory>
 #include <type_traits>
 #include <utility>
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////
 namespace hpx::parallel::detail {
@@ -101,6 +103,27 @@ namespace hpx::parallel::util::detail {
     HPX_CXX_CORE_EXPORT template <typename It>
     inline constexpr bool dereference_is_lvalue_ref_v =
         is_lvalue_ref<decltype(*std::declval<It&>())>::value;
+
+    // The reference is a proxy that writes to the element if a value is
+    // assigned to it. Neither a temporary value nor the reference of a
+    // zip_iterator is one.
+    HPX_CXX_CORE_EXPORT template <typename Ref, typename T>
+    struct is_writable_proxy
+      : std::bool_constant<!std::is_reference_v<Ref> &&
+            !std::is_same_v<std::remove_cv_t<Ref>, T> &&
+            std::is_assignable_v<Ref, T>>
+    {
+    };
+
+    template <typename... Ts, typename T>
+    struct is_writable_proxy<hpx::tuple<Ts...>, T> : std::false_type
+    {
+    };
+
+    HPX_CXX_CORE_EXPORT template <typename It>
+    inline constexpr bool dereference_is_writable_proxy_v =
+        is_writable_proxy<decltype(*std::declval<It&>()),
+            std::iter_value_t<It>>::value;
 
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename V, typename Iter>
@@ -313,6 +336,99 @@ namespace hpx::parallel::util::detail {
         }
     }
 
+    // Loads a pack from the elements from it on and moves it past them: as a
+    // whole if the iterator allows it, else assembled from the elements. The
+    // iterators of a loop may differ in this.
+    HPX_CXX_CORE_EXPORT template <typename V, typename Iter>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr V load_vector_pack_from(Iter& it)
+    {
+        auto const load = [&]() -> V {
+            if constexpr (iterator_datapar_loadable_v<Iter>)
+            {
+                return traits::vector_pack_load<V,
+                    std::iter_value_t<Iter>>::unaligned(it);
+            }
+            else
+            {
+                return make_vector_pack_from<V>(it);
+            }
+        };
+
+        V pack = load();
+        std::advance(it, traits::vector_pack_size_v<V>);
+        return pack;
+    }
+
+    // Stores the lanes of a pack one by one in the elements from dest on: the
+    // pack goes to an array (see make_vector_pack) and from there to the
+    // elements.
+    HPX_CXX_CORE_EXPORT template <typename V, typename OutIter>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr void store_vector_pack_lanes(
+        V pack, OutIter dest)
+    {
+        if constexpr (!traits::is_vector_pack_v<V>)
+        {
+            *dest = pack;
+        }
+        else
+        {
+            using value_type = typename V::value_type;
+            constexpr std::size_t size = traits::vector_pack_size_v<V>;
+
+            value_type values[size];
+            value_type* data = &values[0];
+            traits::vector_pack_store<V, value_type>::unaligned(pack, data);
+
+            for (std::size_t e = 0; e != size; (void) ++dest, ++e)
+            {
+                *dest = values[e];
+            }
+        }
+    }
+
+    // Stores a pack in the elements from dest on, which are contiguous unless
+    // the pack has one lane only. Elements referred to by proxies are
+    // assigned one by one, those that can't be written to are left alone.
+    HPX_CXX_CORE_EXPORT template <typename ValueType, bool Aligned = false,
+        typename V, typename OutIter>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr void store_vector_pack(
+        V& pack, OutIter& dest)
+    {
+        if constexpr (dereference_is_writable_proxy_v<OutIter>)
+        {
+            store_vector_pack_lanes(pack, dest);
+        }
+        else if constexpr (dereference_is_lvalue_ref_v<OutIter>)
+        {
+            if constexpr (Aligned)
+            {
+                traits::vector_pack_store<V, ValueType>::aligned(pack, dest);
+            }
+            else
+            {
+                traits::vector_pack_store<V, ValueType>::unaligned(pack, dest);
+            }
+        }
+    }
+
+    // Stores a pack in the elements from dest on and moves dest past them: as
+    // a whole if the iterator allows it, else one by one.
+    HPX_CXX_CORE_EXPORT template <typename V, typename OutIter>
+    HPX_HOST_DEVICE HPX_FORCEINLINE constexpr void store_vector_pack_to(
+        V pack, OutIter& dest)
+    {
+        if constexpr (iterator_datapar_loadable_v<OutIter> ||
+            !dereference_is_lvalue_ref_v<OutIter>)
+        {
+            store_vector_pack<std::iter_value_t<OutIter>>(pack, dest);
+        }
+        else
+        {
+            store_vector_pack_lanes(pack, dest);
+        }
+        std::advance(dest, traits::vector_pack_size_v<V>);
+    }
+
     ///////////////////////////////////////////////////////////////////////////
     HPX_CXX_CORE_EXPORT template <typename Iter, typename Packs,
         bool IsConst = false, typename Enable = void>
@@ -335,11 +451,7 @@ namespace hpx::parallel::util::detail {
             else
             {
                 HPX_INVOKE(f, &tmp);
-                if constexpr (dereference_is_lvalue_ref_v<Iter>)
-                {
-                    traits::vector_pack_store<V1, value_type>::unaligned(
-                        tmp, it);
-                }
+                store_vector_pack<value_type>(tmp, it);
             }
             ++it;
         }
@@ -356,10 +468,7 @@ namespace hpx::parallel::util::detail {
             else
             {
                 HPX_INVOKE(f, &tmp);
-                if constexpr (dereference_is_lvalue_ref_v<Iter>)
-                {
-                    traits::vector_pack_store<V, value_type>::aligned(tmp, it);
-                }
+                store_vector_pack<value_type, true>(tmp, it);
             }
             std::advance(it, traits::vector_pack_size_v<V>);
         }
@@ -377,11 +486,7 @@ namespace hpx::parallel::util::detail {
             else
             {
                 HPX_INVOKE(f, &tmp);
-                if constexpr (dereference_is_lvalue_ref_v<Iter>)
-                {
-                    traits::vector_pack_store<V, value_type>::unaligned(
-                        tmp, it);
-                }
+                store_vector_pack<value_type>(tmp, it);
             }
             std::advance(it, traits::vector_pack_size_v<V>);
         }
@@ -390,28 +495,17 @@ namespace hpx::parallel::util::detail {
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void calls(
             F&& f, Iter& it)
         {
-            constexpr auto size = traits::vector_pack_size_v<V>;
-
             V tmp = make_vector_pack_from<V>(it);
 
             if constexpr (IsConst)
             {
                 HPX_INVOKE(f, static_cast<V const*>(&tmp));
-                std::advance(it, size);
+                std::advance(it, traits::vector_pack_size_v<V>);
             }
             else
             {
                 HPX_INVOKE(f, &tmp);
-
-                if constexpr (dereference_is_lvalue_ref_v<Iter>)
-                {
-                    for (std::size_t e = 0; e != size; (void) ++it, ++e)
-                        *it = traits::get(tmp, e);
-                }
-                else
-                {
-                    std::advance(it, size);
-                }
+                store_vector_pack_to(tmp, it);
             }
         }
     };
@@ -521,10 +615,7 @@ namespace hpx::parallel::util::detail {
         {
             V1 tmp(traits::vector_pack_load<V1, value_type>::unaligned(it));
             HPX_INVOKE(f, tmp);
-            if constexpr (dereference_is_lvalue_ref_v<Iter>)
-            {
-                traits::vector_pack_store<V1, value_type>::unaligned(tmp, it);
-            }
+            store_vector_pack<value_type>(tmp, it);
             ++it;
         }
 
@@ -534,10 +625,7 @@ namespace hpx::parallel::util::detail {
         {
             V tmp(traits::vector_pack_load<V, value_type>::aligned(it));
             HPX_INVOKE(f, tmp);
-            if constexpr (dereference_is_lvalue_ref_v<Iter>)
-            {
-                traits::vector_pack_store<V, value_type>::aligned(tmp, it);
-            }
+            store_vector_pack<value_type, true>(tmp, it);
             std::advance(it, traits::vector_pack_size_v<V>);
         }
 
@@ -548,10 +636,7 @@ namespace hpx::parallel::util::detail {
         {
             V tmp(traits::vector_pack_load<V, value_type>::unaligned(it));
             HPX_INVOKE(f, tmp);
-            if constexpr (dereference_is_lvalue_ref_v<Iter>)
-            {
-                traits::vector_pack_store<V, value_type>::unaligned(tmp, it);
-            }
+            store_vector_pack<value_type>(tmp, it);
             std::advance(it, traits::vector_pack_size_v<V>);
         }
 
@@ -559,21 +644,11 @@ namespace hpx::parallel::util::detail {
         HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void calls(
             F&& f, Iter& it)
         {
-            constexpr auto size = traits::vector_pack_size_v<V>;
-
             V tmp = make_vector_pack_from<V>(it);
 
             HPX_INVOKE(f, tmp);
 
-            if constexpr (dereference_is_lvalue_ref_v<Iter>)
-            {
-                for (std::size_t e = 0; e != size; (void) ++it, ++e)
-                    *it = traits::get(tmp, e);
-            }
-            else
-            {
-                std::advance(it, size);
-            }
+            store_vector_pack_to(tmp, it);
         }
     };
 
@@ -604,11 +679,7 @@ namespace hpx::parallel::util::detail {
             else
             {
                 HPX_INVOKE(f, tmp, base_idx);
-                if constexpr (dereference_is_lvalue_ref_v<Iter>)
-                {
-                    traits::vector_pack_store<V1, value_type>::unaligned(
-                        tmp, it);
-                }
+                store_vector_pack<value_type>(tmp, it);
             }
         }
 
@@ -624,10 +695,7 @@ namespace hpx::parallel::util::detail {
             else
             {
                 HPX_INVOKE(f, tmp, base_idx);
-                if constexpr (dereference_is_lvalue_ref_v<Iter>)
-                {
-                    traits::vector_pack_store<V, value_type>::aligned(tmp, it);
-                }
+                store_vector_pack<value_type, true>(tmp, it);
             }
         }
 
@@ -644,11 +712,7 @@ namespace hpx::parallel::util::detail {
             else
             {
                 HPX_INVOKE(f, tmp, base_idx);
-                if constexpr (dereference_is_lvalue_ref_v<Iter>)
-                {
-                    traits::vector_pack_store<V, value_type>::unaligned(
-                        tmp, it);
-                }
+                store_vector_pack<value_type>(tmp, it);
             }
         }
     };
@@ -804,6 +868,17 @@ namespace hpx::parallel::util::detail {
             return invoke_vectorized_in2_ind<V1, V2>::call_aligned(
                 HPX_FORWARD(F, f), it1, it2);
         }
+
+        // packs if not both iterators are contiguous
+        template <typename F>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr auto calls(
+            F&& f, Iter1& it1, Iter2& it2)
+        {
+            V1 tmp1 = load_vector_pack_from<V1>(it1);
+            V2 tmp2 = load_vector_pack_from<V2>(it2);
+
+            return HPX_INVOKE(HPX_FORWARD(F, f), tmp1, tmp2);
+        }
     };
 
     ///////////////////////////////////////////////////////////////////////
@@ -819,11 +894,7 @@ namespace hpx::parallel::util::detail {
             V tmp(traits::vector_pack_load<V, value_type>::aligned(it));
 
             auto ret = HPX_INVOKE(f, &tmp);
-            if constexpr (dereference_is_lvalue_ref_v<OutIter>)
-            {
-                traits::vector_pack_store<decltype(ret), value_type>::aligned(
-                    ret, dest);
-            }
+            store_vector_pack<value_type, true>(ret, dest);
             std::advance(it, traits::vector_pack_size_v<V>);
             std::advance(dest, traits::vector_pack_size_v<decltype(ret)>);
         }
@@ -837,11 +908,7 @@ namespace hpx::parallel::util::detail {
             V tmp(traits::vector_pack_load<V, value_type>::unaligned(it));
 
             auto ret = HPX_INVOKE(f, &tmp);
-            if constexpr (dereference_is_lvalue_ref_v<OutIter>)
-            {
-                traits::vector_pack_store<decltype(ret), value_type>::unaligned(
-                    ret, dest);
-            }
+            store_vector_pack<value_type>(ret, dest);
             std::advance(it, traits::vector_pack_size_v<V>);
             std::advance(dest, traits::vector_pack_size_v<decltype(ret)>);
         }
@@ -859,11 +926,7 @@ namespace hpx::parallel::util::detail {
             V tmp(traits::vector_pack_load<V, value_type>::aligned(it));
 
             auto ret = HPX_INVOKE(f, tmp);
-            if constexpr (dereference_is_lvalue_ref_v<OutIter>)
-            {
-                traits::vector_pack_store<decltype(ret), value_type>::aligned(
-                    ret, dest);
-            }
+            store_vector_pack<value_type, true>(ret, dest);
             std::advance(it, traits::vector_pack_size_v<V>);
             std::advance(dest, traits::vector_pack_size_v<decltype(ret)>);
         }
@@ -877,11 +940,7 @@ namespace hpx::parallel::util::detail {
             V tmp(traits::vector_pack_load<V, value_type>::unaligned(it));
 
             auto ret = HPX_INVOKE(f, tmp);
-            if constexpr (dereference_is_lvalue_ref_v<OutIter>)
-            {
-                traits::vector_pack_store<decltype(ret), value_type>::unaligned(
-                    ret, dest);
-            }
+            store_vector_pack<value_type>(ret, dest);
             std::advance(it, traits::vector_pack_size_v<V>);
             std::advance(dest, traits::vector_pack_size_v<decltype(ret)>);
         }
@@ -906,11 +965,7 @@ namespace hpx::parallel::util::detail {
             V2 tmp2(traits::vector_pack_load<V2, value_type2>::aligned(it2));
 
             auto ret = HPX_INVOKE(f, &tmp1, &tmp2);
-            if constexpr (dereference_is_lvalue_ref_v<OutIter>)
-            {
-                traits::vector_pack_store<decltype(ret), value_type1>::aligned(
-                    ret, dest);
-            }
+            store_vector_pack<value_type1, true>(ret, dest);
             std::advance(it1, traits::vector_pack_size_v<V1>);
             std::advance(it2, traits::vector_pack_size_v<V2>);
             std::advance(dest, traits::vector_pack_size_v<decltype(ret)>);
@@ -932,11 +987,7 @@ namespace hpx::parallel::util::detail {
             V2 tmp2(traits::vector_pack_load<V2, value_type2>::unaligned(it2));
 
             auto ret = HPX_INVOKE(f, &tmp1, &tmp2);
-            if constexpr (dereference_is_lvalue_ref_v<OutIter>)
-            {
-                traits::vector_pack_store<decltype(ret),
-                    value_type1>::unaligned(ret, dest);
-            }
+            store_vector_pack<value_type1>(ret, dest);
             std::advance(it1, traits::vector_pack_size_v<V1>);
             std::advance(it2, traits::vector_pack_size_v<V2>);
             std::advance(dest, traits::vector_pack_size_v<decltype(ret)>);
@@ -962,11 +1013,7 @@ namespace hpx::parallel::util::detail {
             V2 tmp2(traits::vector_pack_load<V2, value_type2>::aligned(it2));
 
             auto ret = HPX_INVOKE(f, tmp1, tmp2);
-            if constexpr (dereference_is_lvalue_ref_v<OutIter>)
-            {
-                traits::vector_pack_store<decltype(ret), value_type1>::aligned(
-                    ret, dest);
-            }
+            store_vector_pack<value_type1, true>(ret, dest);
             std::advance(it1, traits::vector_pack_size_v<V1>);
             std::advance(it2, traits::vector_pack_size_v<V2>);
             std::advance(dest, traits::vector_pack_size_v<decltype(ret)>);
@@ -988,11 +1035,7 @@ namespace hpx::parallel::util::detail {
             V2 tmp2(traits::vector_pack_load<V2, value_type2>::unaligned(it2));
 
             auto ret = HPX_INVOKE(f, tmp1, tmp2);
-            if constexpr (dereference_is_lvalue_ref_v<OutIter>)
-            {
-                traits::vector_pack_store<decltype(ret),
-                    value_type1>::unaligned(ret, dest);
-            }
+            store_vector_pack<value_type1>(ret, dest);
             std::advance(it1, traits::vector_pack_size_v<V1>);
             std::advance(it2, traits::vector_pack_size_v<V2>);
             std::advance(dest, traits::vector_pack_size_v<decltype(ret)>);
@@ -1059,6 +1102,35 @@ namespace hpx::parallel::util::detail {
             invoke_vectorized_inout2<V1, V2>::call_aligned(
                 HPX_FORWARD(F, f), it1, it2, dest);
         }
+
+        // packs if not all iterators are contiguous
+        template <typename F, typename InIter, typename OutIter>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void calls(
+            F&& f, InIter& it, OutIter& dest)
+        {
+            using value_type = std::iterator_traits<InIter>::value_type;
+
+            using V = traits::datapar_pack_t<Packs, value_type>;
+
+            V tmp = load_vector_pack_from<V>(it);
+            store_vector_pack_to(HPX_INVOKE(f, &tmp), dest);
+        }
+
+        template <typename F, typename InIter1, typename InIter2,
+            typename OutIter>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void calls(
+            F&& f, InIter1& it1, InIter2& it2, OutIter& dest)
+        {
+            using value1_type = std::iterator_traits<InIter1>::value_type;
+            using value2_type = std::iterator_traits<InIter2>::value_type;
+
+            using V1 = traits::datapar_pack_t<Packs, value1_type>;
+            using V2 = traits::datapar_pack_t<Packs, value2_type>;
+
+            V1 tmp1 = load_vector_pack_from<V1>(it1);
+            V2 tmp2 = load_vector_pack_from<V2>(it2);
+            store_vector_pack_to(HPX_INVOKE(f, &tmp1, &tmp2), dest);
+        }
     };
 
     HPX_CXX_CORE_EXPORT template <typename Packs>
@@ -1120,6 +1192,35 @@ namespace hpx::parallel::util::detail {
                 is_pack_aligned<V1>(dest));
             invoke_vectorized_inout2_ind<V1, V2>::call_aligned(
                 HPX_FORWARD(F, f), it1, it2, dest);
+        }
+
+        // packs if not all iterators are contiguous
+        template <typename F, typename InIter, typename OutIter>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void calls(
+            F&& f, InIter& it, OutIter& dest)
+        {
+            using value_type = std::iterator_traits<InIter>::value_type;
+
+            using V = traits::datapar_pack_t<Packs, value_type>;
+
+            V tmp = load_vector_pack_from<V>(it);
+            store_vector_pack_to(HPX_INVOKE(f, tmp), dest);
+        }
+
+        template <typename F, typename InIter1, typename InIter2,
+            typename OutIter>
+        HPX_HOST_DEVICE HPX_FORCEINLINE static constexpr void calls(
+            F&& f, InIter1& it1, InIter2& it2, OutIter& dest)
+        {
+            using value1_type = std::iterator_traits<InIter1>::value_type;
+            using value2_type = std::iterator_traits<InIter2>::value_type;
+
+            using V1 = traits::datapar_pack_t<Packs, value1_type>;
+            using V2 = traits::datapar_pack_t<Packs, value2_type>;
+
+            V1 tmp1 = load_vector_pack_from<V1>(it1);
+            V2 tmp2 = load_vector_pack_from<V2>(it2);
+            store_vector_pack_to(HPX_INVOKE(f, tmp1, tmp2), dest);
         }
     };
 }    // namespace hpx::parallel::util::detail

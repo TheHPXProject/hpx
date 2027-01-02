@@ -60,8 +60,9 @@ namespace hpx::parcelset {
         parcelhandler& operator=(parcelhandler&&) = delete;
 
     private:
-        // make sure the parcel has been properly initialized
-        static void init_parcel(parcel& p);
+        // make sure the parcel has been properly initialized, returns whether
+        // the parcel was given a new id
+        static bool init_parcel(parcel& p);
 
         using mutex_type = hpx::spinlock;
 
@@ -302,6 +303,34 @@ namespace hpx::parcelset {
         ///            call the parcelhandler.
         void reachability_changed(parcelport& pp);
 
+        /// \brief Send parcels that a parcelport can't send anymore through
+        ///        another one
+        ///
+        /// A parcelport that has lost its link to a locality hands over the
+        /// parcels it still had queued for it. The locality may be alive, and
+        /// reached by another parcelport. If none reaches it, or if HPX knows
+        /// that it is gone (it was disconnected or fenced), the parcels
+        /// complete with \a ec. If it is dead but HPX doesn't know that yet,
+        /// they complete with the error of the other parcelport, as any
+        /// parcel sent to it now.
+        ///
+        /// Nothing of the parcels may have been written: the locality would
+        /// run their actions twice.
+        ///
+        /// This doesn't throw, suspend, or run any of the handlers inline if
+        /// the parcels are sent, that happens on a thread of its own.
+        ///
+        /// \param from      The parcelport that had the parcels. Its
+        ///                  can_connect doesn't accept the locality anymore.
+        /// \param parcels   The parcels, all for the same locality.
+        /// \param handlers  Their write handlers. Each one is called once, by
+        ///                  the other parcelport or with \a ec.
+        /// \param ec        The error the parcels complete with if they
+        ///                  aren't sent.
+        void resend_parcels(parcelport& from, std::vector<parcel>&& parcels,
+            std::vector<write_handler_type>&& handlers,
+            std::error_code const& ec) noexcept;
+
         /// \brief return the endpoints associated with this parcelhandler
         /// \returns all connection information for the enabled parcelports
         endpoints_type const& endpoints() const
@@ -367,9 +396,16 @@ namespace hpx::parcelset {
         util::io_service_pool* get_thread_pool(char const* name) const;
 
         ///////////////////////////////////////////////////////////////////////
-        policies::message_handler* get_message_handler(char const* action,
-            char const* message_handler_type, std::size_t num_messages,
-            std::size_t interval, locality const& loc, error_code& ec = throws);
+        /// \brief Return the message handler for the given action and
+        ///        destination, create it if there is none yet.
+        ///
+        /// \note \a remove_handler and \a stop may drop the handler at any
+        ///       time. The returned pointer keeps it alive while the caller
+        ///       is using it.
+        std::shared_ptr<policies::message_handler> get_message_handler(
+            char const* action, char const* message_handler_type,
+            std::size_t num_messages, std::size_t interval, locality const& loc,
+            error_code& ec = throws);
 
         /// \brief Remove all message handlers registered for a given
         ///        destination locality.

@@ -19,21 +19,21 @@
 #include <hpx/parallel/util/result_types.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <algorithm>
 #include <cstddef>
 #include <iterator>
 #include <ratio>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel::detail {
 
     // The sequential dispatch points of replace, replace_if, replace_copy and
     // replace_copy_if are templates on the kind of the policy only (see
-    // policy_kind_t): the datapar overloads (see datapar/replace.hpp) ask it
-    // whether it is a vectorpack policy and for its lane count. The parallel
-    // algorithms call them for each part of the range (see the iterations
-    // below).
+    // policy_kind_t), which their overloads ask. The parallel algorithms call
+    // them for each part of the range (see the iterations below).
 
     // The loop of replace and replace_if: the unsequenced one for the kinds
     // of the unsequenced policies.
@@ -73,6 +73,14 @@ namespace hpx::parallel::detail {
         }
     };
 
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename... Args>
+    struct parts_iteration_cost<sequential_replace_t<Kind>, Args...>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::replace;
+    };
+
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
     HPX_CXX_CORE_EXPORT template <typename ExPolicy>
     inline constexpr sequential_replace_t<policy_kind_t<ExPolicy>>
@@ -105,6 +113,14 @@ namespace hpx::parallel::detail {
                     }
                 });
         }
+    };
+
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename... Args>
+    struct parts_iteration_cost<sequential_replace_if_t<Kind>, Args...>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::replace;
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -142,6 +158,14 @@ namespace hpx::parallel::detail {
             }
             return util::in_out_result<InIter, OutIter>{first, dest};
         }
+    };
+
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename... Args>
+    struct parts_iteration_cost<sequential_replace_copy_t<Kind>, Args...>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::replace;
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -183,6 +207,14 @@ namespace hpx::parallel::detail {
             }
             return util::in_out_result<InIter, OutIter>{first, dest};
         }
+    };
+
+    // The cost of an iteration of the loop above (see parts_iteration_cost).
+    template <typename Kind, typename... Args>
+    struct parts_iteration_cost<sequential_replace_copy_if_t<Kind>, Args...>
+    {
+        static constexpr iteration_factors::iteration_cost value =
+            iteration_factors::replace;
     };
 
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
@@ -298,10 +330,9 @@ namespace hpx::parallel::detail {
 
     // The loop bodies of the parallel replace, replace_if, replace_copy and
     // replace_copy_if: they process a part as the sequential algorithm does
-    // for the policy (a datapar kernel or the element-wise loop). Types of
-    // their own, so that the size of an element and the number of elements a
-    // call handles can be given for the datapar kernels (see
-    // datapar/replace.hpp).
+    // for the policy (the loops above or an overload). Types of their own, so
+    // that the size of an element and the number of elements a call handles can
+    // be given for the overloads.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename T1, typename T2,
         typename Proj>
     struct replace_iteration
@@ -391,23 +422,39 @@ namespace hpx::parallel::detail {
 
     ///////////////////////////////////////////////////////////////////////////
     // The size of an element in the parallel replace and replace_copy: that
-    // of its comparison with the old value (see iteration_factors::replace).
-    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
-        typename Proj, typename T>
+    // of its comparison with the old value. Tag is the dispatch point the parts
+    // call (see parts_iteration_cost). hpx::replace and hpx::replace_copy with
+    // an execution policy run as hpx::replace_if and hpx::replace_copy_if and
+    // take the costs of those.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Tag,
+        typename InIter, typename Proj, typename T>
     [[nodiscard]] hpx::threads::task_size_and_time replace_task_size(
         InIter const& first) noexcept
     {
-        return task_size_of_iteration_with<ExPolicy, void,
-            iteration_factors::replace, task_size_argument_t<InIter, Proj>,
-            T const&>(hpx::parallel::detail::equal_to{}, first);
+        return task_size_of_iteration<ExPolicy,
+            task_size_argument_t<InIter, Proj>, T const&>(
+            parts_iteration_cost_v<Tag, InIter, T, Proj>,
+            hpx::parallel::detail::equal_to{}, first);
     }
+
+    // The cost of the loop that the parts of replace_if and replace_copy_if run,
+    // Iteration their loop body.
+    HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
+        typename Iteration>
+    inline constexpr iteration_factors::iteration_cost replace_if_cost_v =
+        parts_iteration_cost_v<
+            std::conditional_t<Iteration::in_place,
+                sequential_replace_if_t<policy_kind_t<ExPolicy>>,
+                sequential_replace_copy_if_t<policy_kind_t<ExPolicy>>>,
+            InIter, typename Iteration::predicate_type,
+            typename Iteration::projection_type>;
 
     // The size of an element in the parallel replace_if and replace_copy_if
     // with ExPolicy on a range of Iter (the input iterator, or a zip_iterator
     // of the input and the output iterator), Iteration their loop body: that of
     // the predicate called with it; a builtin comparison (for instance bound
     // to a value) costs as much as the comparison of replace with the old
-    // value. The datapar kernels specialize this (see datapar/replace.hpp).
+    // value. Overloads of the dispatch points specialize this.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Iteration, typename Enable = void>
     struct replace_if_task_size
@@ -416,10 +463,10 @@ namespace hpx::parallel::detail {
         [[nodiscard]] static hpx::threads::task_size_and_time call(
             Iteration const& f, InIter const& first) noexcept
         {
-            return task_size_of_iteration_with<ExPolicy, void,
-                iteration_factors::replace,
+            return task_size_of_iteration<ExPolicy,
                 task_size_argument_t<InIter,
-                    typename Iteration::projection_type>>(f.f_, first);
+                    typename Iteration::projection_type>>(
+                replace_if_cost_v<ExPolicy, InIter, Iteration>, f.f_, first);
         }
     };
 }    // namespace hpx::parallel::detail

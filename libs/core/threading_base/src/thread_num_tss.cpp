@@ -1,4 +1,4 @@
-//  Copyright (c) 2007-2025 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -15,22 +15,27 @@ namespace hpx::threads::detail {
 
     namespace {
 
-        HPX_FORCEINLINE std::size_t& global_thread_num() noexcept
+        // Not inlined, and with a fence: a task that was suspended can
+        // continue on another worker, and has to use that one's (see #6540)
+        HPX_NOINLINE std::size_t& global_thread_num() noexcept
         {
+            HPX_COMPILER_FENCE;
             thread_local std::size_t global_thread_num_ =
                 static_cast<std::size_t>(-1);
             return global_thread_num_;
         }
 
-        HPX_FORCEINLINE std::size_t& local_thread_num() noexcept
+        HPX_NOINLINE std::size_t& local_thread_num() noexcept
         {
+            HPX_COMPILER_FENCE;
             thread_local std::size_t local_thread_num_ =
                 static_cast<std::size_t>(-1);
             return local_thread_num_;
         }
 
-        HPX_FORCEINLINE std::size_t& thread_pool_num() noexcept
+        HPX_NOINLINE std::size_t& thread_pool_num() noexcept
         {
+            HPX_COMPILER_FENCE;
             thread_local std::size_t thread_pool_num_ =
                 static_cast<std::size_t>(-1);
             return thread_pool_num_;

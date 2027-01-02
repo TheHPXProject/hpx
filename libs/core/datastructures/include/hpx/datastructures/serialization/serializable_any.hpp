@@ -31,8 +31,10 @@
 #endif
 #include <cstddef>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <initializer_list>
 #include <iosfwd>
 #include <type_traits>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 #endif
@@ -174,10 +176,10 @@ namespace hpx::util {
 
         // Perfect forwarding of T
         template <typename T>
-            requires(!std::is_same_v<basic_any, std::decay_t<T>>)
-        basic_any(T&& x,
-            std::enable_if_t<std::is_copy_constructible_v<std::decay_t<T>>>* =
-                nullptr)
+            requires(!std::is_same_v<basic_any, std::decay_t<T>> &&
+                        !detail::any::is_in_place_type_v<std::decay_t<T>> &&
+                        std::is_copy_constructible_v<std::decay_t<T>>)
+        basic_any(T&& x)
           : table(detail::any::get_table<std::decay_t<T>>::template get<IArch,
                 OArch, Char, std::true_type>())
           , object(nullptr)
@@ -203,7 +205,8 @@ namespace hpx::util {
         }
 
         template <typename T, typename U, typename... Ts>
-            requires(std::is_constructible_v<std::decay_t<T>, Ts...> &&
+            requires(std::is_constructible_v<std::decay_t<T>,
+                         std::initializer_list<U>&, Ts...> &&
                         std::is_copy_constructible_v<std::decay_t<T>>)
         explicit basic_any(
             std::in_place_type_t<T>, std::initializer_list<U> il, Ts&&... ts)

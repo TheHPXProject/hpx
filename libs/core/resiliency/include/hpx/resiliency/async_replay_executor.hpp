@@ -22,11 +22,13 @@
 #include <hpx/modules/type_support.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
 #include <memory>
 #include <tuple>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::resiliency::experimental {
 
@@ -108,15 +110,7 @@ namespace hpx::resiliency::experimental {
                             throw abort_replay_exception();
                         }
 
-                        if (n != 0)
-                        {
-                            // return result
-                            return hpx::make_ready_future(HPX_MOVE(result));
-                        }
-
-                        // throw aborting exception as attempts were
-                        // exhausted
-                        throw abort_replay_exception();
+                        return hpx::make_ready_future(HPX_MOVE(result));
                     });
             }
 
@@ -182,15 +176,7 @@ namespace hpx::resiliency::experimental {
                             std::rethrow_exception(ex);
                         }
 
-                        if (n != 0)
-                        {
-                            // return result
-                            return hpx::make_ready_future();
-                        }
-
-                        // throw aborting exception as attempts were
-                        // exhausted
-                        throw abort_replay_exception();
+                        return hpx::make_ready_future();
                     });
             }
 

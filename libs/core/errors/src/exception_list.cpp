@@ -7,7 +7,6 @@
 #include <hpx/config.hpp>
 #include <hpx/errors/exception.hpp>
 #include <hpx/errors/exception_list.hpp>
-#include <hpx/modules/thread_support.hpp>
 
 #include <exception>
 #include <mutex>
@@ -32,7 +31,7 @@ namespace hpx {
                 {    // skip leading newline
                     result += msg.substr(pos1, pos - pos1 + 1);
                     pos = msg.find_first_of('\n', pos1 = pos + 1);
-                    if (std::string::npos != pos)
+                    if (pos1 < msg.size())
                     {
                         result += "  ";
                     }
@@ -143,6 +142,35 @@ namespace hpx {
         return result;
     }
 
+    namespace {
+
+        // Releases a lock for the current scope. hpx::unlock_guard can't be
+        // used, it is defined in a module that depends on this one.
+        template <typename Lock>
+        class unlock_scope
+        {
+        public:
+            explicit unlock_scope(Lock& l)
+              : l_(l)
+            {
+                l_.unlock();
+            }
+
+            unlock_scope(unlock_scope const&) = delete;
+            unlock_scope(unlock_scope&&) = delete;
+            unlock_scope& operator=(unlock_scope const&) = delete;
+            unlock_scope& operator=(unlock_scope&&) = delete;
+
+            ~unlock_scope()
+            {
+                l_.lock();
+            }
+
+        private:
+            Lock& l_;
+        };
+    }    // namespace
+
     void exception_list::add(std::exception_ptr const& e)
     {
         std::unique_lock<mutex_type> l(mtx_);
@@ -150,7 +178,7 @@ namespace hpx {
         {
             hpx::exception ex;
             {
-                unlock_guard<std::unique_lock<mutex_type>> ul(l);
+                unlock_scope ul(l);
                 ex = hpx::exception(hpx::get_error(e), hpx::get_error_what(e));
             }
 

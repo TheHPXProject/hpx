@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 
 namespace hpx { namespace ranges {
@@ -652,12 +654,14 @@ namespace hpx { namespace ranges {
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/result_types.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::ranges {
 
@@ -747,8 +751,8 @@ namespace hpx::ranges {
                 inclusive_scan_result<std::ranges::iterator_t<Rng>, O>;
 
             return hpx::parallel::detail::inclusive_scan<result_type>().call(
-                hpx::execution::seq, std::begin(rng), std::end(rng), dest,
-                HPX_FORWARD(Op, op));
+                hpx::execution::seq, std::ranges::begin(rng),
+                std::ranges::end(rng), dest, HPX_FORWARD(Op, op));
         }
 
         template <typename ExPolicy, typename Rng, typename O,
@@ -776,8 +780,8 @@ namespace hpx::ranges {
                 inclusive_scan_result<std::ranges::iterator_t<Rng>, O>;
 
             return hpx::parallel::detail::inclusive_scan<result_type>().call(
-                HPX_FORWARD(ExPolicy, policy), std::begin(rng), std::end(rng),
-                dest, HPX_MOVE(op));
+                HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng),
+                std::ranges::end(rng), dest, HPX_MOVE(op));
         }
 
         template <typename InIter, typename Sent, typename OutIter, typename Op,
@@ -864,8 +868,8 @@ namespace hpx::ranges {
                 inclusive_scan_result<std::ranges::iterator_t<Rng>, O>;
 
             return hpx::parallel::detail::inclusive_scan<result_type>().call(
-                hpx::execution::seq, std::begin(rng), std::end(rng), dest,
-                HPX_MOVE(init), HPX_MOVE(op));
+                hpx::execution::seq, std::ranges::begin(rng),
+                std::ranges::end(rng), dest, HPX_MOVE(init), HPX_MOVE(op));
         }
 
         template <typename ExPolicy, typename Rng, typename O, typename Op,
@@ -894,8 +898,8 @@ namespace hpx::ranges {
                 inclusive_scan_result<std::ranges::iterator_t<Rng>, O>;
 
             return hpx::parallel::detail::inclusive_scan<result_type>().call(
-                HPX_FORWARD(ExPolicy, policy), std::begin(rng), std::end(rng),
-                dest, HPX_MOVE(init), HPX_MOVE(op));
+                HPX_FORWARD(ExPolicy, policy), std::ranges::begin(rng),
+                std::ranges::end(rng), dest, HPX_MOVE(init), HPX_MOVE(op));
         }
     } inclusive_scan{};
 }    // namespace hpx::ranges

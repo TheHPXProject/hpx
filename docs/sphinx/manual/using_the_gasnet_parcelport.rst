@@ -243,7 +243,12 @@ unless ``hpx.parcel.gasnet.uniform_check`` is ``0``. Invalid values of ``mtu`` a
 
 .. option:: --hpx:ini=hpx.parcel.gasnet.checksum=<0|1>
 
-   Verify a checksum over every received page. The default value is ``1``.
+   Verify a checksum over every received page. The default value is ``0``:
+   GASNet delivers each page completely before the counter that publishes it,
+   and the headers of the pages are checked in any case. The checksum costs a
+   pass over every page on the sending and on the receiving side (about
+   160 us per MiB on each side on a Skylake core); turn it on to look for
+   damaged pages.
 
 .. option:: --hpx:ini=hpx.parcel.gasnet.uniform_check=<0|1>
 
@@ -281,6 +286,13 @@ unless ``hpx.parcel.gasnet.uniform_check`` is ``0``. Invalid values of ``mtu`` a
    Poll GASNet-EX for network progress on every ``n``-th pass of the
    parcelport's background work (``1``: every pass). The default value is
    ``1``.
+
+.. option:: --hpx:ini=hpx.parcel.gasnet.flush_timeout=<milliseconds>
+
+   How long shutdown waits for parcels that aren't sent yet when no send
+   completes any more, e.g. as a peer has stopped responding. These parcels fail
+   after the timeout. ``0`` waits without a limit. The default value is
+   ``30000``, values above ``600000`` are limited to that.
 
 .. option:: --hpx:ini=hpx.parcel.gasnet.stop_timeout=<seconds>
 

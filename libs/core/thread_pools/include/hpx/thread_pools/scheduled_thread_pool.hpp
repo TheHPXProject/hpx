@@ -1,5 +1,5 @@
 //  Copyright (c) 2017 Shoshana Jakobovits
-//  Copyright (c) 2007-2024 Hartmut Kaiser
+//  Copyright (c) 2007-2026 Hartmut Kaiser
 //
 //  SPDX-License-Identifier: BSL-1.0
 //  Distributed under the Boost Software License, Version 1.0. (See accompanying
@@ -439,9 +439,13 @@ namespace hpx::threads::detail {
         threads::idle_rate_tracker idle_rate_all_;
 #endif
 
+        // Any thread may query and reset the counters. A counter has to be read
+        // together with its reset value, otherwise two concurrent resets report
+        // the same work twice or a negative value.
+        mutable std::mutex reset_values_mtx_;
+
         // support detail::manage_executor interface
         std::atomic<long> thread_count_;
-        std::atomic<std::int64_t> tasks_scheduled_;
         network_background_callback_type network_background_callback_;
 
         std::size_t max_background_threads_;

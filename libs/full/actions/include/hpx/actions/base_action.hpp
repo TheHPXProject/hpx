@@ -27,6 +27,7 @@
 #include <cstdint>
 #if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <exception>
+#include <memory>
 #include <type_traits>
 #include <utility>
 #endif
@@ -125,7 +126,10 @@ namespace hpx::actions {
         virtual bool does_termination_detection() const = 0;
 
         /// Perform thread initialization
-        virtual void schedule_thread(naming::gid_type const& target,
+        ///
+        /// \returns      This function returns whether the action was executed
+        ///               right away, as opposed to by a new thread.
+        virtual bool schedule_thread(naming::gid_type const& target,
             naming::address_type lva, naming::component_type comptype,
             std::size_t num_thread) = 0;
 
@@ -151,8 +155,8 @@ namespace hpx::actions {
             const = 0;
 
         /// Return a pointer to the message handler to be used for this action.
-        virtual parcelset::policies::message_handler* get_message_handler(
-            parcelset::locality const& loc) const = 0;
+        virtual std::shared_ptr<parcelset::policies::message_handler>
+        get_message_handler(parcelset::locality const& loc) const = 0;
 
         /// Return the GPU on which device data in the arguments of this
         /// action should be received, given the local address of the target
@@ -164,7 +168,11 @@ namespace hpx::actions {
         virtual void load(serialization::input_archive& ar) = 0;
         virtual void save(serialization::output_archive& ar) = 0;
 
-        virtual void load_schedule(serialization::input_archive& ar,
+        /// Load the action and schedule it, unless it is deferred
+        ///
+        /// \returns      This function returns whether the action was executed
+        ///               right away, as opposed to by a new thread or not yet.
+        virtual bool load_schedule(serialization::input_archive& ar,
             naming::gid_type&& target, naming::address_type lva,
             naming::component_type comptype, std::size_t num_thread,
             bool& deferred_schedule) = 0;

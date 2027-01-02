@@ -33,10 +33,13 @@ namespace hpx::threads::detail {
         };
 
         // HPX_NOINLINE so the thread_local address is looked up fresh on each
-        // call - a cached address would be wrong once a task migrates workers.
+        // call - a cached address would be wrong once a task migrates workers
+        // (see #6540). The fence keeps the compiler from leaving out a second
+        // call because the first one has returned the same address.
         template <typename State = sample_state>
         HPX_NOINLINE State& sample_state_tls()
         {
+            HPX_COMPILER_FENCE;
             thread_local State state{};
             return state;
         }

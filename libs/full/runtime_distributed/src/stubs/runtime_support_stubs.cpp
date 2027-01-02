@@ -90,7 +90,8 @@ namespace hpx::components::stubs {
     hpx::future<void> runtime_support::shutdown_async(
         [[maybe_unused]] hpx::id_type const& targetid,
         [[maybe_unused]] double timeout,
-        [[maybe_unused]] bool const force_disconnect)
+        [[maybe_unused]] bool const force_disconnect,
+        [[maybe_unused]] double const notify_timeout)
     {
 #if !defined(HPX_COMPUTE_DEVICE_CODE)
         // Create a promise directly and execute the required action.
@@ -115,19 +116,23 @@ namespace hpx::components::stubs {
                 if (!parcelset::locality_was_disconnected(
                         naming::get_locality_id_from_gid(targetgid)))
                 {
+                    // as in parcelset::make_send_error: the parcel dump
+                    // goes into the auxinfo, not into the message that
+                    // the future's owner receives as what()
                     std::exception_ptr const exception =
-                        HPX_GET_EXCEPTION(ec, "runtime_support::shutdown_async",
-                            parcelset::dump_parcel(p));
+                        hpx::detail::get_exception(hpx::exception(ec),
+                            "runtime_support::shutdown_async", __FILE__,
+                            __LINE__, parcelset::dump_parcel(p));
                     shared_state->set_exception(exception);
                 }
             }
         };
 
         hpx::post_cb<action_type>(targetid, HPX_MOVE(callback), timeout,
-            HPX_MOVE(gid), force_disconnect);
+            HPX_MOVE(gid), force_disconnect, notify_timeout);
 #else
         hpx::post<action_type>(
-            targetid, timeout, HPX_MOVE(gid), force_disconnect);
+            targetid, timeout, HPX_MOVE(gid), force_disconnect, notify_timeout);
 #endif
 
         return f;
@@ -137,12 +142,13 @@ namespace hpx::components::stubs {
 #endif
     }
 
-    void runtime_support::shutdown(
-        hpx::id_type const& targetgid, double timeout, bool force_disconnect)
+    void runtime_support::shutdown(hpx::id_type const& targetgid,
+        double timeout, bool force_disconnect, double notify_timeout)
     {
         // The following get yields control while the action above
         // is executed and the result is returned to the future
-        shutdown_async(targetgid, timeout, force_disconnect).get();
+        shutdown_async(targetgid, timeout, force_disconnect, notify_timeout)
+            .get();
     }
 
     /// \brief Shutdown the runtime systems of all localities

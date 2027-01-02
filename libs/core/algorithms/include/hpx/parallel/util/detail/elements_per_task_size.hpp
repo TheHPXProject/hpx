@@ -11,18 +11,20 @@
 #include <hpx/modules/threading_base.hpp>
 
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
 #include <iterator>
 #include <ranges>
 #include <type_traits>
+#endif
 
 namespace hpx::parallel::util::detail {
 
     // The number of elements a call of a loop body of the given task size
     // handles when the elements of Iter are processed with the execution
     // policy ExPolicy. It is one, unless the policy hands several elements to
-    // a call (the datapar policies, see datapar/elements_per_call.hpp) or
-    // lets the compiler vectorize the loop (the unsequenced policies, see
-    // unseq/elements_per_call.hpp).
+    // a call or lets the compiler vectorize the loop (the unsequenced
+    // policies, see unseq/elements_per_call.hpp); such policies specialize
+    // this (see policy_specializations.hpp).
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
         typename Enable = void>
     struct policy_elements_per_call
@@ -66,9 +68,8 @@ namespace hpx::parallel::util::detail {
     };
 
     // The number of elements util::copy_n copies from InIter to OutIter in
-    // one step with the policy ExPolicy: the width of the packs it copies
-    // (see datapar/elements_per_call.hpp and datapar_copy_n), or one for
-    // policies that copy the elements one by one.
+    // one step with the policy ExPolicy: one, unless the policy specializes
+    // this because it copies several elements at once.
     HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename InIter,
         typename OutIter, typename Enable = void>
     struct copy_pack_size : std::integral_constant<std::size_t, 1>
@@ -112,9 +113,4 @@ namespace hpx::parallel::util::detail {
     }
 }    // namespace hpx::parallel::util::detail
 
-// the specializations for the unsequenced and the datapar policies, which
-// have to be visible wherever the partitioners use the traits
-#include <hpx/parallel/unseq/elements_per_call.hpp>
-#if defined(HPX_HAVE_DATAPAR)
-#include <hpx/parallel/datapar/elements_per_call.hpp>
-#endif
+#include <hpx/parallel/util/detail/policy_specializations.hpp>

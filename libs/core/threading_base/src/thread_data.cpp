@@ -18,6 +18,7 @@
 #include <hpx/threading_base/detail/task_sampling.hpp>
 #include <hpx/threading_base/scheduler_base.hpp>
 #include <hpx/threading_base/thread_data.hpp>
+#include <hpx/threading_base/unlock_guard.hpp>
 #if defined(HPX_HAVE_TRACY)
 #include <hpx/modules/tracy.hpp>
 #endif

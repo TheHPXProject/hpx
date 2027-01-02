@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx {
 
@@ -55,9 +57,9 @@ namespace hpx {
     /// end of the range. This version removes all elements that are
     /// equal to \a value. Executed according to the policy.
     ///
-    /// \note   Complexity: Performs not more than \a last - \a first
-    ///         assignments, exactly \a last - \a first applications of
-    ///         the operator==().
+    /// \note   Complexity: Performs O(\a last - \a first) assignments and
+    ///         swaps, exactly \a last - \a first applications of the
+    ///         operator==().
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
     ///                     It describes the manner in which the execution
@@ -151,9 +153,9 @@ namespace hpx {
     /// end of the range. This version removes all elements for which predicate
     /// \a pred returns true. Executed according to the policy.
     ///
-    /// \note   Complexity: Performs not more than \a last - \a first
-    ///         assignments, exactly \a last - \a first applications of
-    ///         the predicate \a pred.
+    /// \note   Complexity: Performs O(\a last - \a first) assignments and
+    ///         swaps, exactly \a last - \a first applications of the
+    ///         predicate \a pred.
     ///
     /// \tparam ExPolicy    The type of the execution policy to use (deduced).
     ///                     It describes the manner in which the execution
@@ -221,9 +223,12 @@ namespace hpx {
 #include <hpx/modules/iterator_support.hpp>
 #include <hpx/modules/threading_base.hpp>
 #include <hpx/modules/type_support.hpp>
+#include <hpx/parallel/algorithms/detail/advance_and_get_distance.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/distance.hpp>
 #include <hpx/parallel/algorithms/detail/find.hpp>
+#include <hpx/parallel/algorithms/detail/move_runs.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/remove.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
@@ -231,15 +236,19 @@ namespace hpx {
 #include <hpx/parallel/util/detail/sender_util.hpp>
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
+#include <hpx/parallel/util/result_types.hpp>
 #include <hpx/parallel/util/zip_iterator.hpp>
 
-#include <algorithm>
 #include <cstddef>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <algorithm>
 #include <iterator>
 #include <memory>
 #include <ratio>
 #include <type_traits>
 #include <utility>
+#include <vector>
+#endif
 
 namespace hpx::parallel {
 
@@ -248,6 +257,27 @@ namespace hpx::parallel {
     namespace detail {
 
         /// \cond NOINTERNAL
+        template <typename Iter, typename Sent, typename Pred, typename Proj>
+        constexpr util::in_out_result<Iter, Iter> sequential_remove_if_result(
+            Iter first, Sent last, Pred& pred, Proj& proj)
+        {
+            first = sequential_find_if<hpx::execution::sequenced_policy>(
+                first, last, pred, proj);
+
+            Iter end = first;
+            if (end != last)
+            {
+                for (++end; end != last; ++end)
+                {
+                    if (!HPX_INVOKE(pred, HPX_INVOKE(proj, *end)))
+                    {
+                        *first++ = std::ranges::iter_move(end);
+                    }
+                }
+            }
+            return {first, end};
+        }
+
         // The chunk function of hpx::remove_if: records for each element of
         // a part whether it is removed. A named type, so that executors can
         // recognize the chunks.
@@ -274,20 +304,71 @@ namespace hpx::parallel {
             }
         };
 
-        HPX_CXX_CORE_EXPORT template <typename FwdIter>
-        struct remove_if : public algorithm<remove_if<FwdIter>, FwdIter>
+        // The chunk function of hpx::remove_if for random access iterators:
+        // runs the sequential remove_if on a part and returns the first
+        // element of the part and the end of the elements it keeps. A named
+        // type, so that executors can recognize the chunks.
+        HPX_CXX_CORE_EXPORT template <typename ExPolicy, typename Iter,
+            typename Pred, typename Proj>
+        struct remove_if_part_iteration
+        {
+            using execution_policy_type = ExPolicy;
+
+            Pred pred_;
+            Proj proj_;
+
+            std::pair<Iter, Iter> operator()(
+                Iter part_begin, std::size_t part_size) const
+            {
+                // (copies, as a predicate or a projection may change when
+                // called)
+                auto pred = pred_;
+                auto proj = proj_;
+                Iter part_end = std::next(part_begin,
+                    static_cast<std::iter_difference_t<Iter>>(part_size));
+                return {part_begin,
+                    sequential_remove_if<ExPolicy>(
+                        part_begin, part_end, pred, proj)};
+            }
+        };
+
+        HPX_CXX_CORE_EXPORT template <typename FwdIter,
+            typename Result = FwdIter>
+        struct remove_if : public algorithm<remove_if<FwdIter, Result>, Result>
         {
             constexpr remove_if() noexcept
-              : algorithm<remove_if, FwdIter>("remove_if")
+              : algorithm<remove_if, Result>("remove_if")
             {
+            }
+
+            static constexpr Result make_result(FwdIter new_end, FwdIter end)
+            {
+                if constexpr (std::is_same_v<Result, FwdIter>)
+                    return new_end;
+                else
+                    return {new_end, end};
             }
 
             template <typename ExPolicy, typename Iter, typename Sent,
                 typename Pred, typename Proj>
-            static constexpr Iter sequential(
+            static constexpr Result sequential(
                 ExPolicy, Iter first, Sent last, Pred&& pred, Proj&& proj)
             {
-                return sequential_remove_if<ExPolicy>(first, last, pred, proj);
+                if constexpr (std::is_same_v<Result, Iter>)
+                {
+                    return sequential_remove_if<ExPolicy>(
+                        first, last, pred, proj);
+                }
+                else if constexpr (std::is_same_v<Iter, Sent>)
+                {
+                    Iter new_end =
+                        sequential_remove_if<ExPolicy>(first, last, pred, proj);
+                    return {new_end, last};
+                }
+                else
+                {
+                    return sequential_remove_if_result(first, last, pred, proj);
+                }
             }
 
             template <typename ExPolicy, typename Iter, typename Sent,
@@ -295,20 +376,107 @@ namespace hpx::parallel {
             static decltype(auto) parallel(ExPolicy&& policy, Iter first,
                 Sent last, Pred&& pred, Proj&& proj)
             {
-                using zip_iterator = hpx::util::zip_iterator<Iter, bool*>;
+                if constexpr (movable_in_parallel<Iter>)
+                {
+                    return parallel_moves(HPX_FORWARD(ExPolicy, policy), first,
+                        last, HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj));
+                }
+                else
+                {
+                    return sequential_moves(HPX_FORWARD(ExPolicy, policy),
+                        first, last, HPX_FORWARD(Pred, pred),
+                        HPX_FORWARD(Proj, proj));
+                }
+            }
+
+            // Random access iterators: each part moves the elements it keeps
+            // to its front, then these runs of elements move together, in
+            // parallel too.
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename Pred, typename Proj>
+            static decltype(auto) parallel_moves(ExPolicy&& policy, Iter first,
+                Sent last, Pred&& pred, Proj&& proj)
+            {
                 using algorithm_result =
-                    util::detail::algorithm_result<ExPolicy, Iter>;
-                using difference_type =
-                    typename std::iterator_traits<Iter>::difference_type;
+                    util::detail::algorithm_result<ExPolicy, Result>;
                 constexpr bool has_scheduler_executor =
                     hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
 
-                difference_type count = detail::distance(first, last);
+                Iter end = first;
+                auto const distance = std::is_same_v<Result, Iter> ?
+                    detail::distance(first, last) :
+                    detail::advance_and_get_distance(end, last);
+                auto const count = static_cast<std::size_t>(distance);
 
                 if constexpr (!has_scheduler_executor)
                 {
                     if (count == 0)
-                        return algorithm_result::get(HPX_MOVE(first));
+                        return algorithm_result::get(make_result(first, end));
+                }
+
+                // the first element of a part and the end of the elements it
+                // keeps
+                using part_result = std::pair<Iter, Iter>;
+
+                // an iteration has the size of the predicate called with an
+                // element
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<Iter, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_remove_if_t<policy_kind_t<ExPolicy>>, Iter,
+                        Pred, Proj>,
+                    pred, first);
+                auto f1 = remove_if_part_iteration<std::decay_t<ExPolicy>, Iter,
+                    std::decay_t<Pred>, std::decay_t<Proj>>{
+                    HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
+
+                auto f2 = [params = policy.parameters(),
+                              exec = policy.executor(), first, end,
+                              count](auto&& parts) mutable -> Result {
+                    std::vector<kept_run> runs;
+                    runs.reserve(std::size(parts));
+                    std::transform(std::begin(parts), std::end(parts),
+                        std::back_inserter(runs), [&](auto const& part) {
+                            return kept_run{
+                                .source = static_cast<std::size_t>(
+                                    std::distance(first, part.first)),
+                                .size = static_cast<std::size_t>(
+                                    std::distance(part.first, part.second))};
+                        });
+                    return make_result(
+                        move_runs_together(HPX_MOVE(exec), params, first, count,
+                            HPX_MOVE(runs)),
+                        end);
+                };
+
+                return util::partitioner<ExPolicy, Result, part_result>::call(
+                    HPX_FORWARD(ExPolicy, policy), first, count,
+                    hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),
+                    hpx::unwrapping(HPX_MOVE(f2)));
+            }
+
+            // All other iterators: the parts record which elements are removed,
+            // then the others move one after the other.
+            template <typename ExPolicy, typename Iter, typename Sent,
+                typename Pred, typename Proj>
+            static decltype(auto) sequential_moves(ExPolicy&& policy,
+                Iter first, Sent last, Pred&& pred, Proj&& proj)
+            {
+                using zip_iterator = hpx::util::zip_iterator<Iter, bool*>;
+                using algorithm_result =
+                    util::detail::algorithm_result<ExPolicy, Result>;
+                constexpr bool has_scheduler_executor =
+                    hpx::execution_policy_has_scheduler_executor_v<ExPolicy>;
+
+                Iter end = first;
+                auto const count = std::is_same_v<Result, Iter> ?
+                    detail::distance(first, last) :
+                    detail::advance_and_get_distance(end, last);
+
+                if constexpr (!has_scheduler_executor)
+                {
+                    if (count == 0)
+                        return algorithm_result::get(make_result(first, end));
                 }
 
                 std::shared_ptr<bool[]> flags(new bool[count]);
@@ -317,21 +485,23 @@ namespace hpx::parallel {
 
                 // an iteration has the size of the predicate called with an
                 // element
-                auto const size =
-                    // (see iteration_factors::remove)
-                    task_size_of_iteration_with<ExPolicy, void,
-                        iteration_factors::remove,
-                        task_size_argument_t<Iter, Proj>>(pred, first);
+                auto const size = task_size_of_iteration<ExPolicy,
+                    task_size_argument_t<Iter, Proj>>(
+                    parts_iteration_cost_v<
+                        sequential_remove_if_t<policy_kind_t<ExPolicy>>, Iter,
+                        Pred, Proj>,
+                    pred, first);
                 auto f1 = remove_if_iteration<std::decay_t<ExPolicy>,
                     zip_iterator, std::decay_t<Pred>, std::decay_t<Proj>>{
                     HPX_FORWARD(Pred, pred), HPX_FORWARD(Proj, proj)};
 
-                auto f2 = [flags, first, count](auto&&...) -> Iter {
-                    return sequential_remove_if<ExPolicy>(
+                auto f2 = [flags, first, count, end](auto&&...) -> Result {
+                    Iter new_end = sequential_remove_if<ExPolicy>(
                         first, flags.get(), static_cast<std::size_t>(count));
+                    return make_result(new_end, end);
                 };
 
-                return util::partitioner<ExPolicy, Iter, void>::call(
+                return util::partitioner<ExPolicy, Result, void>::call(
                     HPX_FORWARD(ExPolicy, policy),
                     zip_iterator(first, flags.get()), count,
                     hpx::threads::detail::with_task_size(HPX_MOVE(f1), size),

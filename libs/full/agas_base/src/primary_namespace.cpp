@@ -21,6 +21,7 @@
 #include <hpx/agas_base/server/primary_namespace.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -287,6 +288,12 @@ namespace hpx { namespace agas {
         naming::gid_type const& id)
     {
         return server_->resolve_gid(id);
+    }
+
+    std::optional<primary_namespace::resolved_type>
+    primary_namespace::try_resolve_gid(naming::gid_type const& id)
+    {
+        return server_->try_resolve_gid(id);
     }
 
     hpx::future_or_value<primary_namespace::resolved_type>

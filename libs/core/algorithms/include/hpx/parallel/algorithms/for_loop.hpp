@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <hpx/config.hpp>
+
 #if defined(DOXYGEN)
 namespace hpx { namespace experimental {
 
@@ -742,6 +744,7 @@ namespace hpx { namespace experimental {
 #include <hpx/modules/tracing.hpp>
 #include <hpx/modules/type_support.hpp>
 #include <hpx/parallel/algorithms/detail/dispatch.hpp>
+#include <hpx/parallel/algorithms/detail/policy_kind.hpp>
 #include <hpx/parallel/algorithms/detail/tag_dispatch.hpp>
 #include <hpx/parallel/algorithms/detail/task_size_argument.hpp>
 #include <hpx/parallel/algorithms/for_loop_induction.hpp>
@@ -752,13 +755,15 @@ namespace hpx { namespace experimental {
 #include <hpx/parallel/util/loop.hpp>
 #include <hpx/parallel/util/partitioner.hpp>
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#if defined(HPX_HAVE_TEXTUAL_STD_INCLUDES)
+#include <chrono>
 #include <iterator>
 #include <ranges>
 #include <type_traits>
 #include <utility>
+#endif
 
 namespace hpx::parallel {
 
@@ -805,27 +810,11 @@ namespace hpx::parallel {
             (hpx::get<Is>(args).exit_iteration(size), ...);
         }
 
-        // Number of times the loop body is invoked while covering the given
-        // distance with the given stride. The induction and reduction objects
-        // need this count, not the distance, to produce their live-out values.
-        HPX_CXX_CORE_EXPORT template <typename Size, typename S>
-        HPX_HOST_DEVICE constexpr std::size_t iteration_count(
-            Size size, S stride) noexcept
-        {
-            HPX_ASSERT(stride > 0);
-
-            auto const count = static_cast<std::size_t>(size);
-            auto const step = static_cast<std::size_t>(stride);
-
-            // rounding up by adding the stride first would wrap for a stride
-            // close to the largest value a std::size_t can hold
-            return count / step + (count % step != 0 ? 1 : 0);
-        }
-
         // Distance covered by the given number of iterations taken with the
-        // given stride. This is the inverse of iteration_count() and is what
-        // turns the iteration count the for_loop_n algorithms are given into
-        // the distance the underlying implementation works on.
+        // given stride. This is the inverse of
+        // util::detail::iteration_count() and is what turns the iteration
+        // count the for_loop_n algorithms are given into the distance the
+        // underlying implementation works on.
         HPX_CXX_CORE_EXPORT template <typename Size, typename S>
         HPX_HOST_DEVICE constexpr std::size_t iteration_distance(
             Size size, S stride) noexcept
@@ -844,7 +833,8 @@ namespace hpx::parallel {
             // the last iteration starts at (count - 1) * stride, so a stride
             // large enough to put it past the end of the address space cannot
             // be expressed as a distance at all
-            HPX_ASSERT(iteration_count(distance, stride) == count);
+            HPX_ASSERT(
+                util::detail::iteration_count(distance, stride) == count);
 
             return distance;
         }
@@ -1103,16 +1093,16 @@ namespace hpx::parallel {
                 auto pack = hpx::util::make_index_pack_t<sizeof...(Ts)>();
                 detail::init_iteration(args, pack, part_index, current_thread);
 
-                // the induction and reduction objects step once per call;
-                // with packs of indices they would step once per pack, so
-                // integral loops with such objects stay scalar
+                // the induction and reduction objects step once per call,
+                // so integral loops with such objects call the function with
+                // one index at a time
                 constexpr bool scalar_fallback = std::is_integral_v<B> &&
-                    hpx::is_vectorpack_execution_policy_v<ExPolicy>;
+                    !is_element_wise_policy_v<ExPolicy>;
                 using loop_policy = std::conditional_t<scalar_fallback,
                     hpx::execution::sequenced_policy, std::decay_t<ExPolicy>>;
 
-                parallel::util::const_loop_n<loop_policy>(
-                    part_begin, part_steps, [&](auto it) {
+                parallel::util::const_loop_n<loop_policy>(part_begin,
+                    part_steps, [&](auto it) HPX_LAMBDA_FORCEINLINE {
                         // the scalar loop's indices of a narrow type B are
                         // promoted (it + 1 is an int); the function gets B
                         if constexpr (scalar_fallback)
@@ -1265,8 +1255,11 @@ namespace hpx::parallel {
                     std::conditional_t<std::random_access_iterator<IterOrR> ||
                             std::is_integral_v<IterOrR>,
                         IterOrR, IterOrR&>;
-                auto const size =
-                    task_size_of_call<ExPolicy, argument_type>(iterations.f_);
+                auto const size = task_size_of_call<ExPolicy, argument_type>(
+                    parts_iteration_cost_v<
+                        util::const_loop_n_t<policy_kind_t<ExPolicy>>, IterOrR,
+                        F>,
+                    iterations.f_);
                 return hpx::threads::detail::with_task_size(
                     HPX_MOVE(iterations), size);
             }
@@ -1466,7 +1459,7 @@ namespace hpx::parallel {
 
                 // make sure live-out variables are properly set on return
                 std::size_t const iterations =
-                    detail::iteration_count(size, stride);
+                    util::detail::iteration_count(size, stride);
                 arg.exit_iteration(iterations);
                 (args.exit_iteration(iterations), ...);
 
@@ -1547,7 +1540,7 @@ namespace hpx::parallel {
                         hpx::forward_as_tuple(HPX_FORWARD(Ts, ts)...);
 
                     std::size_t const iterations =
-                        detail::iteration_count(size, stride);
+                        util::detail::iteration_count(size, stride);
 
                     return util::detail::algorithm_result<policy_type>::get(
                         util::partitioner<policy_type>::call_with_index(
