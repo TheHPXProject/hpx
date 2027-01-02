@@ -193,6 +193,10 @@ Breaking changes
   is measured. Before, it could hold the original exception in these cases. Code
   that catches the original exception has to catch ``hpx::exception_list``
   instead, as for ``par``. ``std::bad_alloc`` is still passed on as it is.
+- The parallel ``hpx::set_union``, ``set_intersection``, ``set_difference``, and
+  ``set_symmetric_difference`` may now compare the elements twice instead of
+  writing the results to a buffer first. This is faster unless the comparison is
+  expensive: wrap such a comparison in ``hpx::large_task`` to keep the buffer.
 - An exception thrown by a function that a parallel algorithm calls with vector
   packs now terminates the program, as it does for
   ``hpx::execution::unseq`` and ``hpx::execution::par_unseq``: it can't be told
