@@ -149,5 +149,5 @@ int main()
     cpuspertask_exclusive_test();
     threadspercore_test();
     threadspercore_exclusive_test();
-    return 0;
+    return hpx::util::report_errors();
 }

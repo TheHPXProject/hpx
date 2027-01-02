@@ -33,5 +33,6 @@ int main(int argc, char** argv)
     }
     HPX_TEST(exception_caught);
 
-    return rt.stop();
+    HPX_TEST_EQ(rt.stop(), 0);
+    return hpx::util::report_errors();
 }

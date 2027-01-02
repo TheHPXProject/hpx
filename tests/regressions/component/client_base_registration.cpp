@@ -97,6 +97,6 @@ int main()
 {
     test_client_registration();
 
-    return 0;
+    return hpx::util::report_errors();
 }
 #endif

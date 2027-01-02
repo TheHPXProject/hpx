@@ -59,5 +59,5 @@ int main()
 {
     test_get_entry();
     test_set_entry();
-    return 0;
+    return hpx::util::report_errors();
 }

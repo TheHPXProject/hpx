@@ -58,7 +58,7 @@ void test_distribution_policy_executor()
 int main()
 {
     test_distribution_policy_executor();
-    return 0;
+    return hpx::util::report_errors();
 }
 
 #endif

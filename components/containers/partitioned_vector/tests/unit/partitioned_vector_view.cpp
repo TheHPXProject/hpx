@@ -309,6 +309,6 @@ int main()
 
     hpx::wait_all(join1, join2);
 
-    return 0;
+    return hpx::util::report_errors();
 }
 #endif

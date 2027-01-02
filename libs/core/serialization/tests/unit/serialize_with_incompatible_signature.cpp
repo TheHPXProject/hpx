@@ -44,5 +44,5 @@ int main()
         HPX_TEST_EQ(a.p, 4);
     }
 
-    return 0;
+    return hpx::util::report_errors();
 }

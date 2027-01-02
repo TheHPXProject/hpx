@@ -180,7 +180,7 @@ int main()
     trivial_tests<std::string, double>(hpx::container_layout(3, localities));
     trivial_tests<std::string, double>(hpx::container_layout(localities));
 
-    return 0;
+    return hpx::util::report_errors();
 }
 
 #endif

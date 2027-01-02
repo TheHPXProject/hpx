@@ -118,10 +118,12 @@ void test_barrier_oncomplete()
 ///////////////////////////////////////////////////////////////////////////////
 void local_barrier_test_no_completion_split(std::shared_ptr<hpx::barrier<>> b)
 {
+    // count before arriving: the barrier may release the waiting thread as
+    // soon as the last task has arrived
+    ++c1;
+
     // signal the barrier
     auto token = b->arrive();
-
-    ++c1;
 
     // wait for all threads to enter the barrier
     b->wait(std::move(token));
@@ -162,10 +164,12 @@ void test_barrier_empty_oncomplete_split()
 
 void local_barrier_test_split(std::shared_ptr<hpx::barrier<oncomplete>> b)
 {
+    // count before arriving: the barrier may release the waiting thread as
+    // soon as the last task has arrived
+    ++c1;
+
     // signal the barrier
     auto token = b->arrive();
-
-    ++c1;
 
     // wait for all threads to enter the barrier
     b->wait(std::move(token));
@@ -366,5 +370,6 @@ int hpx_main()
 
 int main(int argc, char* argv[])
 {
-    return hpx::local::init(hpx_main, argc, argv);
+    HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv), 0);
+    return hpx::util::report_errors();
 }

@@ -276,6 +276,6 @@ int hpx_main(hpx::program_options::variables_map&)
 int main(int argc, char** argv)
 {
     hpx::local::init_params init_args;
-    auto result = hpx::local::init(hpx_main, argc, argv, init_args);
-    return result;
+    HPX_TEST_EQ(hpx::local::init(hpx_main, argc, argv, init_args), 0);
+    return hpx::util::report_errors();
 }

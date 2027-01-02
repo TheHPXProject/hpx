@@ -143,6 +143,6 @@ int main()
 
     join.get();
 
-    return 0;
+    return hpx::util::report_errors();
 }
 #endif
