@@ -331,37 +331,41 @@ namespace hpx::parallel::detail {
             auto& results = *reinterpret_cast<results_type*>(address);
             HPX_ASSERT(targets.size() == results.size());
 
+            auto const write_policy = [&] {
+                if constexpr (seq_writes && !is_seq)
+                    return hpx::execution::seq;
+                else
+                    return policy;
+            }();
+
             run_set_intersection_window<ExPolicy>([&](auto& pending) {
+                auto const write = [&](target_type const& target,
+                                       values_type&& part) {
+                    pending.push_back(dispatch_async(target.partition_id,
+                        captured_copy<Local1, Local3>(), write_policy,
+                        std::bool_constant<seq_writes>(), HPX_MOVE(part),
+                        target.dest));
+                    limit_set_intersection_window<ExPolicy, seq_writes>(
+                        pending);
+                };
+
                 for (std::size_t i = 0; i != targets.size(); ++i)
                 {
                     values_type values = HPX_MOVE(results[i]);
+                    if (targets[i].size() == 1)
+                    {
+                        HPX_ASSERT(targets[i].front().count == values.size());
+                        write(targets[i].front(), HPX_MOVE(values));
+                        continue;
+                    }
+
                     auto next = std::make_move_iterator(values.begin());
                     for (auto const& target : targets[i])
                     {
-                        values_type part;
-                        if (target.count == values.size())
-                        {
-                            part = HPX_MOVE(values);
-                        }
-                        else
-                        {
-                            auto const last = std::next(next,
-                                static_cast<std::ptrdiff_t>(target.count));
-                            part.assign(next, last);
-                            next = last;
-                        }
-                        auto const write_policy = [&] {
-                            if constexpr (seq_writes && !is_seq)
-                                return hpx::execution::seq;
-                            else
-                                return policy;
-                        }();
-                        pending.push_back(dispatch_async(target.partition_id,
-                            captured_copy<Local1, Local3>(), write_policy,
-                            std::bool_constant<seq_writes>(), HPX_MOVE(part),
-                            target.dest));
-                        limit_set_intersection_window<ExPolicy, seq_writes>(
-                            pending);
+                        auto const last = std::next(
+                            next, static_cast<std::ptrdiff_t>(target.count));
+                        write(target, values_type(next, last));
+                        next = last;
                     }
                 }
             });
