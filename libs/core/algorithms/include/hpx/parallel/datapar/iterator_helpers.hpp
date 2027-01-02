@@ -261,6 +261,19 @@ namespace hpx::parallel::util::detail {
     inline constexpr bool iterator_datapar_compatible_v =
         iterator_datapar_compatible<Iter, Backend>::value;
 
+    template <typename InIter, typename OutIter, typename Backend>
+    inline constexpr bool packed_copy_eligible_v = [] {
+        if constexpr (std::is_same_v<
+                          typename std::iterator_traits<InIter>::value_type,
+                          typename std::iterator_traits<OutIter>::value_type>)
+        {
+            return iterators_datapar_compatible_v<InIter, OutIter, Backend> &&
+                iterator_datapar_compatible_v<InIter, Backend> &&
+                iterator_datapar_compatible_v<OutIter, Backend>;
+        }
+        return false;
+    }();
+
     // Iterators the datapar loops load whole packs from (aligned or
     // unaligned): contiguous iterators, and zip_iterators of them. The loops
     // assemble the packs of other iterators element by element.

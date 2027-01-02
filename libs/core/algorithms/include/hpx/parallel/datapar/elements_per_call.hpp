@@ -53,7 +53,7 @@ namespace hpx::parallel::util::detail {
     };
 
     // A datapar policy copies elements in packs if both iterators can be put
-    // into packs and their packs have the same width (see datapar_copy_n);
+    // into packs of the same value type and width (see datapar_copy_n);
     // all other elements are copied one by one. datapar_copy_n always uses
     // the native packs of the policy's backend, whatever number of lanes the
     // policy asks for.
@@ -62,12 +62,8 @@ namespace hpx::parallel::util::detail {
         std::enable_if_t<hpx::is_vectorpack_execution_policy_v<ExPolicy>>>
     {
         static constexpr std::size_t value = [] {
-            if constexpr (iterators_datapar_compatible_v<InIter, OutIter,
-                              traits::policy_datapar_backend_t<ExPolicy>> &&
-                iterator_datapar_compatible_v<InIter,
-                    traits::policy_datapar_backend_t<ExPolicy>> &&
-                iterator_datapar_compatible_v<OutIter,
-                    traits::policy_datapar_backend_t<ExPolicy>>)
+            if constexpr (packed_copy_eligible_v<InIter, OutIter,
+                              traits::policy_datapar_backend_t<ExPolicy>>)
             {
                 using pack_type = traits::datapar_pack_t<
                     traits::datapar_packs<0,

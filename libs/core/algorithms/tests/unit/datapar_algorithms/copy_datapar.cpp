@@ -8,13 +8,21 @@
 #include <hpx/datapar.hpp>
 #include <hpx/init.hpp>
 
+#include <cstdint>
 #include <iostream>
+#include <numeric>
 #include <string>
 #include <vector>
 
 #include "../algorithms/copy_tests.hpp"
 
 ////////////////////////////////////////////////////////////////////////////
+using simd_policy = decltype(hpx::execution::simd);
+static_assert(hpx::parallel::util::detail::copy_pack_size<simd_policy,
+                  std::int32_t*, std::uint32_t*>::value == 1);
+static_assert(hpx::parallel::util::detail::copy_pack_size<simd_policy, float*,
+                  std::int32_t*>::value == 1);
+
 template <typename IteratorTag>
 void test_copy()
 {
@@ -29,10 +37,37 @@ void test_copy()
     test_copy_async(par_simd(task), IteratorTag());
 }
 
+template <typename Source, typename Destination, typename ExPolicy>
+void test_copy_converting(ExPolicy policy)
+{
+    static_assert(sizeof(Source) == sizeof(Destination));
+
+    std::vector<Source> source(10007);
+    std::iota(source.begin(), source.end(), Source{1});
+    std::vector<Destination> expected(source.begin(), source.end());
+    std::vector<Destination> dest(source.size());
+
+    auto const end =
+        hpx::copy(policy, source.begin(), source.end(), dest.begin());
+    HPX_TEST(end == dest.end());
+    HPX_TEST(dest == expected);
+}
+
 void copy_test()
 {
     test_copy<std::random_access_iterator_tag>();
     test_copy<std::forward_iterator_tag>();
+
+    using namespace hpx::execution;
+    test_copy_converting<std::int32_t, std::uint32_t>(simd);
+    test_copy_converting<std::int32_t, std::uint32_t>(par_simd);
+    test_copy_converting<float, std::int32_t>(simd);
+    test_copy_converting<float, std::int32_t>(par_simd);
+
+#if defined(_WIN32)
+    test_copy_converting<int, long>(simd);
+    test_copy_converting<int, long>(par_simd);
+#endif
 }
 
 int hpx_main(hpx::program_options::variables_map& vm)
