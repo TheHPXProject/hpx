@@ -2379,7 +2379,7 @@ void test_completion_scheduler()
             ex::then(
                 ex::continues_on(ex::just(42), ex::thread_pool_scheduler{}),
                 [](int i) { return i; }),
-            ex::par, 10, [](int idx, int val) {});
+            ex::par, 10, [](int, int) {});
         auto completion_scheduler =
             ex::get_completion_scheduler<ex::set_value_t>(ex::get_env(sender));
         static_assert(
