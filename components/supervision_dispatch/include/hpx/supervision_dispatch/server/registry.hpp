@@ -287,7 +287,8 @@ namespace hpx::supervision::server {
         // notifications while that very entry is still in peers_ (see
         // peer_entry::mirror_sequence).
         std::pair<hpx::id_type, hpx::id_type> register_observers(
-            hpx::id_type const& peer_locality, std::uint64_t generation);
+            hpx::id_type const& peer_locality, std::uint64_t generation,
+            std::optional<std::uint64_t> seed_epoch);
 
         // Evicts a peer that has reached a terminal lifecycle event: erases its
         // entry from peers_, unregisters its lifecycle_observer and
@@ -354,15 +355,11 @@ namespace hpx::supervision::server {
         ///        released.
         ///
         /// \param peer_locality The peer whose join failed.
-        /// \param epoch The epoch the join started in that state.
-        /// \param fence The join started \p epoch over the tombstone of a
-        ///        fenced peer: fence the peer in it, so that the tombstone
-        ///        stays.
         ///
-        /// \note A state the join created is removed by join() itself, once the
-        ///       reservation is released.
-        static void undo_failed_join(
-            hpx::id_type const& peer_locality, std::uint64_t epoch, bool fence);
+        /// The local shadow is fenced at its observed epoch to preserve the
+        /// tombstone when no other registry uses it. A state the join created
+        /// is removed by join() itself after the reservation is released.
+        static void undo_failed_join(hpx::id_type const& peer_locality);
 
     private:
         /// Unregisters the observers of a peer that evict_fenced() removed
@@ -404,11 +401,16 @@ namespace hpx::supervision::server {
             local_state_use& operator=(local_state_use const&) = delete;
             local_state_use& operator=(local_state_use&&) = delete;
 
-            /// Ends the use early, does nothing if that happened already.
-            ///
-            /// \return Whether this was the last use, and an earlier user has
-            ///         left the removal of the state to it.
-            bool release() noexcept;
+            struct rollback
+            {
+                bool remove = false;
+                bool fence = false;
+            };
+
+            /// Release a reservation and claim any outstanding rollback if
+            /// this is the last registry to give up the peer.
+            rollback release(bool request_fence = false) noexcept;
+            void joined() noexcept;
 
             /// Leaves the removal of the state of \p peer_locality to its last
             /// user, if an entry of any registry on this locality uses it.
@@ -422,6 +424,7 @@ namespace hpx::supervision::server {
             // after the other), and the locality id of the peer.
             std::pair<std::size_t, std::uint32_t> key_;
             bool active_ = true;
+            bool joined_ = false;
         };
 
         /// Internal bookkeeping for a single joined (or joining) peer.

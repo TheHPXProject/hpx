@@ -39,6 +39,7 @@ if(HPX_WITH_NETWORKING)
     migrate_component_fenced_rejoin
     register_fenced_action
     registry_join_during_reinit
+    registry_join_rollback
     registry_mirror_overtaken_terminal
     registry_name_repair
   )
@@ -222,6 +223,8 @@ set(discovery_policy_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
 
 set(failure_detection_PARAMETERS LOCALITIES 2)
 set(failure_detection_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
+
+set(registry_join_rollback_PARAMETERS LOCALITIES 2)
 
 set(failure_detection_join_PARAMETERS LOCALITIES 2)
 set(failure_detection_join_FLAGS COMPILE_FLAGS -DHPX_HAVE_RUN_MAIN_EVERYWHERE)
