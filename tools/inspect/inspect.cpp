@@ -702,7 +702,7 @@ namespace {
                     current.rel_path != itr->rel_path)
                 {
                     out << "\n";
-                    out << itr->rel_path;
+                    out << html_encode(itr->rel_path);
                     first_sep = true;
                 }
                 if (current.library != itr->library ||
@@ -718,7 +718,9 @@ namespace {
                     else if (itr->line_number)
                         sep = "<br>&nbsp;&nbsp;&nbsp; ";
                     else
-                        sep = ", ";
+                        // the tag separates the problems, a message may
+                        // contain a comma as well
+                        sep = "<wbr>, ";
 
                     // print the message
                     if (itr->line_number)
@@ -727,13 +729,9 @@ namespace {
                         path const& full_path = itr->library;
                         string link = linelink(full_path, line);
                         out << sep << itr->msg << "(line " << link << ") ";
-                        //Since the brackets are not used in inspect besides for formatting
-                        //html_encode is unnecessary
-                        //out << sep << "(line " << link << ") " << html_encode(itr->msg);
                     }
                     else
                         out << sep << itr->msg;
-                    //else out << sep << html_encode(itr->msg);
 
                     first_sep = false;
                 }

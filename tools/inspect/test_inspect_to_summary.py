@@ -14,8 +14,8 @@ REPORT = '''<h2>Details</h2>
 <h3><a name="libs">libs</a></h3>
 <pre>
 /libs/a.cpp: *Tabs*<a href = "https://x/libs/a.cpp#L5">5</a>, \
-<a href = "https://x/libs/a.cpp#L7">7</a>, \
-<a href = "https://x/libs/a.cpp">*C*</a>, *END* no newline, at the end
+<a href = "https://x/libs/a.cpp#L7">7</a><wbr>, \
+<a href = "https://x/libs/a.cpp">*C*</a><wbr>, *END* no newline, at the end
 /libs/b.cpp:<br>&nbsp;&nbsp;&nbsp; Non-ASCII: (line \
 <a href = "https://x/libs#L3">3</a>) </pre>
 '''
@@ -37,6 +37,35 @@ class TestInspectSummary(unittest.TestCase):
             '207</pre>')
         self.assertEqual(problem.lines, [])
         self.assertTrue(problem.message.endswith('limit of 207'))
+
+    def test_findings_without_marker(self):
+        link = '<a href = "https://x/a.cpp#L{0}">{0}</a>'
+        problems = parse_report(
+            '<pre>\n/a.cpp: C-style assert macro on line ' + link.format(5) +
+            '<wbr>, C-style assert macro on line ' + link.format(7) +
+            '<wbr>, Unnamed namespace' + link.format(3) +
+            '<wbr>, Unnamed namespace' + link.format(9) +
+            '<wbr>, unguarded #include (map) on line ' + link.format(2) +
+            '</pre>')
+        self.assertEqual(
+            [tuple(p) for p in problems],
+            [('a.cpp', 'C-style assert macro on line 5', [5]),
+             ('a.cpp', 'C-style assert macro on line 7', [7]),
+             ('a.cpp', 'Unnamed namespace', [3]),
+             ('a.cpp', 'Unnamed namespace', [9]),
+             ('a.cpp', 'unguarded #include (map) on line 2', [2])])
+
+    def test_special_characters_in_filename(self):
+        for encoded, name in [('a&lt;b&gt;.cpp', 'a<b>.cpp'),
+                              ('a&#58; b.cpp', 'a: b.cpp'),
+                              ('a&amp;lt;.cpp', 'a&lt;.cpp')]:
+            with self.subTest(name=name):
+                problem, = parse_report(
+                    '<pre>\n/libs/' + encoded + ': <a href = "https://x/libs/' +
+                    encoded + '">*N*</a> file or directory name contains '
+                    'unacceptable character</pre>')
+                self.assertEqual(problem.filename, 'libs/' + name)
+                self.assertTrue(problem.message.startswith('*N* file'))
 
     def test_annotation(self):
         problems = parse_report(REPORT)

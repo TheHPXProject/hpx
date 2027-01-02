@@ -71,4 +71,36 @@ namespace boost { namespace inspect {
         std::transform(text.begin(), text.end(), text.begin(),
             [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     }
+
+    // Encode a file name for the html report. This encodes the colon as well:
+    // a colon that isn't encoded ends the file name in the list of problems.
+    inline std::string html_encode(std::string const& text)
+    {
+        std::string encoded;
+        for (char const c : text)
+        {
+            switch (c)
+            {
+            case '&':
+                encoded += "&amp;";
+                break;
+            case '<':
+                encoded += "&lt;";
+                break;
+            case '>':
+                encoded += "&gt;";
+                break;
+            case '"':
+                encoded += "&quot;";
+                break;
+            case ':':
+                encoded += "&#58;";
+                break;
+            default:
+                encoded += c;
+                break;
+            }
+        }
+        return encoded;
+    }
 }}    // namespace boost::inspect

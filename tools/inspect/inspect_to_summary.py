@@ -19,14 +19,16 @@ import os
 import re
 import sys
 from collections import namedtuple
+from urllib.parse import quote
 
 Problem = namedtuple('Problem', 'filename message lines')
 
 # GitHub refuses summaries of more than 1 MiB, leave some space for other text
 MAX_BYTES = 1000 * 1000
 
+# inspect encodes the special characters of the file name, also its colons
 FILE = re.compile(r'^/?([^<>]+?):(?: |(?=<br>))(.*)$')
-SEPARATOR = re.compile(r', (?=(?:<a [^>]*>)?\*[A-Za-z])|<br>')
+SEPARATOR = re.compile(r'<wbr>, |<br>')
 KEY = re.compile(r'^\s+(\*[^*]+\*) (.*)<br>$', re.MULTILINE)
 # "... on line 7, ..." or "(line 7)"
 ONE_LINE = re.compile(r'(?:\bon|\() ?line (\d+)')
@@ -48,6 +50,7 @@ def parse_report(text):
             match = FILE.match(entry)
             if not match:
                 continue
+            filename = html.unescape(match.group(1))
             for part in SEPARATOR.split(match.group(2)):
                 message = html.unescape(TAG.sub('', part))
                 message = message.replace('\xa0', ' ').strip()
@@ -59,7 +62,7 @@ def parse_report(text):
                 if message in keys:
                     message += ' ' + keys[message]
                 if message:
-                    problems.append(Problem(match.group(1), message, lines))
+                    problems.append(Problem(filename, message, lines))
     return problems
 
 
@@ -90,7 +93,7 @@ def summary(problems, blob_url=None):
         if blob_url is None:
             return str(line)
         return '[{}]({}/{}#L{})'.format(
-            line, blob_url, filename.replace(' ', '%20'), line)
+            line, blob_url, quote(filename), line)
 
     rows = [
         '### inspect: {} problem{}'.format(
