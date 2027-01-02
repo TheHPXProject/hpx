@@ -9,10 +9,12 @@
 #include <hpx/modules/components_base.hpp>
 #include <hpx/modules/errors.hpp>
 #include <hpx/modules/format.hpp>
+#include <hpx/modules/functional.hpp>
 #include <hpx/modules/naming.hpp>
 #include <hpx/modules/naming_base.hpp>
 #include <hpx/modules/runtime_distributed.hpp>
 #include <hpx/modules/serialization.hpp>
+#include <hpx/modules/synchronization.hpp>
 
 #include <hpx/components/component_storage/server/component_storage.hpp>
 #include <hpx/components/component_storage/server/storage_checkpoint.hpp>
@@ -27,6 +29,48 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+namespace hpx::components {
+
+    namespace {
+
+        // see testing::set_restore_hook
+        struct restore_hook
+        {
+            hpx::spinlock mtx;
+            hpx::function<void()> hook;
+        };
+
+        restore_hook& get_restore_hook()
+        {
+            static restore_hook hook;
+            return hook;
+        }
+
+        void call_restore_hook()
+        {
+            hpx::function<void()> hook;
+            {
+                auto& h = get_restore_hook();
+                std::lock_guard<hpx::spinlock> l(h.mtx);
+                hook = h.hook;
+            }
+
+            // called without holding the lock, the hook may wait
+            if (hook)
+            {
+                hook();
+            }
+        }
+    }    // namespace
+
+    void testing::set_restore_hook(hpx::function<void()> hook)
+    {
+        auto& h = get_restore_hook();
+        std::lock_guard<hpx::spinlock> l(h.mtx);
+        h.hook = HPX_MOVE(hook);
+    }
+}    // namespace hpx::components
 
 // Restoring a component_storage from a checkpoint, see
 // component_storage::allocate_restored and component_storage::bind_restored.
@@ -516,6 +560,8 @@ namespace hpx::components::server {
                 e.host = HPX_MOVE(p.host);
                 ready.emplace(gid, HPX_MOVE(e));
             }
+
+            call_restore_hook();
         }
         catch (...)
         {
@@ -550,6 +596,30 @@ namespace hpx::components::server {
         for (entry& e : dropped)
         {
             return_credits(e.credits);
+        }
+    }
+
+    ///////////////////////////////////////////////////////////////////////////
+    void component_storage::abort_restored(
+        std::vector<naming::gid_type> const& ids)
+    {
+        for (naming::gid_type const& id : ids)
+        {
+            std::vector<naming::gid_type> credits;
+            {
+                std::lock_guard<mutex_type> l(mtx_);
+                auto const it =
+                    data_.find(naming::detail::get_stripped_gid(id));
+                if (it == data_.end())
+                {
+                    continue;
+                }
+                credits.swap(it->second.credits);
+            }
+
+            // Giving the credits back may suspend, which must not happen
+            // while mtx_ is held.
+            return_credits(credits);
         }
     }
 }    // namespace hpx::components::server

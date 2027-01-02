@@ -49,6 +49,13 @@ namespace hpx::components::testing {
     /// empty function removes it.
     HPX_MIGRATE_TO_STORAGE_EXPORT void set_store_hook(
         hpx::function<void(store_stage)> hook);
+
+    /// Install a function that is called on the locality of a component
+    /// storage at the end of bind_restored, before its changes are committed.
+    /// For testing only: an exception thrown by the function is sent back
+    /// instead of the answer of the storage. An empty function removes it.
+    HPX_MIGRATE_TO_STORAGE_EXPORT void set_restore_hook(
+        hpx::function<void()> hook);
 }    // namespace hpx::components::testing
 
 namespace hpx::components::server {
@@ -387,6 +394,14 @@ namespace hpx::components::server {
         // migrate_from_storage.
         void bind_restored(restored_ids const& translations);
 
+        // A restore attempt failed after allocate_restored handed out the
+        // given ids (for this storage): release the credits that bind_restored
+        // took for the entries this attempt has committed. The entries stay
+        // until the caller drops its ids as usual; AGAS then asks this storage
+        // to delete the components (see destroy_component), which removes
+        // their entries and unbinds their ids.
+        void abort_restored(std::vector<naming::gid_type> const& ids);
+
         // Return the number of stored components.
         std::size_t size() const;
 
@@ -411,6 +426,7 @@ namespace hpx::components::server {
         HPX_DEFINE_COMPONENT_ACTION(component_storage, allocate_restored)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, untranslated)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, bind_restored)
+        HPX_DEFINE_COMPONENT_ACTION(component_storage, abort_restored)
         HPX_DEFINE_COMPONENT_ACTION(component_storage, take_checkpoint)
 
     private:
@@ -568,6 +584,9 @@ HPX_REGISTER_ACTION_DECLARATION(
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::bind_restored_action,
     component_storage_bind_restored_action)
+HPX_REGISTER_ACTION_DECLARATION(
+    hpx::components::server::component_storage::abort_restored_action,
+    component_storage_abort_restored_action)
 HPX_REGISTER_ACTION_DECLARATION(
     hpx::components::server::component_storage::take_checkpoint_action,
     component_storage_take_checkpoint_action)
